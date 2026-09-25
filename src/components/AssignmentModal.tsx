@@ -120,7 +120,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
           </div>
           <div>
             <h3 className="font-display font-extrabold text-lg text-slate-900">
-              {assignment ? "Edit Modul Tugas Mingguan" : "Buat Modul Tugas Praktikum Baru"}
+              {assignment ? "Edit Tugas Pekanan (Week)" : "Buat Tugas Pekanan Baru"}
             </h3>
             <p className="text-xs text-slate-500">
               Pengaturan materi, soal mandiri, dan batas waktu pengumpulan mahasiswa.
@@ -165,12 +165,12 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
 
           <div className="space-y-1">
             <label className="block text-[11px] font-semibold text-slate-600 font-mono">
-              JUDUL MODUL TUGAS *
+              JUDUL TUGAS PEKANAN *
             </label>
             <input
               type="text"
               required
-              placeholder="Contoh: Modul 4: Array, Slice, & Map di Golang"
+              placeholder="Contoh: Week 2: Percabangan & Perulangan di Golang"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"

@@ -66,7 +66,7 @@ export const SubmissionSuccessModal: React.FC<SubmissionSuccessModalProps> = ({
           </div>
 
           <div className="flex justify-between border-b border-slate-200 pb-2">
-            <span className="text-slate-500">Modul Tugas:</span>
+            <span className="text-slate-500">Tugas Pekanan:</span>
             <span className="font-semibold text-[#8a0b26] text-right truncate max-w-[200px]">
               {data.assignmentTitle}
             </span>

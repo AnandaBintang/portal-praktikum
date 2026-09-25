@@ -89,7 +89,7 @@ export default function App() {
   const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAssignmentId || !selectedNim || !pdfFile) {
-      setSubmitError("Lengkapi pilihan modul tugas, identitas mahasiswa, dan unggah berkas laporan PDF.");
+      setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas laporan PDF.");
       return;
     }
 
@@ -155,7 +155,7 @@ export default function App() {
   };
 
   const handleDeleteAssignment = async (id: string) => {
-    if (!confirm("Hapus modul tugas ini? Seluruh data terkait akan dihapus.")) return;
+    if (!confirm("Hapus tugas pekanan ini? Seluruh data terkait akan dihapus.")) return;
     try {
       const res = await fetch(`/api/assignments/${id}`, { method: "DELETE" });
       if (res.ok) {
@@ -234,7 +234,7 @@ export default function App() {
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
                   Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma & Pemrograman 1 (Golang).
-                  Silakan pilih modul tugas, pilih nama Anda pada daftar kelas, dan lampirkan berkas laporan praktikum berformat PDF.
+                  Silakan pilih tugas pekanan (Week), pilih nama Anda pada daftar kelas, dan lampirkan berkas laporan praktikum berformat PDF.
                 </p>
               </div>
 
@@ -253,14 +253,14 @@ export default function App() {
             )}
 
             <form onSubmit={handleStudentSubmit} className="space-y-4">
-              {/* Question 1: Modul Tugas Praktikum */}
+              {/* Question 1: Tugas Pekanan (Week) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
-                    Modul Tugas Mingguan <span className="text-[#8a0b26]">*</span>
+                    Tugas Pekanan (Week) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih modul praktikum yang ingin Anda kumpulkan
+                    Pilih tugas pekanan yang ingin Anda kumpulkan
                   </p>
                 </div>
 
@@ -290,12 +290,17 @@ export default function App() {
                             </span>
                             <span className="text-[11px] font-mono text-amber-700 shrink-0 whitespace-nowrap bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                               Batas: {new Date(asg.deadline).toLocaleDateString("id-ID", {
+                                timeZone: "Asia/Jakarta",
                                 day: "numeric",
                                 month: "short",
-                              })}
+                              })} ({new Date(asg.deadline).toLocaleTimeString("id-ID", {
+                                timeZone: "Asia/Jakarta",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })} WIB)
                             </span>
                           </div>
-                          <span className="text-[11px] text-slate-500 font-mono block mt-1">Pekan {asg.week}</span>
+                          <span className="text-[11px] text-slate-500 font-mono block mt-1">Week {asg.week}</span>
                         </div>
                       </label>
                     );

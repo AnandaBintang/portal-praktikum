@@ -184,7 +184,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
           <span className="text-xs font-mono font-bold uppercase text-slate-600 tracking-wider">
-            PILIH MODUL PRAKTIKUM:
+            PILIH TUGAS PEKANAN (WEEK):
           </span>
 
           {activeAssignment && (
@@ -194,7 +194,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                 className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 flex items-center gap-1 cursor-pointer"
               >
                 <PencilSimple size={14} />
-                <span>Edit Modul</span>
+                <span>Edit Tugas</span>
               </button>
               <button
                 onClick={() => onDeleteAssignment(activeAssignment.id)}
@@ -220,7 +220,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                     : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-100"
                 }`}
               >
-                <p className="text-[10px] font-mono opacity-80">Pekan {asg.week}</p>
+                <p className="text-[10px] font-mono opacity-80">Week {asg.week}</p>
                 <p className="font-bold text-xs whitespace-nowrap">{asg.title}</p>
               </button>
             );
@@ -233,6 +233,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               <span className="font-bold text-slate-900 text-sm">{activeAssignment.title}</span>
               <span className="font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full text-[11px]">
                 Due Date: {new Date(activeAssignment.deadline).toLocaleString("id-ID", {
+                  timeZone: "Asia/Jakarta",
                   day: "numeric",
                   month: "short",
                   year: "numeric",

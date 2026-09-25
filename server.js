@@ -148,7 +148,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), (req, res) => 
   }
 
   const assignments = readJson("assignments.json", []);
-  const newId = `modul-${String(assignments.length + 1).padStart(2, "0")}`;
+  const newId = `week-${String(assignments.length + 1).padStart(2, "0")}`;
 
   let attachmentUrl = "";
   if (req.file) {
@@ -341,7 +341,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     const assignments = readJson("assignments.json", []);
     const asg = assignments.find((a) => a.id === assignmentId);
     if (!asg) {
-      return res.status(404).json({ success: false, message: "Modul tugas tidak ditemukan!" });
+      return res.status(404).json({ success: false, message: "Tugas pekanan tidak ditemukan!" });
     }
 
     const students = readJson("students.json", []);
