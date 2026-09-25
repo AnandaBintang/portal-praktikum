@@ -109,9 +109,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               />
               <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
             </div>
-            <p className="text-[10px] text-slate-400 font-mono mt-1">
-              Akun default: user admin | pass ***REMOVED***
-            </p>
           </div>
 
           <button
