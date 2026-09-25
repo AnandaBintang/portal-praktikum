@@ -10,6 +10,7 @@ import {
   ArrowSquareOut,
 } from "@phosphor-icons/react";
 import { StudentSelect, Student } from "./components/StudentSelect";
+import { AssignmentSelect } from "./components/AssignmentSelect";
 import { SubmissionSuccessModal } from "./components/SubmissionSuccessModal";
 import { LoginModal } from "./components/LoginModal";
 import { AsprakDashboard } from "./components/AsprakDashboard";
@@ -68,12 +69,7 @@ export default function App() {
       ]);
 
       if (dataStd.success) setStudents(dataStd.data);
-      if (dataAsg.success) {
-        setAssignments(dataAsg.data);
-        if (!selectedAssignmentId && dataAsg.data.length > 0) {
-          setSelectedAssignmentId(dataAsg.data[0].id);
-        }
-      }
+      if (dataAsg.success) setAssignments(dataAsg.data);
       if (dataSub.success) setSubmissions(dataSub.data);
     } catch (err) {
       console.error("Failed to fetch portal data:", err);
@@ -268,24 +264,16 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Dropdown Selector */}
-                <div className="relative">
-                  <select
-                    value={selectedAssignmentId}
-                    onChange={(e) => {
-                      setSelectedAssignmentId(e.target.value);
-                      setIsTaskPreviewOpen(false);
-                    }}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-2 focus:ring-[#8a0b26]/20 transition-all cursor-pointer shadow-2xs appearance-none pr-10"
-                  >
-                    {assignments.map((asg) => (
-                      <option key={asg.id} value={asg.id}>
-                        {asg.title}
-                      </option>
-                    ))}
-                  </select>
-                  <CaretDown size={18} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-                </div>
+                {/* Custom Assignment Dropdown Selector */}
+                <AssignmentSelect
+                  assignments={assignments}
+                  selectedAssignmentId={selectedAssignmentId}
+                  onSelect={(asg) => {
+                    setSelectedAssignmentId(asg.id);
+                    setIsTaskPreviewOpen(false);
+                  }}
+                  disabled={isSubmitting}
+                />
 
                 {/* Info Detail Soal & Lampiran */}
                 {activeAssignment && (
@@ -431,7 +419,7 @@ export default function App() {
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmitting || !pdfFile || !selectedNim}
+                  disabled={isSubmitting || !pdfFile || !selectedNim || !selectedAssignmentId}
                   className="px-8 py-3 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? "Mengirim Laporan..." : "Kirim Laporan"}
@@ -440,9 +428,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedAssignmentId("");
                     setSelectedNim("");
                     setPdfFile(null);
                     setSubmitError("");
+                    setIsTaskPreviewOpen(false);
                   }}
                   className="text-xs text-slate-500 hover:text-slate-800 px-3 py-2 cursor-pointer font-medium"
                 >
