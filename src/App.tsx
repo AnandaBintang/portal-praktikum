@@ -5,6 +5,9 @@ import {
   WarningCircle,
   SignOut,
   FileText,
+  CaretDown,
+  Eye,
+  ArrowSquareOut,
 } from "@phosphor-icons/react";
 import { StudentSelect, Student } from "./components/StudentSelect";
 import { SubmissionSuccessModal } from "./components/SubmissionSuccessModal";
@@ -41,6 +44,7 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [successModalData, setSuccessModalData] = useState<any | null>(null);
+  const [isTaskPreviewOpen, setIsTaskPreviewOpen] = useState(false);
 
   // Asprak Modals State
   const [selectedSubmissionForGrade, setSelectedSubmissionForGrade] = useState<SubmissionItem | null>(null);
@@ -254,58 +258,95 @@ export default function App() {
 
             <form onSubmit={handleStudentSubmit} className="space-y-4">
               {/* Question 1: Tugas Pekanan (Week) */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
-                    Tugas Pekanan (Week) <span className="text-[#8a0b26]">*</span>
+                    Pilihan Tugas Pekanan (Week) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih tugas pekanan yang ingin Anda kumpulkan
+                    Pilih pekan tugas untuk melihat butir soal dan mengumpulkan laporan
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  {assignments.map((asg) => {
-                    const isSelected = asg.id === selectedAssignmentId;
-                    return (
-                      <label
-                        key={asg.id}
-                        className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
-                          isSelected
-                            ? "bg-[#fdf2f4]/60 border-[#8a0b26] shadow-2xs"
-                            : "bg-white border-slate-200 hover:border-slate-300 text-slate-800"
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="assignmentGroup"
-                          checked={isSelected}
-                          onChange={() => setSelectedAssignmentId(asg.id)}
-                          className="w-4 h-4 mt-0.5 accent-[#8a0b26] cursor-pointer shrink-0"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-                            <span className={`text-xs font-semibold block leading-snug ${isSelected ? "text-[#8a0b26]" : "text-slate-900"}`}>
-                              {asg.title}
-                            </span>
-                            <span className="text-[11px] font-mono text-amber-700 shrink-0 whitespace-nowrap bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                              Batas: {new Date(asg.deadline).toLocaleDateString("id-ID", {
-                                timeZone: "Asia/Jakarta",
-                                day: "numeric",
-                                month: "short",
-                              })} ({new Date(asg.deadline).toLocaleTimeString("id-ID", {
-                                timeZone: "Asia/Jakarta",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })} WIB)
-                            </span>
-                          </div>
-                          <span className="text-[11px] text-slate-500 font-mono block mt-1">Week {asg.week}</span>
-                        </div>
-                      </label>
-                    );
-                  })}
+                {/* Dropdown Selector */}
+                <div className="relative">
+                  <select
+                    value={selectedAssignmentId}
+                    onChange={(e) => {
+                      setSelectedAssignmentId(e.target.value);
+                      setIsTaskPreviewOpen(false);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-2 focus:ring-[#8a0b26]/20 transition-all cursor-pointer shadow-2xs appearance-none pr-10"
+                  >
+                    {assignments.map((asg) => (
+                      <option key={asg.id} value={asg.id}>
+                        {asg.title}
+                      </option>
+                    ))}
+                  </select>
+                  <CaretDown size={18} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
                 </div>
+
+                {/* Info Detail Soal & Lampiran */}
+                {activeAssignment && (
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pb-2 border-b border-slate-200">
+                      <span className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
+                        Rincian & Butir Soal Praktikum
+                      </span>
+                      <span className="text-[11px] font-mono text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded shrink-0 self-start sm:self-auto font-medium">
+                        Batas: {new Date(activeAssignment.deadline).toLocaleDateString("id-ID", {
+                          timeZone: "Asia/Jakarta",
+                          day: "numeric",
+                          month: "short",
+                        })} ({new Date(activeAssignment.deadline).toLocaleTimeString("id-ID", {
+                          timeZone: "Asia/Jakarta",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })} WIB)
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed font-sans whitespace-pre-line shadow-2xs">
+                      {activeAssignment.description}
+                    </div>
+
+                    {activeAssignment.attachmentUrl && (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setIsTaskPreviewOpen(!isTaskPreviewOpen)}
+                            className="font-semibold text-[#8a0b26] hover:underline flex items-center gap-1.5 cursor-pointer py-1"
+                          >
+                            <Eye size={16} weight="bold" />
+                            <span>{isTaskPreviewOpen ? "Sembunyikan Lembar Soal" : "Lihat Lembar Soal Asli"}</span>
+                          </button>
+
+                          <a
+                            href={activeAssignment.attachmentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] font-mono text-slate-500 hover:text-slate-900 flex items-center gap-1 underline"
+                          >
+                            <span>Buka berkas di tab baru</span>
+                            <ArrowSquareOut size={12} />
+                          </a>
+                        </div>
+
+                        {isTaskPreviewOpen && (
+                          <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-xs animate-in fade-in duration-150">
+                            <img
+                              src={activeAssignment.attachmentUrl}
+                              alt="Lembar Soal Praktikum"
+                              className="w-full max-h-96 object-contain rounded-lg border border-slate-100 mx-auto"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Question 2: Student Identity (Searchable Dropdown) */}
