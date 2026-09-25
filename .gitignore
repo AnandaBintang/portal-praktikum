@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-ssr
+screenshots
+*.log
+.DS_Store
+.vscode
+.idea
+uploads/submissions/lap_*
+uploads/questions/soal_*

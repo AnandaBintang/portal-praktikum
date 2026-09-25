@@ -224,7 +224,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                 }`}
               >
                 <p className="text-[10px] font-mono opacity-80">Pekan {asg.week}</p>
-                <p className="font-bold text-xs truncate max-w-xs">{asg.title}</p>
+                <p className="font-bold text-xs whitespace-nowrap">{asg.title}</p>
               </button>
             );
           })}
