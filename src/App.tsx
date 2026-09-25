@@ -282,9 +282,10 @@ export default function App() {
                       <span className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
                         Rincian & Butir Soal Praktikum
                       </span>
-                      <span className="text-[11px] font-mono text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded shrink-0 self-start sm:self-auto font-medium">
+                      <span className="text-[11px] font-mono text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded shrink-0 self-start sm:self-auto font-medium">
                         Batas: {new Date(activeAssignment.deadline).toLocaleDateString("id-ID", {
                           timeZone: "Asia/Jakarta",
+                          weekday: "long",
                           day: "numeric",
                           month: "short",
                         })} ({new Date(activeAssignment.deadline).toLocaleTimeString("id-ID", {

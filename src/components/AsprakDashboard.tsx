@@ -234,6 +234,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               <span className="font-mono text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full text-[11px]">
                 Due Date: {new Date(activeAssignment.deadline).toLocaleString("id-ID", {
                   timeZone: "Asia/Jakarta",
+                  weekday: "long",
                   day: "numeric",
                   month: "short",
                   year: "numeric",

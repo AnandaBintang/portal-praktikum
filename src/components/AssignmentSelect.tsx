@@ -56,6 +56,7 @@ export const AssignmentSelect: React.FC<AssignmentSelectProps> = ({
               <p className="text-xs font-mono text-[#8a0b26]">
                 Week {selectedAssignment.week} - Batas: {new Date(selectedAssignment.deadline).toLocaleDateString("id-ID", {
                   timeZone: "Asia/Jakarta",
+                  weekday: "long",
                   day: "numeric",
                   month: "short",
                 })} ({new Date(selectedAssignment.deadline).toLocaleTimeString("id-ID", {
@@ -122,6 +123,7 @@ export const AssignmentSelect: React.FC<AssignmentSelectProps> = ({
                       <p className="text-[11px] font-mono text-amber-700 mt-1">
                         Batas Waktu: {new Date(asg.deadline).toLocaleDateString("id-ID", {
                           timeZone: "Asia/Jakarta",
+                          weekday: "long",
                           day: "numeric",
                           month: "short",
                         })} ({new Date(asg.deadline).toLocaleTimeString("id-ID", {
