@@ -135,7 +135,13 @@ export default function App() {
   };
 
   // Asprak Grade Save Handler
-  const handleSaveGrade = async (submissionId: string, finalScore: number, feedback: string) => {
+  const handleSaveGrade = async (
+    submissionId: string,
+    finalScore: number,
+    feedback: string,
+    isAiIndicated?: boolean,
+    aiIndicatedReason?: string
+  ) => {
     try {
       const res = await fetch(`/api/submissions/${submissionId}/grade`, {
         method: "PUT",
@@ -144,6 +150,8 @@ export default function App() {
           finalScore,
           feedback,
           asprakName: asprakUser?.name || "Asprak",
+          isAiIndicated,
+          aiIndicatedReason,
         }),
       });
       if (res.ok) {

@@ -28,13 +28,21 @@ export interface SubmissionItem {
   gradedAt?: string;
   gradedBy?: string;
   extractedSnippet?: string;
+  isAiIndicated?: boolean;
+  aiIndicatedReason?: string;
 }
 
 interface GradingModalProps {
   isOpen: boolean;
   onClose: () => void;
   submission: SubmissionItem | null;
-  onSaveGrade: (submissionId: string, finalScore: number, feedback: string) => Promise<void>;
+  onSaveGrade: (
+    submissionId: string,
+    finalScore: number,
+    feedback: string,
+    isAiIndicated?: boolean,
+    aiIndicatedReason?: string
+  ) => Promise<void>;
 }
 
 export const GradingModal: React.FC<GradingModalProps> = ({
@@ -45,20 +53,24 @@ export const GradingModal: React.FC<GradingModalProps> = ({
 }) => {
   if (!isOpen || !submission) return null;
 
-  const [score, setScore] = useState<number>(submission.finalScore ?? 80);
+  const [score, setScore] = useState<number>(submission.finalScore ?? 75);
   const [feedback, setFeedback] = useState<string>(submission.feedback ?? "");
+  const [isAiIndicated, setIsAiIndicated] = useState<boolean>(submission.isAiIndicated ?? false);
+  const [aiIndicatedReason, setAiIndicatedReason] = useState<string>(submission.aiIndicatedReason ?? "");
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    setScore(submission.finalScore ?? 80);
+    setScore(submission.finalScore ?? 75);
     setFeedback(submission.feedback ?? "");
+    setIsAiIndicated(submission.isAiIndicated ?? false);
+    setAiIndicatedReason(submission.aiIndicatedReason ?? "");
   }, [submission]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
     try {
-      await onSaveGrade(submission.id, Number(score), feedback);
+      await onSaveGrade(submission.id, Number(score), feedback, isAiIndicated, aiIndicatedReason);
       onClose();
     } finally {
       setIsSaving(false);
@@ -147,8 +159,8 @@ export const GradingModal: React.FC<GradingModalProps> = ({
           <div className="grid grid-cols-3 gap-3 text-center bg-white p-3 rounded-xl border border-rose-100 shadow-xs">
             <div>
               <span className="text-[10px] font-mono text-slate-500 block">Skor Kualitas Kode</span>
-              <span className="text-lg font-bold text-slate-900 font-mono">{submission.rawScore ?? 80}</span>
-              <span className="text-[10px] text-slate-400 block">Dasar (80-100)</span>
+              <span className="text-lg font-bold text-slate-900 font-mono">{submission.rawScore ?? 75}</span>
+              <span className="text-[10px] text-slate-400 block">Skor Riil (0-100)</span>
             </div>
 
             <div>
@@ -156,17 +168,36 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               <span className="text-lg font-bold text-rose-600 font-mono">
                 {submission.penaltyPoints > 0 ? `-${submission.penaltyPoints}` : "0"}
               </span>
-              <span className="text-[10px] text-slate-400 block">-5/hari (Floor 60)</span>
+              <span className="text-[10px] text-slate-400 block">-5/hari (Floor 2)</span>
             </div>
 
             <div>
               <span className="text-[10px] font-mono text-slate-500 block">Usulan Nilai AI</span>
               <span className="text-xl font-extrabold text-[#8a0b26] font-mono">
-                {submission.finalScore ?? 80}
+                {submission.finalScore ?? 75}
               </span>
               <span className="text-[10px] text-emerald-600 block font-semibold">Rekomendasi</span>
             </div>
           </div>
+
+          {/* AI Indicated Banner */}
+          {submission.isAiIndicated && (
+            <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full bg-purple-600 text-white font-mono font-bold text-[10px] tracking-wide">
+                  AI INDICATED
+                </span>
+                <span className="font-semibold text-xs text-purple-900">
+                  Laporan / Kode Terindikasi Dibuat Menggunakan AI
+                </span>
+              </div>
+              {submission.aiIndicatedReason && (
+                <p className="text-[11px] text-purple-700 font-mono pl-1">
+                  Indikasi: {submission.aiIndicatedReason}
+                </p>
+              )}
+            </div>
+          )}
 
           <div>
             <span className="text-[11px] font-bold text-slate-700 block mb-1">Catatan Analisis AI:</span>
@@ -213,6 +244,30 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-800 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] resize-none"
               />
             </div>
+          </div>
+
+          {/* AI Indicated Toggle for Asprak */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <label className="flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={isAiIndicated}
+                onChange={(e) => setIsAiIndicated(e.target.checked)}
+                className="rounded border-slate-300 text-[#8a0b26] focus:ring-[#8a0b26] cursor-pointer"
+              />
+              <span className="text-xs font-semibold text-slate-800">
+                Beri Label Status &ldquo;AI Indicated&rdquo;
+              </span>
+            </label>
+            {isAiIndicated && (
+              <input
+                type="text"
+                placeholder="Alasan / catatan indikasi AI (opsional)"
+                value={aiIndicatedReason}
+                onChange={(e) => setAiIndicatedReason(e.target.value)}
+                className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-700 outline-none focus:border-[#8a0b26] sm:w-72"
+              />
+            )}
           </div>
 
           <div className="flex justify-end gap-3 pt-2">

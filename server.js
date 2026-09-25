@@ -471,6 +471,8 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       rawScore: gradeResult.rawScore,
       finalScore: gradeResult.finalScore,
       feedback: gradeResult.feedback,
+      isAiIndicated: Boolean(gradeResult.isAiIndicated),
+      aiIndicatedReason: gradeResult.aiIndicatedReason || "",
       status: "GRADED",
       gradedAt: gradeResult.gradedAt,
       gradedBy: gradeResult.gradedBy,
@@ -506,7 +508,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
 
 // Asprak Override Grade Endpoint
 app.put("/api/submissions/:id/grade", (req, res) => {
-  const { finalScore, feedback, asprakName } = req.body;
+  const { finalScore, feedback, asprakName, isAiIndicated, aiIndicatedReason } = req.body;
   const submissions = readJson("submissions.json", []);
   const index = submissions.findIndex((s) => s.id === req.params.id);
 
@@ -523,6 +525,8 @@ app.put("/api/submissions/:id/grade", (req, res) => {
     ...submissions[index],
     finalScore: scoreNum,
     feedback: feedback !== undefined ? feedback.trim() : submissions[index].feedback,
+    isAiIndicated: typeof isAiIndicated === "boolean" ? isAiIndicated : submissions[index].isAiIndicated,
+    aiIndicatedReason: aiIndicatedReason !== undefined ? aiIndicatedReason : submissions[index].aiIndicatedReason,
     gradedBy: `Asprak: ${asprakName || "Admin"} (Manual Override)`,
     gradedAt: new Date().toISOString(),
     status: "GRADED",
@@ -549,7 +553,6 @@ app.get("/api/rekap/csv", (_req, res) => {
   const rows = students.map((std) => {
     const row = [std.nim, `"${std.name.replace(/"/g, '""')}"`, std.class];
     let totalScore = 0;
-    let gradedCount = 0;
 
     assignments.forEach((asg) => {
       const sub = submissions.find(
@@ -557,16 +560,18 @@ app.get("/api/rekap/csv", (_req, res) => {
       );
       if (sub && sub.finalScore !== undefined) {
         row.push(sub.finalScore);
-        row.push(sub.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu");
+        const lateStatus = sub.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu";
+        const aiStatus = sub.isAiIndicated ? `${lateStatus} (AI Indicated)` : lateStatus;
+        row.push(`"${aiStatus}"`);
         totalScore += sub.finalScore;
-        gradedCount++;
       } else {
-        row.push("-");
-        row.push("Belum Kumpul");
+        // Tidak mengumpulkan tugas mendapatkan nilai 0
+        row.push(0);
+        row.push('"Belum Kumpul"');
       }
     });
 
-    const avg = gradedCount > 0 ? (totalScore / gradedCount).toFixed(1) : "0.0";
+    const avg = assignments.length > 0 ? (totalScore / assignments.length).toFixed(1) : "0.0";
     row.push(avg);
     return row.join(",");
   });

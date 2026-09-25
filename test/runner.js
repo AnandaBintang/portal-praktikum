@@ -1,7 +1,13 @@
 import assert from "node:assert";
-import { calculateLatePenalty, clampGrade, buildGradingPrompt, parseAiGradingResponse } from "../server/gradingLogic.js";
+import {
+  calculateLatePenalty,
+  clampGrade,
+  buildGradingPrompt,
+  parseAiGradingResponse,
+  detectAiIndicators,
+} from "../server/gradingLogic.js";
 
-console.log("Running Unit Tests: Grading & Penalty Logic...");
+console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
 
 // Test 1: On-time submission penalty is 0
 {
@@ -23,37 +29,48 @@ console.log("Running Unit Tests: Grading & Penalty Logic...");
   assert.strictEqual(penalty.isLate, true);
 }
 
-// Test 3: 3 days late submission -> -15 points
+// Test 3: Floor threshold 2 clamp (minimum score 2/100 if submitted, regardless of late penalty)
 {
-  const deadline = "2026-09-20T23:59:00.000Z";
-  const submittedAt = "2026-09-23T23:59:00.000Z";
-  const penalty = calculateLatePenalty(submittedAt, deadline);
-  assert.strictEqual(penalty.daysLate, 3);
-  assert.strictEqual(penalty.penaltyPoints, 15);
-  assert.strictEqual(penalty.isLate, true);
-}
+  // Raw score 50 - 60 penalty = -10 -> must clamp to 2
+  const floorScore = clampGrade(50, 60);
+  assert.strictEqual(floorScore, 2, "Late submission score should clamp to floor threshold 2");
 
-// Test 4: Floor threshold 60 clamp
-{
-  // Raw score 80 - 30 penalty = 50 -> must clamp to 60
-  const finalScore = clampGrade(80, 30);
-  assert.strictEqual(finalScore, 60, "Score should not fall below 60 threshold");
+  // Raw score 10 - 20 penalty = -10 -> must clamp to 2
+  const lowFloor = clampGrade(10, 20);
+  assert.strictEqual(lowFloor, 2);
 
   // Raw score 95 - 10 penalty = 85 -> 85
   const normalScore = clampGrade(95, 10);
   assert.strictEqual(normalScore, 85);
 
-  // Raw score 75 - 0 penalty = 75
-  const cleanScore = clampGrade(75, 0);
-  assert.strictEqual(cleanScore, 75);
+  // Raw score 40 - 0 penalty = 40 (objective real score, no floor of 80 or 60)
+  const realScore = clampGrade(40, 0);
+  assert.strictEqual(realScore, 40, "Objective real score should not be artificially boosted to 80");
 }
 
-// Test 5: Parse AI response JSON safely
+// Test 4: Parse AI response JSON with objective score and AI indication
 {
-  const mockAiOutput = `Berikut evaluasi laporan:\n\`\`\`json\n{\n  "rawScore": 92,\n  "feedback": "Penjelasan terstruktur, kode Go berjalan sesuai spesifikasi."\n}\n\`\`\``;
+  const mockAiOutput = `\`\`\`json
+{
+  "rawScore": 45,
+  "feedback": "Kode Golang mengalami compile error pada tipe data dan rumus belum sesuai.",
+  "isAiIndicated": true,
+  "aiIndicatedReason": "Format penjelasan menggunakan template khas ChatGPT dan frasa klise AI."
+}
+\`\`\``;
   const parsed = parseAiGradingResponse(mockAiOutput);
-  assert.strictEqual(parsed.rawScore, 92);
-  assert.ok(parsed.feedback.includes("terstruktur"));
+  assert.strictEqual(parsed.rawScore, 45, "Should preserve objective score 45");
+  assert.strictEqual(parsed.isAiIndicated, true);
+  assert.ok(parsed.aiIndicatedReason.includes("ChatGPT"));
+}
+
+// Test 5: Heuristic detection of AI boilerplate text
+{
+  const aiText = "Sebagai model bahasa AI, tentu berikut adalah kode perhitungan luas lingkaran di Golang.";
+  const humanText = "Laporan praktikum modul 1. Kode program menghitung luas lingkaran dan konversi suhu.";
+  
+  assert.strictEqual(detectAiIndicators(aiText).isAiIndicated, true);
+  assert.strictEqual(detectAiIndicators(humanText).isAiIndicated, false);
 }
 
 console.log("All unit tests passed successfully!");

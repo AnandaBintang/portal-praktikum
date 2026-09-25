@@ -43,7 +43,9 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>(
     assignments[0]?.id || "ALL"
   );
-  const [filterStatus, setFilterStatus] = useState<"ALL" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE">("ALL");
+  const [filterStatus, setFilterStatus] = useState<
+    "ALL" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED"
+  >("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
   const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
@@ -80,6 +82,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       if (filterStatus === "SUBMITTED") matchStatus = row.isSubmitted;
       else if (filterStatus === "NOT_SUBMITTED") matchStatus = !row.isSubmitted;
       else if (filterStatus === "LATE") matchStatus = row.isLate;
+      else if (filterStatus === "AI_INDICATED") matchStatus = Boolean(row.submission?.isAiIndicated);
 
       return matchQuery && matchStatus;
     });
@@ -90,6 +93,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const totalSubmitted = monitoringRows.filter((r) => r.isSubmitted).length;
   const totalNotSubmitted = totalStudents - totalSubmitted;
   const totalLate = monitoringRows.filter((r) => r.isLate).length;
+  const totalAiIndicated = monitoringRows.filter((r) => r.submission?.isAiIndicated).length;
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
 
   return (
@@ -289,9 +293,10 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer"
             >
               <option value="ALL">Semua Status</option>
-              <option value="SUBMITTED">Sudah Kumpul</option>
-              <option value="NOT_SUBMITTED">Belum Kumpul</option>
-              <option value="LATE">Terlambat</option>
+              <option value="SUBMITTED">Sudah Kumpul ({totalSubmitted})</option>
+              <option value="NOT_SUBMITTED">Belum Kumpul ({totalNotSubmitted})</option>
+              <option value="LATE">Terlambat ({totalLate})</option>
+              <option value="AI_INDICATED">AI Indicated ({totalAiIndicated})</option>
             </select>
           </div>
         </div>
@@ -326,7 +331,17 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                         {row.student.nim}
                       </td>
                       <td className="py-3 px-4">
-                        <span className="font-semibold text-slate-900 block">{row.student.name}</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-slate-900 block">{row.student.name}</span>
+                          {sub?.isAiIndicated && (
+                            <span
+                              title={sub.aiIndicatedReason || "Laporan dan/atau kode terindikasi digenerate AI"}
+                              className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-mono font-bold shrink-0"
+                            >
+                              AI Indicated
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[10px] text-slate-500 font-mono">{row.student.class}</span>
                       </td>
 
@@ -399,7 +414,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             {sub.finalScore}
                           </span>
                         ) : (
-                          <span className="text-slate-400">-</span>
+                          <span className="text-sm font-semibold text-slate-400 font-mono">0</span>
                         )}
                       </td>
 

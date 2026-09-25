@@ -1,7 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildGradingPrompt, parseAiGradingResponse, clampGrade } from "./gradingLogic.js";
+import {
+  buildGradingPrompt,
+  parseAiGradingResponse,
+  clampGrade,
+  detectAiIndicators,
+} from "./gradingLogic.js";
 import { extractTextFromPdf } from "./pdfExtractor.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -37,7 +42,12 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
   const prompt = buildGradingPrompt(assignment, student, pdfText);
   const { url, apiKey } = getEnvConfig();
 
-  let rawScore = 85;
+  // Initial heuristic check for obvious AI markers
+  const heuristicAi = detectAiIndicators(pdfText);
+  let isAiIndicated = heuristicAi.isAiIndicated;
+  let aiIndicatedReason = heuristicAi.aiIndicatedReason;
+
+  let rawScore = 75;
   let feedback = "Laporan praktikum berhasil dievaluasi otomatis.";
   let gradedBy = "AI 9Router (Draft Rekomendasi)";
 
@@ -54,7 +64,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
         messages: [
           {
             role: "system",
-            content: "Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang). Berikan penilaian objektif berdasarkan rubrik dan keluarkan HANYA JSON valid.",
+            content: "Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang). Berikan penilaian objektif dan riil (0-100) serta deteksi indikasi AI sesuai pedoman, keluarkan HANYA JSON valid.",
           },
           {
             role: "user",
@@ -62,7 +72,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
           },
         ],
         temperature: 0.2,
-        max_tokens: 300,
+        max_tokens: 400,
       }),
       signal: AbortSignal.timeout(25000), // 25s timeout
     });
@@ -73,42 +83,53 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
       if (content) {
         const parsed = parseAiGradingResponse(content);
         if (typeof parsed.rawScore === "number") {
-          rawScore = Math.max(80, Math.min(100, Math.round(parsed.rawScore)));
+          // Objective real score 0-100 without artificial floor of 80
+          rawScore = Math.max(0, Math.min(100, Math.round(parsed.rawScore)));
         }
         if (parsed.feedback) {
           feedback = parsed.feedback;
+        }
+        if (parsed.isAiIndicated) {
+          isAiIndicated = true;
+          aiIndicatedReason = parsed.aiIndicatedReason || aiIndicatedReason || "Dokumen dan/atau kode terindikasi dibuat oleh AI.";
         }
       }
     } else {
       console.warn("9Router non-200 response:", response.status, await response.text());
       if (pdfText.length > 2500 && pdfText.includes("package main")) {
-        rawScore = 95;
+        rawScore = 90;
         feedback = "Struktur kode Golang dan laporan lengkap dengan analisis alur logika yang baik.";
-      } else if (pdfText.length > 1000) {
-        rawScore = 88;
-        feedback = "Kode program ada, namun pembahasan fungsi dan penanganan error masih perlu diperdalam.";
-      } else {
+      } else if (pdfText.length > 1000 && pdfText.includes("package main")) {
         rawScore = 80;
-        feedback = "Laporan memuat kode program dasar, disarankan melengkapi penjelasan narasi dan screenshot eksekusi.";
+        feedback = "Kode program ada, namun pembahasan fungsi dan penanganan error masih perlu diperdalam.";
+      } else if (pdfText.length > 500) {
+        rawScore = 65;
+        feedback = "Laporan memuat kode program dasar, pembahasan masih sangat minim.";
+      } else {
+        rawScore = 40;
+        feedback = "Isi laporan sangat singkat, belum memenuhi standar spesifikasi tugas praktikum.";
       }
       gradedBy = "AI Heuristic Engine (Fallback)";
     }
   } catch (err) {
     console.error("Auto-grading AI error:", err.message);
     if (pdfText.length > 2500 && pdfText.includes("package main")) {
-      rawScore = 95;
+      rawScore = 90;
       feedback = "Struktur kode Golang dan laporan lengkap dengan analisis alur logika yang baik.";
-    } else if (pdfText.length > 1000) {
-      rawScore = 88;
-      feedback = "Kode program ada, namun pembahasan fungsi dan penanganan error masih perlu diperdalam.";
-    } else {
+    } else if (pdfText.length > 1000 && pdfText.includes("package main")) {
       rawScore = 80;
-      feedback = "Laporan memuat kode program dasar, disarankan melengkapi penjelasan narasi dan screenshot eksekusi.";
+      feedback = "Kode program ada, namun pembahasan fungsi dan penanganan error masih perlu diperdalam.";
+    } else if (pdfText.length > 500) {
+      rawScore = 65;
+      feedback = "Laporan memuat kode program dasar, pembahasan masih sangat minim.";
+    } else {
+      rawScore = 40;
+      feedback = "Isi laporan sangat singkat, belum memenuhi standar spesifikasi tugas praktikum.";
     }
     gradedBy = "AI Heuristic Engine (Fallback)";
   }
 
-  // Calculate final score with lateness penalty clamped at threshold 60
+  // Calculate final score with lateness penalty clamped at threshold 2
   const finalScore = clampGrade(rawScore, penaltyPoints);
 
   return {
@@ -118,6 +139,8 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
     feedback,
     gradedBy,
     gradedAt: new Date().toISOString(),
+    isAiIndicated,
+    aiIndicatedReason,
   };
 }
 
