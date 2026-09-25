@@ -3,6 +3,7 @@ dist
 dist-ssr
 screenshots
 *.log
+.env
 .DS_Store
 .vscode
 .idea

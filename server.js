@@ -6,10 +6,25 @@ import multer from "multer";
 import { fileURLToPath } from "node:url";
 import { calculateLatePenalty } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
-import { gradeSubmissionWithAi } from "./server/aiService.js";
+import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load .env sederhana (stdlib, tanpa dependency) agar NINE_ROUTER_API_KEY
+// terbaca walau server distart tanpa export manual. ponytail: ganti dotenv
+// kalau nanti butuh fitur env yang lebih kompleks (expansion, multiline).
+try {
+  const envPath = path.join(__dirname, ".env");
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (m && !(m[1] in process.env)) {
+        process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+      }
+    }
+  }
+} catch { /* abaikan, fallback ke process.env */ }
 
 const app = express();
 const PORT = process.env.PORT || 5230;
@@ -140,27 +155,71 @@ app.get("/api/assignments/:id", (req, res) => {
   res.json({ success: true, data: asg });
 });
 
-app.post("/api/assignments", uploadQuestion.single("attachment"), (req, res) => {
+// Auto-generate Title & Description from Uploaded Question File
+app.post("/api/assignments/generate-details", uploadQuestion.single("attachment"), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "Berkas soal tidak ditemukan!" });
+    }
+    const weekNum = parseInt(req.body.week, 10) || 1;
+    const filePath = path.join(QUESTIONS_DIR, req.file.filename);
+    const details = await generateAssignmentDetailsFromFile(filePath, req.file.mimetype, weekNum);
+    res.json({
+      success: true,
+      title: details.title,
+      description: details.description,
+      fileName: req.file.filename,
+      attachmentUrl: `/uploads/questions/${req.file.filename}`,
+    });
+  } catch (err) {
+    console.error("Generate details error:", err);
+    res.status(500).json({ success: false, message: "Gagal menganalisis berkas soal!" });
+  }
+});
+
+app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, res) => {
   const { title, course, description, deadline, week } = req.body;
 
-  if (!title || !deadline) {
-    return res.status(400).json({ success: false, message: "Judul dan deadline wajib diisi!" });
+  if (!deadline) {
+    return res.status(400).json({ success: false, message: "Batas waktu deadline wajib diisi!" });
+  }
+
+  const weekNum = parseInt(week, 10) || 1;
+  let finalTitle = (title || "").trim();
+  let finalDescription = (description || "").trim();
+
+  let attachmentUrl = "";
+  if (req.file) {
+    attachmentUrl = `/uploads/questions/${req.file.filename}`;
+    const filePath = path.join(QUESTIONS_DIR, req.file.filename);
+
+    if (!finalTitle || !finalDescription) {
+      try {
+        const details = await generateAssignmentDetailsFromFile(filePath, req.file.mimetype, weekNum);
+        if (!finalTitle) finalTitle = details.title;
+        if (!finalDescription) finalDescription = details.description;
+      } catch (e) {
+        console.error("Auto generate on save failed:", e.message);
+      }
+    }
+  }
+
+  if (!finalTitle) {
+    finalTitle = `Week ${weekNum}: Tugas Mandiri Praktikum`;
+  }
+  if (!finalDescription) {
+    finalDescription = `Tugas Mandiri Week ${weekNum}: Kerjakan instruksi sesuai berkas lampiran praktikum.`;
   }
 
   const assignments = readJson("assignments.json", []);
   const newId = `week-${String(assignments.length + 1).padStart(2, "0")}`;
 
-  let attachmentUrl = "";
-  if (req.file) {
-    attachmentUrl = `/uploads/questions/${req.file.filename}`;
-  }
-
   const newAssignment = {
     id: newId,
-    week: parseInt(week, 10) || assignments.length + 1,
-    title: title.trim(),
-    course: course || "Algoritma & Pemrograman 1",
-    description: (description || "").trim(),
+    week: weekNum,
+    title: finalTitle,
+    course: (course || "Algoritma & Pemrograman 1").trim(),
+    description: finalDescription,
     deadline: new Date(deadline).toISOString(),
     attachmentUrl,
     createdAt: new Date().toISOString(),
@@ -172,7 +231,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), (req, res) => 
   res.json({ success: true, data: newAssignment });
 });
 
-app.put("/api/assignments/:id", uploadQuestion.single("attachment"), (req, res) => {
+app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req, res) => {
   const assignments = readJson("assignments.json", []);
   const index = assignments.findIndex((a) => a.id === req.params.id);
 
@@ -182,19 +241,34 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), (req, res) 
 
   const { title, course, description, deadline, week } = req.body;
   const current = assignments[index];
+  const weekNum = week ? parseInt(week, 10) : current.week;
+
+  let finalTitle = title !== undefined ? title.trim() : current.title;
+  let finalDescription = description !== undefined ? description.trim() : current.description;
 
   let attachmentUrl = current.attachmentUrl;
   if (req.file) {
     attachmentUrl = `/uploads/questions/${req.file.filename}`;
+    const filePath = path.join(QUESTIONS_DIR, req.file.filename);
+
+    if (!finalTitle || !finalDescription) {
+      try {
+        const details = await generateAssignmentDetailsFromFile(filePath, req.file.mimetype, weekNum);
+        if (!finalTitle) finalTitle = details.title;
+        if (!finalDescription) finalDescription = details.description;
+      } catch (e) {
+        console.error("Auto generate on put failed:", e.message);
+      }
+    }
   }
 
   assignments[index] = {
     ...current,
-    title: title ? title.trim() : current.title,
+    title: finalTitle || current.title,
     course: course ? course.trim() : current.course,
-    description: description !== undefined ? description.trim() : current.description,
+    description: finalDescription || current.description,
     deadline: deadline ? new Date(deadline).toISOString() : current.deadline,
-    week: week ? parseInt(week, 10) : current.week,
+    week: weekNum,
     attachmentUrl,
   };
 

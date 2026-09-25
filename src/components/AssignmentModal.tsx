@@ -29,10 +29,11 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
 }) => {
   const [week, setWeek] = useState<number>(1);
   const [title, setTitle] = useState("");
-  const [course, setCourse] = useState("Algoritma & Pemrograman 1");
+  const course = "Algoritma & Pemrograman 1";
   const [description, setDescription] = useState("");
   const [deadline, setDeadline] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [isAnalyzingFile, setIsAnalyzingFile] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -40,7 +41,6 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
     if (assignment) {
       setWeek(assignment.week);
       setTitle(assignment.title);
-      setCourse(assignment.course || "Algoritma & Pemrograman 1");
       setDescription(assignment.description);
       try {
         const d = new Date(assignment.deadline);
@@ -53,7 +53,6 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
     } else {
       setWeek(1);
       setTitle("");
-      setCourse("Algoritma & Pemrograman 1");
       setDescription("");
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 7);
@@ -61,13 +60,57 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       setDeadline(`${nextWeek.getFullYear()}-${pad(nextWeek.getMonth() + 1)}-${pad(nextWeek.getDate())}T23:59`);
     }
     setFile(null);
+    setIsAnalyzingFile(false);
     setErrorMsg("");
   }, [assignment, isOpen]);
 
   if (!isOpen) return null;
 
+  const handleFileSelect = async (selectedFile: File | null) => {
+    setFile(selectedFile);
+    if (selectedFile) {
+      setIsAnalyzingFile(true);
+      setErrorMsg("");
+      try {
+        const formData = new FormData();
+        formData.append("attachment", selectedFile);
+        formData.append("week", String(week));
+
+        const res = await fetch("/api/assignments/generate-details", {
+          method: "POST",
+          body: formData,
+        });
+        const data = await res.json();
+
+        if (res.ok && data.success) {
+          if (data.title && (!title || !title.trim())) {
+            setTitle(data.title);
+          }
+          if (data.description && (!description || !description.trim())) {
+            setDescription(data.description);
+          }
+        }
+      } catch (err) {
+        console.warn("Auto-generate details error:", err);
+      } finally {
+        setIsAnalyzingFile(false);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!deadline) {
+      setErrorMsg("Batas waktu deadline wajib ditentukan!");
+      return;
+    }
+
+    if (!file && !assignment?.attachmentUrl && (!title.trim() || !description.trim())) {
+      setErrorMsg("Judul dan deskripsi wajib diisi jika tidak mengunggah berkas soal!");
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMsg("");
 
@@ -151,30 +194,16 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
             </div>
             <div className="col-span-2 space-y-1">
               <label className="block text-[11px] font-semibold text-slate-600 font-mono">
-                MATA KULIAH *
+                MATA KULIAH
               </label>
               <input
                 type="text"
-                required
+                readOnly
                 value={course}
-                onChange={(e) => setCourse(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
+                title="Mata kuliah praktikum ini tetap ke Algoritma & Pemrograman 1"
+                className="w-full bg-slate-100 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-700 font-medium cursor-not-allowed select-none"
               />
             </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-600 font-mono">
-              JUDUL TUGAS PEKANAN *
-            </label>
-            <input
-              type="text"
-              required
-              placeholder="Contoh: Week 2: Percabangan & Perulangan di Golang"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
-            />
           </div>
 
           <div className="space-y-1">
@@ -194,28 +223,22 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-600 font-mono">
-              DESKRIPSI & BUTIR SOAL TUGAS MANDIRI *
-            </label>
-            <textarea
-              rows={4}
-              required
-              placeholder="Tuliskan petunjuk tugas, spesifikasi kode Golang yang wajib dibuat, format laporan..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
-            />
-          </div>
+            <div className="flex items-center justify-between">
+              <label className="block text-[11px] font-semibold text-slate-600 font-mono">
+                LAMPIRAN BERKAS SOAL (PDF ATAU GAMBAR)
+              </label>
+              {isAnalyzingFile && (
+                <span className="text-[10px] font-mono text-[#8a0b26] animate-pulse font-semibold">
+                  Menganalisis berkas soal via AI...
+                </span>
+              )}
+            </div>
 
-          <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-600 font-mono">
-              LAMPIRAN BERKAS SOAL (PDF ATAU GAMBAR)
-            </label>
             <div className="relative border border-dashed border-slate-300 hover:border-[#8a0b26] rounded-xl p-4 text-center cursor-pointer transition-colors bg-slate-50">
               <input
                 type="file"
                 accept=".pdf,image/*"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                onChange={(e) => handleFileSelect(e.target.files?.[0] || null)}
                 className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
               />
               <div className="flex flex-col items-center justify-center gap-1.5 text-xs text-slate-500">
@@ -223,7 +246,9 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
                 <span className="font-semibold text-slate-800">
                   {file ? file.name : "Pilih atau seret berkas lampiran soal (PDF / Gambar)"}
                 </span>
-                <span className="text-[10px] text-slate-400 font-mono">Maksimal 15 MB</span>
+                <span className="text-[10px] text-slate-400 font-mono">
+                  Maksimal 15 MB. Judul dan deskripsi otomatis terisi dari berkas ini.
+                </span>
               </div>
             </div>
             {assignment?.attachmentUrl && !file && (
@@ -236,6 +261,42 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
             )}
           </div>
 
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="block text-[11px] font-semibold text-slate-600 font-mono">
+                JUDUL TUGAS PEKANAN
+              </label>
+              <span className="text-[10px] text-slate-400 font-mono">
+                Otomatis di-generate dari berkas jika dikosongkan
+              </span>
+            </div>
+            <input
+              type="text"
+              placeholder={`Contoh: Week ${week}: Luas Lingkaran & Konversi Suhu`}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label className="block text-[11px] font-semibold text-slate-600 font-mono">
+                DESKRIPSI & BUTIR SOAL TUGAS MANDIRI
+              </label>
+              <span className="text-[10px] text-slate-400 font-mono">
+                Otomatis di-generate dari berkas jika dikosongkan
+              </span>
+            </div>
+            <textarea
+              rows={4}
+              placeholder="Tuliskan petunjuk tugas, atau biarkan kosong untuk di-generate otomatis dari berkas soal..."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
+            />
+          </div>
+
           <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
             <button
               type="button"
@@ -246,11 +307,17 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isAnalyzingFile}
               className="px-6 py-2.5 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <FloppyDisk size={16} weight="bold" />
-              <span>{isSubmitting ? "Menyimpan..." : "Simpan Tugas"}</span>
+              <span>
+                {isSubmitting
+                  ? "Menyimpan..."
+                  : isAnalyzingFile
+                  ? "Menganalisis Berkas..."
+                  : "Simpan Tugas"}
+              </span>
             </button>
           </div>
         </form>
