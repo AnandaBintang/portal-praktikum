@@ -45,10 +45,6 @@ export const StudentSelect: React.FC<StudentSelectProps> = ({
 
   return (
     <div className="relative w-full" ref={dropdownRef}>
-      <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider font-mono">
-        PILIH IDENTITAS MAHASISWA *
-      </label>
-
       {/* Trigger Button */}
       <button
         type="button"
