@@ -2,14 +2,8 @@ import React, { useState, useEffect } from "react";
 import {
   FilePdf,
   UploadSimple,
-  CheckCircle,
   WarningCircle,
-  ShieldCheck,
   SignOut,
-  SignIn,
-  ArrowSquareOut,
-  CaretDown,
-  CaretUp,
   FileText,
 } from "@phosphor-icons/react";
 import { StudentSelect, Student } from "./components/StudentSelect";
@@ -47,7 +41,6 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [successModalData, setSuccessModalData] = useState<any | null>(null);
-  const [isQuestionExpanded, setIsQuestionExpanded] = useState(false);
 
   // Asprak Modals State
   const [selectedSubmissionForGrade, setSelectedSubmissionForGrade] = useState<SubmissionItem | null>(null);
@@ -181,19 +174,19 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0b0f17] text-[#f8fafc] font-sans antialiased selection:bg-[#38bdf8] selection:text-[#0b0f17]">
+    <div className="min-h-screen flex flex-col bg-[#f1f5f9] text-slate-900 font-sans antialiased selection:bg-[#8a0b26] selection:text-white">
       {/* ── Minimalist Top Nav ── */}
-      <nav className="border-b border-[#1e293b] bg-[#0f172a]/80 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between">
+      <nav className="border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#38bdf8]/10 border border-[#38bdf8]/30 flex items-center justify-center text-[#38bdf8]">
+          <div className="w-8 h-8 rounded-lg bg-[#fdf2f4] border border-[#fecdd3] flex items-center justify-center text-[#8a0b26]">
             <FileText size={18} weight="bold" />
           </div>
           <div>
-            <h1 className="text-sm font-bold text-white tracking-tight">
+            <h1 className="text-sm font-bold text-slate-900 tracking-tight">
               Formulir Pengumpulan Praktikum
             </h1>
-            <p className="text-[11px] text-slate-400 font-mono">
-              Algoritma & Pemrograman 1 · Kelas IF-50-REG-04
+            <p className="text-[11px] text-slate-500 font-mono">
+              Algoritma & Pemrograman 1 - Kelas IF-50-REG-04
             </p>
           </div>
         </div>
@@ -205,13 +198,13 @@ export default function App() {
                 onClick={() =>
                   setActivePortal(activePortal === "mahasiswa" ? "asprak" : "mahasiswa")
                 }
-                className="px-3 py-1.5 rounded-lg bg-[#1e293b] hover:bg-[#243247] text-xs font-semibold text-[#38bdf8] border border-[#334155] transition-colors cursor-pointer"
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#8a0b26] border border-slate-200 transition-colors cursor-pointer"
               >
                 {activePortal === "mahasiswa" ? "Buka Dashboard Asprak" : "Lihat Tampilan Form"}
               </button>
               <button
                 onClick={handleLogout}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                 title="Keluar"
               >
                 <SignOut size={16} />
@@ -220,7 +213,7 @@ export default function App() {
           ) : (
             <button
               onClick={() => setIsLoginModalOpen(true)}
-              className="text-xs text-slate-400 hover:text-slate-200 transition-colors cursor-pointer py-1 px-2.5 rounded-lg hover:bg-[#1e293b]"
+              className="text-xs text-slate-600 hover:text-[#8a0b26] font-medium transition-colors cursor-pointer py-1.5 px-3 rounded-lg hover:bg-slate-100"
             >
               Login Asprak
             </button>
@@ -230,43 +223,43 @@ export default function App() {
 
       {/* ── Main Content Area ── */}
       <main className="flex-1 py-8 px-4 sm:px-6">
-        {/* VIEW 1: GOOGLE FORM CLEAN STYLE (STUDENT PORTAL) */}
+        {/* VIEW 1: GOOGLE FORMS CLEAN LIGHT STYLE (STUDENT PORTAL) */}
         {activePortal === "mahasiswa" && (
           <div className="max-w-2xl mx-auto space-y-4">
-            {/* Form Header Card */}
-            <div className="bg-[#121927] border border-[#202d45] border-t-8 border-t-[#0284c7] rounded-2xl p-6 sm:p-8 shadow-sm space-y-4">
+            {/* Form Header Card with iconic crimson accent top bar */}
+            <div className="bg-white border border-slate-200 border-t-[10px] border-t-[#8a0b26] rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
               <div>
-                <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-white tracking-tight">
+                <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-900 tracking-tight">
                   Pengumpulan Tugas Praktikum
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
                   Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma & Pemrograman 1 (Golang).
                   Silakan pilih modul tugas, pilih nama Anda pada daftar kelas, dan lampirkan berkas laporan praktikum berformat PDF.
                 </p>
               </div>
 
-              <div className="pt-3 border-t border-[#1e293b] flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 font-mono">
-                <span>Kelas: <strong className="text-white">IF-50-REG-04</strong></span>
-                <span className="text-rose-400">* Menunjukkan pertanyaan wajib</span>
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 font-mono">
+                <span>Kelas: <strong className="text-slate-900 font-bold">IF-50-REG-04</strong></span>
+                <span className="text-[#8a0b26] font-medium">* Menunjukkan pertanyaan wajib</span>
               </div>
             </div>
 
             {/* Error Banner */}
             {submitError && (
-              <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-                <WarningCircle size={18} weight="fill" className="shrink-0 text-rose-400" />
+              <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <WarningCircle size={18} weight="fill" className="shrink-0 text-rose-600" />
                 <span>{submitError}</span>
               </div>
             )}
 
             <form onSubmit={handleStudentSubmit} className="space-y-4">
               {/* Question 1: Modul Tugas Praktikum */}
-              <div className="bg-[#121927] border border-[#202d45] rounded-2xl p-6 space-y-3 shadow-sm">
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
-                  <label className="block text-sm font-bold text-white">
-                    Modul Tugas Mingguan <span className="text-rose-400">*</span>
+                  <label className="block text-sm font-bold text-slate-900">
+                    Modul Tugas Mingguan <span className="text-[#8a0b26]">*</span>
                   </label>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Pilih modul praktikum yang ingin Anda kumpulkan
                   </p>
                 </div>
@@ -279,8 +272,8 @@ export default function App() {
                         key={asg.id}
                         className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition-all ${
                           isSelected
-                            ? "bg-[#16233b] border-[#38bdf8] text-white"
-                            : "bg-[#090d16] border-[#1e293b] text-slate-300 hover:border-slate-500"
+                            ? "bg-[#fdf2f4]/60 border-[#8a0b26] shadow-2xs"
+                            : "bg-white border-slate-200 hover:border-slate-300 text-slate-800"
                         }`}
                       >
                         <input
@@ -288,81 +281,35 @@ export default function App() {
                           name="assignmentGroup"
                           checked={isSelected}
                           onChange={() => setSelectedAssignmentId(asg.id)}
-                          className="w-4 h-4 mt-0.5 accent-[#0284c7] cursor-pointer shrink-0"
+                          className="w-4 h-4 mt-0.5 accent-[#8a0b26] cursor-pointer shrink-0"
                         />
                         <div className="flex-1 min-w-0">
                           <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-                            <span className="text-xs font-semibold block leading-snug">{asg.title}</span>
-                            <span className="text-[11px] font-mono text-amber-400 shrink-0 whitespace-nowrap">
+                            <span className={`text-xs font-semibold block leading-snug ${isSelected ? "text-[#8a0b26]" : "text-slate-900"}`}>
+                              {asg.title}
+                            </span>
+                            <span className="text-[11px] font-mono text-amber-700 shrink-0 whitespace-nowrap bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                               Batas: {new Date(asg.deadline).toLocaleDateString("id-ID", {
                                 day: "numeric",
                                 month: "short",
                               })}
                             </span>
                           </div>
-                          <span className="text-[11px] text-slate-400 font-mono block mt-0.5">Pekan {asg.week}</span>
+                          <span className="text-[11px] text-slate-500 font-mono block mt-1">Pekan {asg.week}</span>
                         </div>
                       </label>
                     );
                   })}
                 </div>
-
-                {/* Collapsible Question / Task Instructions */}
-                {activeAssignment && (
-                  <div className="pt-2 border-t border-[#1e293b]">
-                    <button
-                      type="button"
-                      onClick={() => setIsQuestionExpanded(!isQuestionExpanded)}
-                      className="text-xs text-[#38bdf8] hover:underline flex items-center gap-1 font-medium cursor-pointer"
-                    >
-                      <span>{isQuestionExpanded ? "Sembunyikan Petunjuk Soal" : "Lihat Petunjuk & Butir Soal"}</span>
-                      {isQuestionExpanded ? <CaretUp size={14} /> : <CaretDown size={14} />}
-                    </button>
-
-                    {isQuestionExpanded && (
-                      <div className="mt-3 p-4 rounded-xl bg-[#090d16] border border-[#1e293b] space-y-2 text-xs text-slate-300">
-                        <div className="flex justify-between items-center text-[11px] font-mono pb-2 border-b border-[#1e293b]">
-                          <span className="text-slate-400">Tenggat Waktu:</span>
-                          <span className="text-amber-400 font-bold">
-                            {new Date(activeAssignment.deadline).toLocaleString("id-ID", {
-                              weekday: "long",
-                              day: "numeric",
-                              month: "long",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })} WIB
-                          </span>
-                        </div>
-                        <p className="whitespace-pre-line leading-relaxed text-[11px]">
-                          {activeAssignment.description}
-                        </p>
-                        {activeAssignment.attachmentUrl && (
-                          <div className="pt-2">
-                            <a
-                              href={activeAssignment.attachmentUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 text-[#38bdf8] hover:underline font-mono text-[11px]"
-                            >
-                              <FilePdf size={16} weight="fill" className="text-rose-400" />
-                              <span>Unduh Berkas Lampiran Soal</span>
-                              <ArrowSquareOut size={12} />
-                            </a>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
 
               {/* Question 2: Student Identity (Searchable Dropdown) */}
-              <div className="bg-[#121927] border border-[#202d45] rounded-2xl p-6 space-y-3 shadow-sm">
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
-                  <label className="block text-sm font-bold text-white">
-                    Nama & NIM Mahasiswa <span className="text-rose-400">*</span>
+                  <label className="block text-sm font-bold text-slate-900">
+                    Nama & NIM Mahasiswa <span className="text-[#8a0b26]">*</span>
                   </label>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Pilih nama Anda dari daftar mahasiswa kelas IF-50-REG-04
                   </p>
                 </div>
@@ -376,17 +323,17 @@ export default function App() {
               </div>
 
               {/* Question 3: PDF File Upload */}
-              <div className="bg-[#121927] border border-[#202d45] rounded-2xl p-6 space-y-3 shadow-sm">
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
-                  <label className="block text-sm font-bold text-white">
-                    Laporan Praktikum (Format PDF) <span className="text-rose-400">*</span>
+                  <label className="block text-sm font-bold text-slate-900">
+                    Laporan Praktikum (Format PDF) <span className="text-[#8a0b26]">*</span>
                   </label>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 mt-0.5">
                     Unggah 1 file PDF yang memuat source code Golang dan screenshot output eksekusi terminal
                   </p>
                 </div>
 
-                <div className="relative border border-dashed border-[#334155] hover:border-[#38bdf8] rounded-xl p-5 text-center cursor-pointer transition-colors bg-[#090d16]">
+                <div className="relative border-2 border-dashed border-slate-300 hover:border-[#8a0b26] rounded-xl p-5 text-center cursor-pointer transition-colors bg-slate-50/60">
                   <input
                     type="file"
                     accept=".pdf"
@@ -408,26 +355,26 @@ export default function App() {
                   />
 
                   {pdfFile ? (
-                    <div className="flex items-center justify-between p-3 rounded-lg bg-[#16233b] border border-[#38bdf8]/40 text-left">
+                    <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#fdf2f4] border border-[#fecdd3] text-left">
                       <div className="flex items-center gap-3 min-w-0">
-                        <FilePdf size={28} className="text-rose-400 shrink-0" weight="fill" />
+                        <FilePdf size={28} className="text-[#8a0b26] shrink-0" weight="fill" />
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-white truncate">{pdfFile.name}</p>
-                          <p className="text-[11px] font-mono text-slate-400">
-                            {Math.round(pdfFile.size / 1024)} KB · Berkas PDF siap dikirim
+                          <p className="text-xs font-semibold text-slate-900 truncate">{pdfFile.name}</p>
+                          <p className="text-[11px] font-mono text-slate-500">
+                            {Math.round(pdfFile.size / 1024)} KB - Berkas PDF siap dikirim
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] text-[#38bdf8] font-semibold underline shrink-0">
+                      <span className="text-[11px] text-[#8a0b26] font-semibold underline shrink-0">
                         Ganti File
                       </span>
                     </div>
                   ) : (
                     <div className="flex flex-col items-center justify-center gap-1.5 text-xs py-2">
-                      <UploadSimple size={24} className="text-[#38bdf8]" />
-                      <p className="font-semibold text-white">Tambahkan File Laporan</p>
-                      <p className="text-[11px] text-slate-500 font-mono">
-                        Pilih file dari perangkat Anda (Maksimal 25 MB)
+                      <UploadSimple size={24} className="text-[#8a0b26]" />
+                      <p className="font-semibold text-slate-800">Tambahkan File Laporan</p>
+                      <p className="text-[11px] text-slate-400 font-mono">
+                        Pilih file PDF dari perangkat Anda (Maksimal 25 MB)
                       </p>
                     </div>
                   )}
@@ -439,7 +386,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={isSubmitting || !pdfFile || !selectedNim}
-                  className="px-8 py-3 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-8 py-3 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? "Mengirim Laporan..." : "Kirim Laporan"}
                 </button>
@@ -451,7 +398,7 @@ export default function App() {
                     setPdfFile(null);
                     setSubmitError("");
                   }}
-                  className="text-xs text-slate-400 hover:text-white px-3 py-2 cursor-pointer"
+                  className="text-xs text-slate-500 hover:text-slate-800 px-3 py-2 cursor-pointer font-medium"
                 >
                   Kosongkan formulir
                 </button>
@@ -522,8 +469,8 @@ export default function App() {
       />
 
       {/* ── Minimal Footer ── */}
-      <footer className="mt-auto border-t border-[#1e293b]/60 py-6 text-center text-xs text-slate-500 font-mono">
-        Praktikum Algoritma & Pemrograman 1 — Teknik Informatika
+      <footer className="mt-auto border-t border-slate-200 py-6 text-center text-xs text-slate-500 font-mono">
+        Praktikum Algoritma & Pemrograman 1 - Teknik Informatika
       </footer>
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { X, BookOpen, UploadSimple, FloppyDisk, CalendarBlank } from "@phosphor-icons/react";
+import { X, BookOpen, UploadSimple, FloppyDisk } from "@phosphor-icons/react";
 
 export interface AssignmentItem {
   id: string;
@@ -42,7 +42,6 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       setTitle(assignment.title);
       setCourse(assignment.course || "Algoritma & Pemrograman 1");
       setDescription(assignment.description);
-      // Format to datetime-local input YYYY-MM-DDTHH:mm
       try {
         const d = new Date(assignment.deadline);
         const pad = (n: number) => String(n).padStart(2, "0");
@@ -56,7 +55,6 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       setTitle("");
       setCourse("Algoritma & Pemrograman 1");
       setDescription("");
-      // Default deadline: 7 days from now at 23:59
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 7);
       const pad = (n: number) => String(n).padStart(2, "0");
@@ -107,31 +105,31 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="w-full max-w-xl bg-[#0f172a] border border-[#334155] rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
+      <div className="w-full max-w-xl bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto text-slate-800">
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 text-slate-400 hover:text-white p-1 rounded-lg hover:bg-[#1e293b]"
+          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
         >
           <X size={20} />
         </button>
 
-        <div className="flex items-center gap-3 border-b border-[#1e293b] pb-4">
-          <div className="w-10 h-10 rounded-2xl bg-[#38bdf8]/10 text-[#38bdf8] flex items-center justify-center">
+        <div className="flex items-center gap-3 border-b border-slate-200 pb-4">
+          <div className="w-10 h-10 rounded-2xl bg-[#fdf2f4] text-[#8a0b26] flex items-center justify-center">
             <BookOpen size={22} weight="duotone" />
           </div>
           <div>
-            <h3 className="font-display font-extrabold text-lg text-white">
+            <h3 className="font-display font-extrabold text-lg text-slate-900">
               {assignment ? "Edit Modul Tugas Mingguan" : "Buat Modul Tugas Praktikum Baru"}
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-500">
               Pengaturan materi, soal mandiri, dan batas waktu pengumpulan mahasiswa.
             </p>
           </div>
         </div>
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs">
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-xs">
             {errorMsg}
           </div>
         )}
@@ -139,7 +137,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-3 gap-3">
             <div className="space-y-1">
-              <label className="block text-[11px] font-semibold text-slate-300 font-mono">
+              <label className="block text-[11px] font-semibold text-slate-600 font-mono">
                 PEKAN KE- *
               </label>
               <input
@@ -148,11 +146,11 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
                 required
                 value={week}
                 onChange={(e) => setWeek(Number(e.target.value))}
-                className="w-full bg-[#090d16] border border-[#334155] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#38bdf8] font-mono"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono"
               />
             </div>
             <div className="col-span-2 space-y-1">
-              <label className="block text-[11px] font-semibold text-slate-300 font-mono">
+              <label className="block text-[11px] font-semibold text-slate-600 font-mono">
                 MATA KULIAH *
               </label>
               <input
@@ -160,13 +158,13 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
                 required
                 value={course}
                 onChange={(e) => setCourse(e.target.value)}
-                className="w-full bg-[#090d16] border border-[#334155] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#38bdf8]"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
               />
             </div>
           </div>
 
           <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-300 font-mono">
+            <label className="block text-[11px] font-semibold text-slate-600 font-mono">
               JUDUL MODUL TUGAS *
             </label>
             <input
@@ -175,12 +173,12 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               placeholder="Contoh: Modul 4: Array, Slice, & Map di Golang"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full bg-[#090d16] border border-[#334155] rounded-xl px-3.5 py-2.5 text-xs text-white outline-none focus:border-[#38bdf8]"
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-300 font-mono">
+            <label className="block text-[11px] font-semibold text-slate-600 font-mono">
               BATAS WAKTU (DUE DATE & JAM) *
             </label>
             <input
@@ -188,15 +186,15 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               required
               value={deadline}
               onChange={(e) => setDeadline(e.target.value)}
-              className="w-full bg-[#090d16] border border-[#334155] rounded-xl px-3.5 py-2 text-xs text-white outline-none focus:border-[#38bdf8] font-mono cursor-pointer"
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono cursor-pointer"
             />
-            <p className="text-[10px] text-slate-500 font-mono">
-              Mahasiswa yang mengumpulkan melewati waktu ini akan otomatis dikenakan penalti -5 poin/hari.
+            <p className="text-[10px] text-slate-400 font-mono">
+              Pengumpulan melebihi batas waktu akan otomatis dikenakan penalti -5 poin per hari.
             </p>
           </div>
 
           <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-300 font-mono">
+            <label className="block text-[11px] font-semibold text-slate-600 font-mono">
               DESKRIPSI & BUTIR SOAL TUGAS MANDIRI *
             </label>
             <textarea
@@ -205,51 +203,51 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               placeholder="Tuliskan petunjuk tugas, spesifikasi kode Golang yang wajib dibuat, format laporan..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full bg-[#090d16] border border-[#334155] rounded-xl p-3 text-xs text-slate-200 outline-none focus:border-[#38bdf8]"
+              className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="block text-[11px] font-semibold text-slate-300 font-mono">
+            <label className="block text-[11px] font-semibold text-slate-600 font-mono">
               LAMPIRAN BERKAS SOAL (PDF ATAU GAMBAR)
             </label>
-            <div className="relative border border-dashed border-[#334155] hover:border-[#38bdf8] rounded-xl p-4 text-center cursor-pointer transition-colors bg-[#090d16]">
+            <div className="relative border border-dashed border-slate-300 hover:border-[#8a0b26] rounded-xl p-4 text-center cursor-pointer transition-colors bg-slate-50">
               <input
                 type="file"
                 accept=".pdf,image/*"
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
                 className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
               />
-              <div className="flex flex-col items-center justify-center gap-1.5 text-xs text-slate-400">
-                <UploadSimple size={20} className="text-[#38bdf8]" />
-                <span className="font-semibold text-white">
-                  {file ? file.name : "Klik atau seret berkas soal ke sini (PDF / Gambar)"}
+              <div className="flex flex-col items-center justify-center gap-1.5 text-xs text-slate-500">
+                <UploadSimple size={20} className="text-[#8a0b26]" />
+                <span className="font-semibold text-slate-800">
+                  {file ? file.name : "Pilih atau seret berkas lampiran soal (PDF / Gambar)"}
                 </span>
-                <span className="text-[10px] text-slate-500 font-mono">Maksimal 15 MB</span>
+                <span className="text-[10px] text-slate-400 font-mono">Maksimal 15 MB</span>
               </div>
             </div>
             {assignment?.attachmentUrl && !file && (
-              <p className="text-[10px] text-slate-400 font-mono mt-1">
+              <p className="text-[10px] text-slate-500 font-mono mt-1">
                 Lampiran saat ini:{" "}
-                <a href={assignment.attachmentUrl} target="_blank" rel="noreferrer" className="text-[#38bdf8] underline">
+                <a href={assignment.attachmentUrl} target="_blank" rel="noreferrer" className="text-[#8a0b26] underline">
                   Unduh Berkas Lampiran
                 </a>
               </p>
             )}
           </div>
 
-          <div className="flex justify-end gap-3 pt-3 border-t border-[#1e293b]">
+          <div className="flex justify-end gap-3 pt-3 border-t border-slate-200">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-[#334155] text-slate-300 hover:bg-[#1e293b] text-xs font-semibold"
+              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-6 py-2.5 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] text-white font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              className="px-6 py-2.5 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <FloppyDisk size={16} weight="bold" />
               <span>{isSubmitting ? "Menyimpan..." : "Simpan Tugas"}</span>

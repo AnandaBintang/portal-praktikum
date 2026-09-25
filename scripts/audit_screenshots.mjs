@@ -19,11 +19,11 @@ async function run() {
 
   const page = await browser.newPage();
 
-  // 1. Student Portal on Mobile & Desktop
+  // 1. Student Portal on Mobile & Desktop (full page to see all cards + Kirim button)
   for (const vp of viewports) {
     await page.setViewport({ width: vp.width, height: vp.height, isMobile: vp.isMobile });
     await page.goto("http://127.0.0.1:5230/", { waitUntil: "networkidle0" });
-    await page.screenshot({ path: `screenshots/student_${vp.name}.png` });
+    await page.screenshot({ path: `screenshots/student_${vp.name}.png`, fullPage: true });
   }
 
   // 2. Asprak Dashboard (set auth in localStorage first)
@@ -45,7 +45,7 @@ async function run() {
       if (asprakBtn) asprakBtn.click();
     });
     await new Promise((r) => setTimeout(r, 600));
-    await page.screenshot({ path: `screenshots/asprak_${vp.name}.png` });
+    await page.screenshot({ path: `screenshots/asprak_${vp.name}.png`, fullPage: false });
   }
 
   await browser.close();

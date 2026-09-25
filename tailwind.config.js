@@ -7,16 +7,16 @@ export default {
   theme: {
     extend: {
       colors: {
-        void: "#090d16",
-        surface: "#0f172a",
-        card: "#1e293b",
-        "card-hover": "#243247",
-        dim: "#334155",
-        subtle: "#64748b",
-        primary: "#38bdf8", // Sky / Cyan
-        accent: "#10b981",  // Emerald
-        warn: "#f59e0b",    // Amber
-        danger: "#f43f5e",  // Rose
+        crimson: {
+          DEFAULT: "#8a0b26",
+          hover: "#70091f",
+          active: "#5b0618",
+          light: "#fdf2f4",
+          border: "#fecdd3",
+        },
+        surface: "#ffffff",
+        canvas: "#f1f5f9",
+        border: "#e2e8f0",
       },
       fontFamily: {
         sans: ["Inter", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
