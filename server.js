@@ -1,0 +1,525 @@
+import express from "express";
+import cors from "cors";
+import fs from "node:fs";
+import path from "node:path";
+import multer from "multer";
+import { fileURLToPath } from "node:url";
+import { calculateLatePenalty } from "./server/gradingLogic.js";
+import { extractTextFromPdf } from "./server/pdfExtractor.js";
+import { gradeSubmissionWithAi } from "./server/aiService.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = process.env.PORT || 5230;
+
+// Middleware
+app.use(cors());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Storage Directories
+const DATA_DIR = path.join(__dirname, "data");
+const UPLOADS_DIR = path.join(__dirname, "uploads");
+const QUESTIONS_DIR = path.join(UPLOADS_DIR, "questions");
+const SUBMISSIONS_DIR = path.join(UPLOADS_DIR, "submissions");
+
+[DATA_DIR, UPLOADS_DIR, QUESTIONS_DIR, SUBMISSIONS_DIR].forEach((dir) => {
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+});
+
+// Serve uploaded files statically
+app.use("/uploads", express.static(UPLOADS_DIR));
+
+// Configure Multer for File Uploads
+const questionStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, QUESTIONS_DIR),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    const safeName = `soal_${Date.now()}_${Math.random().toString(36).substring(2, 7)}${ext}`;
+    cb(null, safeName);
+  },
+});
+
+const submissionStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, SUBMISSIONS_DIR),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname);
+    const safeName = `lap_${Date.now()}_${Math.random().toString(36).substring(2, 7)}${ext}`;
+    cb(null, safeName);
+  },
+});
+
+const uploadQuestion = multer({
+  storage: questionStorage,
+  limits: { fileSize: 15 * 1024 * 1024 }, // 15MB limit
+});
+
+const uploadSubmission = multer({
+  storage: submissionStorage,
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB limit
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype === "application/pdf" || file.originalname.toLowerCase().endsWith(".pdf")) {
+      cb(null, true);
+    } else {
+      cb(new Error("Format berkas harus berupa dokumen PDF!"));
+    }
+  },
+});
+
+// Helper: JSON Persistence with safe read/write
+function readJson(fileName, fallback = []) {
+  const filePath = path.join(DATA_DIR, fileName);
+  try {
+    if (!fs.existsSync(filePath)) {
+      fs.writeFileSync(filePath, JSON.stringify(fallback, null, 2));
+      return fallback;
+    }
+    const raw = fs.readFileSync(filePath, "utf-8");
+    return JSON.parse(raw);
+  } catch (err) {
+    console.error(`Error reading ${fileName}:`, err.message);
+    return fallback;
+  }
+}
+
+function writeJson(fileName, data) {
+  const filePath = path.join(DATA_DIR, fileName);
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
+}
+
+// ── AUTH ENDPOINTS ──
+app.post("/api/auth/login", (req, res) => {
+  const { username, password } = req.body;
+  // Default Asprak / Dosen account
+  if (username === "admin" && password === "***REMOVED***") {
+    return res.json({
+      success: true,
+      token: "asprak_token_2026_authorized",
+      user: {
+        username: "admin",
+        name: "Asisten Praktikum Alpro 1",
+        role: "asprak",
+      },
+    });
+  }
+  return res.status(401).json({ success: false, message: "Kredensial login salah!" });
+});
+
+// ── HEALTH CHECK ──
+app.get("/api/health", (_req, res) => {
+  res.json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+// ── ASSIGNMENTS CRUD ──
+app.get("/api/assignments", (_req, res) => {
+  const assignments = readJson("assignments.json", []);
+  const submissions = readJson("submissions.json", []);
+  const students = readJson("students.json", []);
+
+  // Enrich with stats
+  const enriched = assignments.map((asg) => {
+    const asgSubs = submissions.filter((s) => s.assignmentId === asg.id);
+    const gradedCount = asgSubs.filter((s) => s.status === "GRADED").length;
+    return {
+      ...asg,
+      totalSubmitted: asgSubs.length,
+      totalGraded: gradedCount,
+      totalStudents: students.length,
+    };
+  });
+
+  res.json({ success: true, data: enriched });
+});
+
+app.get("/api/assignments/:id", (req, res) => {
+  const assignments = readJson("assignments.json", []);
+  const asg = assignments.find((a) => a.id === req.params.id);
+  if (!asg) return res.status(404).json({ success: false, message: "Tugas tidak ditemukan" });
+  res.json({ success: true, data: asg });
+});
+
+app.post("/api/assignments", uploadQuestion.single("attachment"), (req, res) => {
+  const { title, course, description, deadline, week } = req.body;
+
+  if (!title || !deadline) {
+    return res.status(400).json({ success: false, message: "Judul dan deadline wajib diisi!" });
+  }
+
+  const assignments = readJson("assignments.json", []);
+  const newId = `modul-${String(assignments.length + 1).padStart(2, "0")}`;
+
+  let attachmentUrl = "";
+  if (req.file) {
+    attachmentUrl = `/uploads/questions/${req.file.filename}`;
+  }
+
+  const newAssignment = {
+    id: newId,
+    week: parseInt(week, 10) || assignments.length + 1,
+    title: title.trim(),
+    course: course || "Algoritma & Pemrograman 1",
+    description: (description || "").trim(),
+    deadline: new Date(deadline).toISOString(),
+    attachmentUrl,
+    createdAt: new Date().toISOString(),
+  };
+
+  assignments.push(newAssignment);
+  writeJson("assignments.json", assignments);
+
+  res.json({ success: true, data: newAssignment });
+});
+
+app.put("/api/assignments/:id", uploadQuestion.single("attachment"), (req, res) => {
+  const assignments = readJson("assignments.json", []);
+  const index = assignments.findIndex((a) => a.id === req.params.id);
+
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: "Tugas tidak ditemukan!" });
+  }
+
+  const { title, course, description, deadline, week } = req.body;
+  const current = assignments[index];
+
+  let attachmentUrl = current.attachmentUrl;
+  if (req.file) {
+    attachmentUrl = `/uploads/questions/${req.file.filename}`;
+  }
+
+  assignments[index] = {
+    ...current,
+    title: title ? title.trim() : current.title,
+    course: course ? course.trim() : current.course,
+    description: description !== undefined ? description.trim() : current.description,
+    deadline: deadline ? new Date(deadline).toISOString() : current.deadline,
+    week: week ? parseInt(week, 10) : current.week,
+    attachmentUrl,
+  };
+
+  writeJson("assignments.json", assignments);
+  res.json({ success: true, data: assignments[index] });
+});
+
+app.delete("/api/assignments/:id", (req, res) => {
+  let assignments = readJson("assignments.json", []);
+  const initialLen = assignments.length;
+  assignments = assignments.filter((a) => a.id !== req.params.id);
+
+  if (assignments.length === initialLen) {
+    return res.status(404).json({ success: false, message: "Tugas tidak ditemukan!" });
+  }
+
+  writeJson("assignments.json", assignments);
+  res.json({ success: true, message: "Tugas berhasil dihapus!" });
+});
+
+// ── STUDENTS CRUD ──
+app.get("/api/students", (_req, res) => {
+  const students = readJson("students.json", []);
+  res.json({ success: true, data: students });
+});
+
+app.post("/api/students", (req, res) => {
+  const { nim, name, studentClass } = req.body;
+  if (!nim || !name) {
+    return res.status(400).json({ success: false, message: "NIM dan Nama wajib diisi!" });
+  }
+
+  const students = readJson("students.json", []);
+  const cleanNim = nim.trim();
+
+  if (students.some((s) => s.nim === cleanNim)) {
+    return res.status(400).json({ success: false, message: `NIM ${cleanNim} sudah terdaftar!` });
+  }
+
+  const newStudent = {
+    nim: cleanNim,
+    name: name.trim(),
+    class: (studentClass || "IF-01").trim(),
+  };
+
+  students.push(newStudent);
+  // Sort alphabetically by name
+  students.sort((a, b) => a.name.localeCompare(b.name));
+  writeJson("students.json", students);
+
+  res.json({ success: true, data: newStudent });
+});
+
+app.put("/api/students/:nim", (req, res) => {
+  const students = readJson("students.json", []);
+  const index = students.findIndex((s) => s.nim === req.params.nim);
+
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: "Mahasiswa tidak ditemukan!" });
+  }
+
+  const { name, studentClass } = req.body;
+  students[index] = {
+    ...students[index],
+    name: name ? name.trim() : students[index].name,
+    class: studentClass ? studentClass.trim() : students[index].class,
+  };
+
+  writeJson("students.json", students);
+  res.json({ success: true, data: students[index] });
+});
+
+app.delete("/api/students/:nim", (req, res) => {
+  let students = readJson("students.json", []);
+  const initialLen = students.length;
+  students = students.filter((s) => s.nim !== req.params.nim);
+
+  if (students.length === initialLen) {
+    return res.status(404).json({ success: false, message: "Mahasiswa tidak ditemukan!" });
+  }
+
+  writeJson("students.json", students);
+  res.json({ success: true, message: "Mahasiswa berhasil dihapus!" });
+});
+
+app.post("/api/students/bulk", (req, res) => {
+  const { csvText, defaultClass } = req.body;
+  if (!csvText) {
+    return res.status(400).json({ success: false, message: "Data teks CSV tidak boleh kosong!" });
+  }
+
+  const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const students = readJson("students.json", []);
+  let addedCount = 0;
+
+  lines.forEach((line) => {
+    // Format: NIM, Nama, [Kelas]
+    const parts = line.split(/[,;\t]/).map((p) => p.trim());
+    if (parts.length >= 2) {
+      const nim = parts[0];
+      const name = parts[1];
+      const cls = parts[2] || defaultClass || "IF-01";
+
+      if (nim && name && !students.some((s) => s.nim === nim)) {
+        students.push({ nim, name, class: cls });
+        addedCount++;
+      }
+    }
+  });
+
+  students.sort((a, b) => a.name.localeCompare(b.name));
+  writeJson("students.json", students);
+
+  res.json({ success: true, addedCount, totalStudents: students.length });
+});
+
+// ── SUBMISSIONS & AUTO-GRADING ──
+app.get("/api/submissions", (req, res) => {
+  const { assignmentId, studentNim } = req.query;
+  let submissions = readJson("submissions.json", []);
+
+  if (assignmentId) {
+    submissions = submissions.filter((s) => s.assignmentId === assignmentId);
+  }
+  if (studentNim) {
+    submissions = submissions.filter((s) => s.studentNim === studentNim);
+  }
+
+  res.json({ success: true, data: submissions });
+});
+
+// Student Submission Endpoint (Public)
+app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res) => {
+  try {
+    const { assignmentId, studentNim } = req.body;
+
+    if (!assignmentId || !studentNim || !req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Assignment, identitas Mahasiswa, dan berkas PDF wajib disertakan!",
+      });
+    }
+
+    const assignments = readJson("assignments.json", []);
+    const asg = assignments.find((a) => a.id === assignmentId);
+    if (!asg) {
+      return res.status(404).json({ success: false, message: "Modul tugas tidak ditemukan!" });
+    }
+
+    const students = readJson("students.json", []);
+    const student = students.find((s) => s.nim === studentNim);
+    if (!student) {
+      return res.status(404).json({ success: false, message: "Mahasiswa tidak terdaftar!" });
+    }
+
+    const submittedAt = new Date().toISOString();
+    const penalty = calculateLatePenalty(submittedAt, asg.deadline);
+
+    // Save initial submission record
+    const submissions = readJson("submissions.json", []);
+    const subId = `sub-${Date.now()}`;
+    const fileSizeFormatted = `${Math.round(req.file.size / 1024)} KB`;
+    const uploadedFilePath = path.join(SUBMISSIONS_DIR, req.file.filename);
+    const publicFilePath = `/uploads/submissions/${req.file.filename}`;
+
+    // Extract text from PDF in background / immediately
+    let pdfText = "";
+    try {
+      pdfText = await extractTextFromPdf(uploadedFilePath);
+    } catch (e) {
+      console.error("Text extract failed:", e.message);
+    }
+
+    // Trigger AI Auto-grading with 9Router
+    const gradeResult = await gradeSubmissionWithAi(
+      asg,
+      student,
+      pdfText || "Laporan praktikum format PDF.",
+      penalty.penaltyPoints
+    );
+
+    // Check if student already submitted this assignment: overwrite or update
+    const existingIndex = submissions.findIndex(
+      (s) => s.assignmentId === assignmentId && s.studentNim === studentNim
+    );
+
+    const submissionData = {
+      id: subId,
+      assignmentId,
+      studentNim: student.nim,
+      studentName: student.name,
+      studentClass: student.class,
+      submittedAt,
+      fileName: req.file.originalname,
+      filePath: publicFilePath,
+      fileSize: fileSizeFormatted,
+      isLate: penalty.isLate,
+      daysLate: penalty.daysLate,
+      penaltyPoints: penalty.penaltyPoints,
+      rawScore: gradeResult.rawScore,
+      finalScore: gradeResult.finalScore,
+      feedback: gradeResult.feedback,
+      status: "GRADED",
+      gradedAt: gradeResult.gradedAt,
+      gradedBy: gradeResult.gradedBy,
+      extractedSnippet: (pdfText || "").slice(0, 500),
+    };
+
+    if (existingIndex !== -1) {
+      submissions[existingIndex] = { ...submissions[existingIndex], ...submissionData };
+    } else {
+      submissions.push(submissionData);
+    }
+
+    writeJson("submissions.json", submissions);
+
+    // Respond to student cleanly WITHOUT exposing autograding score
+    res.json({
+      success: true,
+      message: "Laporan praktikum berhasil dikumpulkan dan tersimpan aman di sistem.",
+      submission: {
+        id: subId,
+        submittedAt,
+        fileName: req.file.originalname,
+        fileSize: fileSizeFormatted,
+        isLate: penalty.isLate,
+        daysLate: penalty.daysLate,
+      },
+    });
+  } catch (err) {
+    console.error("Submission error:", err);
+    res.status(500).json({ success: false, message: err.message || "Gagal mengunggah laporan!" });
+  }
+});
+
+// Asprak Override Grade Endpoint
+app.put("/api/submissions/:id/grade", (req, res) => {
+  const { finalScore, feedback, asprakName } = req.body;
+  const submissions = readJson("submissions.json", []);
+  const index = submissions.findIndex((s) => s.id === req.params.id);
+
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
+  }
+
+  const scoreNum = parseInt(finalScore, 10);
+  if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > 100) {
+    return res.status(400).json({ success: false, message: "Nilai harus berada di rentang 0-100!" });
+  }
+
+  submissions[index] = {
+    ...submissions[index],
+    finalScore: scoreNum,
+    feedback: feedback !== undefined ? feedback.trim() : submissions[index].feedback,
+    gradedBy: `Asprak: ${asprakName || "Admin"} (Manual Override)`,
+    gradedAt: new Date().toISOString(),
+    status: "GRADED",
+  };
+
+  writeJson("submissions.json", submissions);
+  res.json({ success: true, data: submissions[index] });
+});
+
+// ── REKAP CSV EXPORT ──
+app.get("/api/rekap/csv", (_req, res) => {
+  const students = readJson("students.json", []);
+  const assignments = readJson("assignments.json", []);
+  const submissions = readJson("submissions.json", []);
+
+  // Header
+  const headers = ["NIM", "Nama Mahasiswa", "Kelas"];
+  assignments.forEach((asg) => {
+    headers.push(`"${asg.title.replace(/"/g, '""')} (Nilai)"`);
+    headers.push(`"${asg.title.replace(/"/g, '""')} (Status)"`);
+  });
+  headers.push("Rata-Rata Nilai");
+
+  const rows = students.map((std) => {
+    const row = [std.nim, `"${std.name.replace(/"/g, '""')}"`, std.class];
+    let totalScore = 0;
+    let gradedCount = 0;
+
+    assignments.forEach((asg) => {
+      const sub = submissions.find(
+        (s) => s.assignmentId === asg.id && s.studentNim === std.nim
+      );
+      if (sub && sub.finalScore !== undefined) {
+        row.push(sub.finalScore);
+        row.push(sub.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu");
+        totalScore += sub.finalScore;
+        gradedCount++;
+      } else {
+        row.push("-");
+        row.push("Belum Kumpul");
+      }
+    });
+
+    const avg = gradedCount > 0 ? (totalScore / gradedCount).toFixed(1) : "0.0";
+    row.push(avg);
+    return row.join(",");
+  });
+
+  const csvContent = [headers.join(","), ...rows].join("\n");
+  const filename = `Rekap_Nilai_Alpro1_${new Date().toISOString().split("T")[0]}.csv`;
+
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.send(csvContent);
+});
+
+// Serve Frontend in Production or Fallback (Express 4/5 compatible)
+const DIST_DIR = path.join(__dirname, "dist");
+if (fs.existsSync(DIST_DIR)) {
+  app.use(express.static(DIST_DIR));
+  app.use((_req, res) => {
+    const indexPath = path.join(DIST_DIR, "index.html");
+    if (fs.existsSync(indexPath)) {
+      res.sendFile(indexPath);
+    } else {
+      res.status(404).send("Not found");
+    }
+  });
+}
+
+// Start Server
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
+});

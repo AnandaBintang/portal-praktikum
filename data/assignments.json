@@ -1,0 +1,32 @@
+[
+  {
+    "id": "modul-01",
+    "week": 1,
+    "title": "Modul 1: Sintaks Dasar, Variabel, dan I/O Golang",
+    "course": "Algoritma & Pemrograman 1",
+    "description": "Tugas Mandiri Pekan 1:\n1. Buatlah program Golang untuk menghitung luas dan keliling lingkaran dengan nilai konstanta pi = 3.14. Nilai jari-jari diinput melalui fmt.Scan.\n2. Buatlah program konversi suhu dari Celcius ke Fahrenheit, Reamur, dan Kelvin.\n3. Susun laporan praktikum memuat: Source code, screenshot hasil eksekusi terminal, dan penjelasan baris kode.",
+    "deadline": "2026-09-15T23:59:00.000Z",
+    "attachmentUrl": "",
+    "createdAt": "2026-09-08T08:00:00.000Z"
+  },
+  {
+    "id": "modul-02",
+    "week": 2,
+    "title": "Modul 2: Percabangan (If-Else, Switch) & Perulangan (For)",
+    "course": "Algoritma & Pemrograman 1",
+    "description": "Tugas Mandiri Pekan 2:\n1. Buat program penentuan tarif parkir kendaraan bertingkat berdasarkan jam parkir dengan switch-case.\n2. Buat program pencetak pola segitiga angka dan deret bilangan prima menggunakan for loop bersarang.\n3. Susun laporan praktikum PDF memuat analisis kompleksitas alur logika, screenshot eksekusi, dan penjelasan detail.",
+    "deadline": "2026-09-22T23:59:00.000Z",
+    "attachmentUrl": "",
+    "createdAt": "2026-09-15T08:00:00.000Z"
+  },
+  {
+    "id": "modul-03",
+    "week": 3,
+    "title": "Modul 3: Fungsi, Multiple Return Values, dan Pointer Dasar",
+    "course": "Algoritma & Pemrograman 1",
+    "description": "Tugas Mandiri Pekan 3:\n1. Implementasikan fungsi matematika rekursif untuk menghitung faktorial dan deret Fibonacci.\n2. Buat fungsi swap nilai dua variabel menggunakan pointer (* dan &).\n3. Sertakan bukti uji kasus batas (edge cases) pada laporan praktikum.",
+    "deadline": "2026-09-29T23:59:00.000Z",
+    "attachmentUrl": "",
+    "createdAt": "2026-09-22T08:00:00.000Z"
+  }
+]
