@@ -104,7 +104,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono font-bold">
               AI 9ROUTER CONNECTED
             </span>
-            <span className="text-xs font-mono text-slate-400">Kelas: IF-01</span>
+            <span className="text-xs font-mono text-slate-400">Kelas: IF-50-REG-04</span>
           </div>
           <h2 className="font-display font-extrabold text-xl text-white mt-1">
             Dashboard Monitoring & Auto-Grading Praktikum
@@ -150,7 +150,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <Users size={16} className="text-[#38bdf8]" />
           </div>
           <div className="text-2xl font-extrabold font-mono text-white">{totalStudents}</div>
-          <p className="text-[11px] text-slate-500">Terdaftar di kelas IF-01</p>
+          <p className="text-[11px] text-slate-500">Terdaftar di kelas IF-50-REG-04</p>
         </div>
 
         <div className="p-4 rounded-2xl bg-[#0f172a] border border-[#334155] space-y-1">

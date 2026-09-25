@@ -237,7 +237,7 @@ app.post("/api/students", (req, res) => {
   const newStudent = {
     nim: cleanNim,
     name: name.trim(),
-    class: (studentClass || "IF-01").trim(),
+    class: (studentClass || "IF-50-REG-04").trim(),
   };
 
   students.push(newStudent);
@@ -296,7 +296,7 @@ app.post("/api/students/bulk", (req, res) => {
     if (parts.length >= 2) {
       const nim = parts[0];
       const name = parts[1];
-      const cls = parts[2] || defaultClass || "IF-01";
+      const cls = parts[2] || defaultClass || "IF-50-REG-04";
 
       if (nim && name && !students.some((s) => s.nim === nim)) {
         students.push({ nim, name, class: cls });

@@ -18,7 +18,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   const [activeTab, setActiveTab] = useState<"list" | "add" | "bulk">("list");
   const [newNim, setNewNim] = useState("");
   const [newName, setNewName] = useState("");
-  const [newClass, setNewClass] = useState("IF-01");
+  const [newClass, setNewClass] = useState("IF-50-REG-04");
   const [bulkText, setBulkText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [msg, setMsg] = useState("");
@@ -187,7 +187,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                   <input
                     type="text"
                     required
-                    placeholder="IF-01"
+                    placeholder="IF-50-REG-04"
                     value={newClass}
                     onChange={(e) => setNewClass(e.target.value)}
                     className="w-full bg-[#090d16] border border-[#334155] rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#38bdf8] font-mono"
@@ -228,7 +228,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                   required
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
-                  placeholder={`103012300021, Daffa Alfarizi, IF-01\n103012300022, Elsa Maharani, IF-01\n103012300023, Fajar Nugraha, IF-01`}
+                  placeholder={`108072600125, Daffa Alfarizi, IF-50-REG-04\n108072600126, Elsa Maharani, IF-50-REG-04`}
                   className="w-full bg-[#090d16] border border-[#334155] rounded-xl p-3 text-xs text-slate-200 outline-none focus:border-[#38bdf8] font-mono"
                 />
                 <p className="text-[10px] text-slate-500">
