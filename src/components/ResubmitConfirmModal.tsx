@@ -104,7 +104,7 @@ export const ResubmitConfirmModal: React.FC<ResubmitConfirmModalProps> = ({
         {/* Warning text */}
         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-slate-600 text-xs leading-relaxed">
           <p>
-            <strong>Peringatan:</strong> Pengiriman berkas baru akan secara permanen menimpa laporan sebelumnya, mencatat stempel waktu pengumpulan baru, dan memicu ulang evaluasi sistem AI.
+            <strong>Peringatan:</strong> Pengiriman berkas baru akan secara permanen menimpa laporan sebelumnya dan mencatat stempel waktu pengumpulan yang baru.
           </p>
         </div>
 

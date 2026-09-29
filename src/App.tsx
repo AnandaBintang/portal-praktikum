@@ -702,13 +702,10 @@ export default function App() {
                         dengan berkas{" "}
                         <span className="font-mono font-semibold text-slate-900 bg-amber-100/80 px-1.5 py-0.5 rounded border border-amber-200">
                           {existingSubmission.fileName}
-                        </span>
-                        {existingSubmission.finalScore !== undefined && (
-                          <span> (Nilai saat ini: <strong className="font-mono">{existingSubmission.finalScore}</strong>)</span>
-                        )}.
+                        </span>.
                       </p>
                       <p className="text-amber-900 font-medium">
-                        Jika Anda mengunggah berkas baru, berkas sebelumnya akan <strong className="underline">ditimpa (digantikan)</strong> dan evaluasi draf AI akan dihitung ulang.
+                        Jika Anda mengunggah berkas baru, berkas sebelumnya akan <strong className="underline">ditimpa (digantikan)</strong> dan pengumpulan tugas Anda akan diperbarui.
                       </p>
                     </div>
                   </div>

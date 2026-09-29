@@ -30,8 +30,8 @@ async function run() {
 
   await page.evaluate(() => {
     const btns = Array.from(document.querySelectorAll("button"));
-    const week1Btn = btns.find((b) => b.textContent && b.textContent.includes("Week 1"));
-    if (week1Btn) week1Btn.click();
+    const weekBtn = btns.find((b) => b.textContent && b.textContent.includes("Luas Lingkaran"));
+    if (weekBtn) weekBtn.click();
   });
   await new Promise((r) => setTimeout(r, 500));
 
