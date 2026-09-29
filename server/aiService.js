@@ -39,7 +39,8 @@ function getEnvConfig() {
 }
 
 export async function gradeSubmissionWithAi(assignment, student, pdfText, penaltyPoints = 0) {
-  const prompt = buildGradingPrompt(assignment, student, pdfText);
+  const prodi = assignment?.prodi || "informatika";
+  const prompt = buildGradingPrompt(assignment, student, pdfText, prodi);
   const { url, apiKey } = getEnvConfig();
 
   // Initial heuristic check for obvious AI markers
@@ -48,10 +49,21 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
   let aiIndicatedReason = heuristicAi.aiIndicatedReason;
 
   let rawScore = 75;
+  let rubricScores = prodi === "bisnis-digital" ? {
+    strukturLaporan: 75,
+    tugasGuided: 75,
+    tugasUnguided: 75,
+    analisisPemahaman: 75,
+    kreativitasInisiatif: 75,
+  } : undefined;
   let feedback = "Laporan praktikum berhasil dievaluasi otomatis.";
   let gradedBy = "AI 9Router (Draft Rekomendasi)";
 
   try {
+    const systemPrompt = prodi === "bisnis-digital"
+      ? "Anda adalah asisten dosen penilai praktikum Sistem Basis Data (S1 Bisnis Digital). Evaluasi laporan berdasarkan 5 aspek Rubrik Penilaian 2026 (Struktur 10%, Guided XAMPP 30%, Unguided Draw.io 30%, Analisis 20%, Kreativitas 10%), keluarkan HANYA JSON valid."
+      : "Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang). Berikan penilaian objektif dan riil (0-100) serta deteksi indikasi AI sesuai pedoman, keluarkan HANYA JSON valid.";
+
     const response = await fetch(url, {
       method: "POST",
       headers: {
@@ -64,7 +76,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
         messages: [
           {
             role: "system",
-            content: "Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang). Berikan penilaian objektif dan riil (0-100) serta deteksi indikasi AI sesuai pedoman, keluarkan HANYA JSON valid.",
+            content: systemPrompt,
           },
           {
             role: "user",
@@ -72,7 +84,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
           },
         ],
         temperature: 0.2,
-        max_tokens: 400,
+        max_tokens: 500,
       }),
       signal: AbortSignal.timeout(25000), // 25s timeout
     });
@@ -81,10 +93,12 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
       const data = await response.json();
       const content = data.choices?.[0]?.message?.content;
       if (content) {
-        const parsed = parseAiGradingResponse(content);
+        const parsed = parseAiGradingResponse(content, prodi);
         if (typeof parsed.rawScore === "number") {
-          // Objective real score 0-100 without artificial floor of 80
           rawScore = Math.max(0, Math.min(100, Math.round(parsed.rawScore)));
+        }
+        if (parsed.rubricScores) {
+          rubricScores = parsed.rubricScores;
         }
         if (parsed.feedback) {
           feedback = parsed.feedback;
@@ -96,6 +110,46 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
       }
     } else {
       console.warn("9Router non-200 response:", response.status, await response.text());
+      if (prodi === "bisnis-digital") {
+        const hasXampp = /xampp|apache|mysql|phpmyadmin/i.test(pdfText);
+        const hasErd = /draw\.?io|erd|entity|diagram|tabel|relasi/i.test(pdfText);
+        let s = 80, g = hasXampp ? 85 : 55, u = hasErd ? 85 : 55, a = 75, k = 70;
+        if (pdfText.length > 2000 && hasXampp && hasErd) {
+          s = 90; g = 90; u = 90; a = 85; k = 80;
+        }
+        rubricScores = { strukturLaporan: s, tugasGuided: g, tugasUnguided: u, analisisPemahaman: a, kreativitasInisiatif: k };
+        rawScore = Math.round((s * 0.10 + g * 0.30 + u * 0.30 + a * 0.20 + k * 0.10) * 10) / 10;
+        feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasXampp ? "XAMPP lengkap" : "XAMPP belum lengkap"}), tugas unguided (${hasErd ? "Draw.io ERD terlampir" : "Draw.io belum lengkap"}).`;
+      } else {
+        if (pdfText.length > 2500 && pdfText.includes("package main")) {
+          rawScore = 90;
+          feedback = "Struktur kode Golang dan laporan lengkap dengan analisis alur logika yang baik.";
+        } else if (pdfText.length > 1000 && pdfText.includes("package main")) {
+          rawScore = 80;
+          feedback = "Kode program ada, namun pembahasan fungsi dan penanganan error masih perlu diperdalam.";
+        } else if (pdfText.length > 500) {
+          rawScore = 65;
+          feedback = "Laporan memuat kode program dasar, pembahasan masih sangat minim.";
+        } else {
+          rawScore = 40;
+          feedback = "Isi laporan sangat singkat, belum memenuhi standar spesifikasi tugas praktikum.";
+        }
+      }
+      gradedBy = "AI Heuristic Engine (Fallback)";
+    }
+  } catch (err) {
+    console.error("Auto-grading AI error:", err.message);
+    if (prodi === "bisnis-digital") {
+      const hasXampp = /xampp|apache|mysql|phpmyadmin/i.test(pdfText);
+      const hasErd = /draw\.?io|erd|entity|diagram|tabel|relasi/i.test(pdfText);
+      let s = 80, g = hasXampp ? 85 : 55, u = hasErd ? 85 : 55, a = 75, k = 70;
+      if (pdfText.length > 2000 && hasXampp && hasErd) {
+        s = 90; g = 90; u = 90; a = 85; k = 80;
+      }
+      rubricScores = { strukturLaporan: s, tugasGuided: g, tugasUnguided: u, analisisPemahaman: a, kreativitasInisiatif: k };
+      rawScore = Math.round((s * 0.10 + g * 0.30 + u * 0.30 + a * 0.20 + k * 0.10) * 10) / 10;
+      feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasXampp ? "XAMPP lengkap" : "XAMPP belum lengkap"}), tugas unguided (${hasErd ? "Draw.io ERD terlampir" : "Draw.io belum lengkap"}).`;
+    } else {
       if (pdfText.length > 2500 && pdfText.includes("package main")) {
         rawScore = 90;
         feedback = "Struktur kode Golang dan laporan lengkap dengan analisis alur logika yang baik.";
@@ -109,22 +163,6 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
         rawScore = 40;
         feedback = "Isi laporan sangat singkat, belum memenuhi standar spesifikasi tugas praktikum.";
       }
-      gradedBy = "AI Heuristic Engine (Fallback)";
-    }
-  } catch (err) {
-    console.error("Auto-grading AI error:", err.message);
-    if (pdfText.length > 2500 && pdfText.includes("package main")) {
-      rawScore = 90;
-      feedback = "Struktur kode Golang dan laporan lengkap dengan analisis alur logika yang baik.";
-    } else if (pdfText.length > 1000 && pdfText.includes("package main")) {
-      rawScore = 80;
-      feedback = "Kode program ada, namun pembahasan fungsi dan penanganan error masih perlu diperdalam.";
-    } else if (pdfText.length > 500) {
-      rawScore = 65;
-      feedback = "Laporan memuat kode program dasar, pembahasan masih sangat minim.";
-    } else {
-      rawScore = 40;
-      feedback = "Isi laporan sangat singkat, belum memenuhi standar spesifikasi tugas praktikum.";
     }
     gradedBy = "AI Heuristic Engine (Fallback)";
   }
@@ -134,6 +172,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
 
   return {
     rawScore,
+    rubricScores,
     penaltyPoints,
     finalScore,
     feedback,

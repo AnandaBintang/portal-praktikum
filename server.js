@@ -519,6 +519,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       daysLate: penalty.daysLate,
       penaltyPoints: penalty.penaltyPoints,
       rawScore: gradeResult.rawScore,
+      rubricScores: gradeResult.rubricScores || undefined,
       finalScore: gradeResult.finalScore,
       feedback: gradeResult.feedback,
       isAiIndicated: Boolean(gradeResult.isAiIndicated),
@@ -558,7 +559,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
 
 // Asprak Override Grade Endpoint
 app.put("/api/submissions/:id/grade", (req, res) => {
-  const { finalScore, feedback, asprakName, isAiIndicated, aiIndicatedReason } = req.body;
+  const { finalScore, feedback, asprakName, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
   const submissions = readJson("submissions.json", []);
   const index = submissions.findIndex((s) => s.id === req.params.id);
 
@@ -566,7 +567,7 @@ app.put("/api/submissions/:id/grade", (req, res) => {
     return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
   }
 
-  const scoreNum = parseInt(finalScore, 10);
+  const scoreNum = parseFloat(finalScore);
   if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > 100) {
     return res.status(400).json({ success: false, message: "Nilai harus berada di rentang 0-100!" });
   }
@@ -574,6 +575,7 @@ app.put("/api/submissions/:id/grade", (req, res) => {
   submissions[index] = {
     ...submissions[index],
     finalScore: scoreNum,
+    rubricScores: rubricScores !== undefined ? rubricScores : submissions[index].rubricScores,
     feedback: feedback !== undefined ? feedback.trim() : submissions[index].feedback,
     isAiIndicated: typeof isAiIndicated === "boolean" ? isAiIndicated : submissions[index].isAiIndicated,
     aiIndicatedReason: aiIndicatedReason !== undefined ? aiIndicatedReason : submissions[index].aiIndicatedReason,

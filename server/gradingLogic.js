@@ -33,7 +33,40 @@ export function clampGrade(rawScore, penaltyPoints = 0) {
   // Floor threshold is 2/100 for any submission that was turned in
   if (computed < 2) return 2;
   if (computed > 100) return 100;
-  return Math.round(computed);
+  return Math.round(computed * 10) / 10;
+}
+
+/**
+ * 2026 Rubric calculation for Sistem Basis Data (S1 Bisnis Digital)
+ * Formula: (Struktur * 10%) + (Guided * 30%) + (Unguided * 30%) + (Analisis * 20%) + (Kreativitas * 10%)
+ */
+export function calculateRubricGrade(scores) {
+  if (!scores || typeof scores !== "object") return 0;
+  const s = Math.max(0, Math.min(100, Number(scores.strukturLaporan) || 0));
+  const g = Math.max(0, Math.min(100, Number(scores.tugasGuided) || 0));
+  const u = Math.max(0, Math.min(100, Number(scores.tugasUnguided) || 0));
+  const a = Math.max(0, Math.min(100, Number(scores.analisisPemahaman) || 0));
+  const k = Math.max(0, Math.min(100, Number(scores.kreativitasInisiatif) || 0));
+
+  const total = s * 0.10 + g * 0.30 + u * 0.30 + a * 0.20 + k * 0.10;
+  return Math.round(total * 10) / 10;
+}
+
+/**
+ * 2026 Rubric classification
+ */
+export function getGradeClassification(score) {
+  const num = Number(score) || 0;
+  if (num >= 86) {
+    return { label: "Sangat Baik", grade: "A", color: "emerald", isRemidi: false };
+  }
+  if (num >= 71) {
+    return { label: "Baik", grade: "B", color: "blue", isRemidi: false };
+  }
+  if (num >= 60) {
+    return { label: "Cukup", grade: "C", color: "amber", isRemidi: false };
+  }
+  return { label: "Kurang (Wajib Remidi)", grade: "E", color: "rose", isRemidi: true };
 }
 
 /**
@@ -63,7 +96,71 @@ export function detectAiIndicators(text) {
   return { isAiIndicated: false, aiIndicatedReason: "" };
 }
 
-export function buildGradingPrompt(assignment, student, pdfText) {
+export function buildGradingPrompt(assignment, student, pdfText, prodi = "informatika") {
+  if (prodi === "bisnis-digital") {
+    return `Anda adalah asisten dosen penilai praktikum Sistem Basis Data untuk Program Studi S1 Bisnis Digital.
+Tugas Mahasiswa: "${assignment.title}"
+Spesifikasi Tugas:
+${assignment.description}
+
+Pedoman Penilaian Berdasarkan Panduan Rubrik Penilaian Laporan Praktikum 2026:
+1. Struktur Laporan (Bobot 10%): Kerapian penyusunan laporan, format yang jelas, dan minim kesalahan penulisan/typo.
+   - 86-100: Sangat terstruktur, mengikuti format sempurna, tanpa kesalahan penulisan.
+   - 71-85: Struktur baik dengan sedikit kesalahan format atau penulisan.
+   - 60-70: Ada beberapa kesalahan format atau struktur kurang jelas.
+   - 0-59: Kurang baik, format banyak tidak sesuai, banyak kesalahan penulisan.
+2. Penyelesaian Tugas Guided (Bobot 30%) - Instalasi XAMPP:
+   - 86-100: Instalasi modul Apache & MySQL sukses running, screenshot control panel dan phpMyAdmin sangat lengkap dan jelas.
+   - 71-85: Tugas guided selesai baik, modul berjalan lancar dengan sedikit kekurangan dokumentasi.
+   - 60-70: Ada kendala modul tidak aktif atau screenshot kurang lengkap.
+   - 0-59: Tidak selesai atau kesalahan fatal.
+3. Penyelesaian Tugas Unguided (Bobot 30%) - Perancangan Database Draw.io:
+   - 86-100: Skema ERD Draw.io sangat tepat, entitas, atribut PK & FK, serta kardinalitas relasi antartabel lengkap dan konsisten.
+   - 71-85: Sebagian besar perancangan ERD selesai baik dengan sedikit kesalahan minor relasi/atribut.
+   - 60-70: Selesai namun terdapat kesalahan besar pada normalisasi/relasi atau tidak lengkap.
+   - 0-59: Sebagian besar tidak diselesaikan dengan benar atau tidak selesai sama sekali.
+4. Analisis dan Pemahaman Konsep (Bobot 20%):
+   - 86-100: Analisis sangat tepat dan menunjukkan pemahaman mendalam konsep basis data.
+   - 71-85: Pemahaman konsep baik, namun analisis kurang mendalam atau ada kesalahan kecil.
+   - 60-70: Cukup, namun kurang detail atau kurang tepat.
+   - 0-59: Lemah dan pemahaman konsep terbatas.
+5. Kreativitas dan Inisiatif (Bobot 10%):
+   - 86-100: Menunjukkan kreativitas tinggi, solusi inovatif, atau fitur skema yang orisinal.
+   - 71-85: Kreativitas baik namun tidak sepenuhnya konsisten.
+   - 60-70: Terbatas, lebih banyak mengikuti instruksi dasar.
+   - 0-59: Minim kreativitas, hanya mengikuti instruksi dasar tanpa eksplorasi.
+
+Klasifikasi Nilai:
+- 86-100: Sangat Baik
+- 71-85: Baik
+- 60-70: Cukup
+- 0-59: Kurang (Wajib Remidi & Revisi)
+
+Deteksi AI (AI Indicated):
+Periksa apakah laporan memuat teks yang di-generate langsung oleh AI tanpa diedit mahasiswa.
+
+Laporan Praktikum Mahasiswa (${student.nim} - ${student.name}):
+"""
+${pdfText.slice(0, 7000)}
+"""
+
+Keluarkan HANYA JSON murni tanpa markdown lain:
+{
+  "rubricScores": {
+    "strukturLaporan": <skor 0-100>,
+    "tugasGuided": <skor 0-100>,
+    "tugasUnguided": <skor 0-100>,
+    "analisisPemahaman": <skor 0-100>,
+    "kreativitasInisiatif": <skor 0-100>
+  },
+  "rawScore": <total nilai terhitung dari bobot>,
+  "feedback": "<catatan evaluasi singkat dan jelas>",
+  "isAiIndicated": <true atau false>,
+  "aiIndicatedReason": "<alasan ringkas jika terindikasi AI, atau kosong jika false>"
+}`;
+  }
+
+  // Default: Informatika (Golang)
   return `Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang).
 Tugas Mahasiswa: "${assignment.title}"
 Deskripsi Soal & Spesifikasi:
@@ -100,13 +197,20 @@ Keluarkan HANYA JSON murni tanpa markdown lain:
 }`;
 }
 
-export function parseAiGradingResponse(rawOutput) {
+export function parseAiGradingResponse(rawOutput, prodi = "informatika") {
   if (!rawOutput) {
     return {
       rawScore: 75,
       feedback: "Laporan berhasil dikumpulkan.",
       isAiIndicated: false,
       aiIndicatedReason: "",
+      rubricScores: prodi === "bisnis-digital" ? {
+        strukturLaporan: 75,
+        tugasGuided: 75,
+        tugasUnguided: 75,
+        analisisPemahaman: 75,
+        kreativitasInisiatif: 75,
+      } : undefined,
     };
   }
 
@@ -124,7 +228,19 @@ export function parseAiGradingResponse(rawOutput) {
 
   if (parsed && typeof parsed === "object") {
     let rawScore = 75;
-    if (typeof parsed.rawScore === "number") {
+    let rubricScores = undefined;
+
+    if (prodi === "bisnis-digital" && parsed.rubricScores && typeof parsed.rubricScores === "object") {
+      const rs = parsed.rubricScores;
+      rubricScores = {
+        strukturLaporan: Math.max(0, Math.min(100, Number(rs.strukturLaporan) || 0)),
+        tugasGuided: Math.max(0, Math.min(100, Number(rs.tugasGuided) || 0)),
+        tugasUnguided: Math.max(0, Math.min(100, Number(rs.tugasUnguided) || 0)),
+        analisisPemahaman: Math.max(0, Math.min(100, Number(rs.analisisPemahaman) || 0)),
+        kreativitasInisiatif: Math.max(0, Math.min(100, Number(rs.kreativitasInisiatif) || 0)),
+      };
+      rawScore = calculateRubricGrade(rubricScores);
+    } else if (typeof parsed.rawScore === "number") {
       rawScore = Math.max(0, Math.min(100, Math.round(parsed.rawScore)));
     }
 
@@ -133,6 +249,7 @@ export function parseAiGradingResponse(rawOutput) {
 
     return {
       rawScore,
+      rubricScores,
       feedback: parsed.feedback || "Evaluasi otomatis selesai.",
       isAiIndicated,
       aiIndicatedReason,
@@ -144,5 +261,12 @@ export function parseAiGradingResponse(rawOutput) {
     feedback: "Format evaluasi standar.",
     isAiIndicated: false,
     aiIndicatedReason: "",
+    rubricScores: prodi === "bisnis-digital" ? {
+      strukturLaporan: 75,
+      tugasGuided: 75,
+      tugasUnguided: 75,
+      analisisPemahaman: 75,
+      kreativitasInisiatif: 75,
+    } : undefined,
   };
 }

@@ -5,6 +5,8 @@ import {
   buildGradingPrompt,
   parseAiGradingResponse,
   detectAiIndicators,
+  calculateRubricGrade,
+  getGradeClassification,
 } from "../server/gradingLogic.js";
 import {
   authenticateUser,
@@ -178,6 +180,82 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   const tasksIf = filterAssignmentsForStudent(sampleAssignments, "informatika", "IF-50-REG-04");
   assert.strictEqual(tasksIf.length, 1);
   assert.strictEqual(tasksIf[0].id, "asg-if-1");
+}
+
+// Test 9: 2026 Rubric exact calculations matching official simulation table
+{
+  // Row 1: 85, 90, 88, 80, 78 -> 85.7
+  const mhs1 = {
+    strukturLaporan: 85,
+    tugasGuided: 90,
+    tugasUnguided: 88,
+    analisisPemahaman: 80,
+    kreativitasInisiatif: 78,
+  };
+  assert.strictEqual(calculateRubricGrade(mhs1), 85.7);
+
+  // Row 2: 70, 75, 68, 60, 65 -> 68.4
+  const mhs2 = {
+    strukturLaporan: 70,
+    tugasGuided: 75,
+    tugasUnguided: 68,
+    analisisPemahaman: 60,
+    kreativitasInisiatif: 65,
+  };
+  assert.strictEqual(calculateRubricGrade(mhs2), 68.4);
+
+  // Row 3: 92, 85, 80, 87, 90 -> 85.1
+  const mhs3 = {
+    strukturLaporan: 92,
+    tugasGuided: 85,
+    tugasUnguided: 80,
+    analisisPemahaman: 87,
+    kreativitasInisiatif: 90,
+  };
+  assert.strictEqual(calculateRubricGrade(mhs3), 85.1);
+}
+
+// Test 10: Rubric grade classifications (remidi < 60)
+{
+  assert.strictEqual(getGradeClassification(90).label, "Sangat Baik");
+  assert.strictEqual(getGradeClassification(90).isRemidi, false);
+
+  assert.strictEqual(getGradeClassification(78).label, "Baik");
+  assert.strictEqual(getGradeClassification(78).isRemidi, false);
+
+  assert.strictEqual(getGradeClassification(65).label, "Cukup");
+  assert.strictEqual(getGradeClassification(65).isRemidi, false);
+
+  assert.strictEqual(getGradeClassification(58).label, "Kurang (Wajib Remidi)");
+  assert.strictEqual(getGradeClassification(58).isRemidi, true);
+  assert.strictEqual(getGradeClassification(0).isRemidi, true);
+}
+
+// Test 11: Parsing AI response for Bisnis Digital with rubricScores
+{
+  const mockAiOutput = JSON.stringify({
+    rubricScores: {
+      strukturLaporan: 85,
+      tugasGuided: 90,
+      tugasUnguided: 88,
+      analisisPemahaman: 80,
+      kreativitasInisiatif: 78,
+    },
+    feedback: "Laporan rapi dan perancangan ERD Draw.io sangat baik.",
+    isAiIndicated: false,
+    aiIndicatedReason: "",
+  });
+
+  const res = parseAiGradingResponse(mockAiOutput, "bisnis-digital");
+  assert.strictEqual(res.rawScore, 85.7);
+  assert.deepStrictEqual(res.rubricScores, {
+    strukturLaporan: 85,
+    tugasGuided: 90,
+    tugasUnguided: 88,
+    analisisPemahaman: 80,
+    kreativitasInisiatif: 78,
+  });
+  assert.strictEqual(res.isAiIndicated, false);
 }
 
 console.log("All unit tests passed successfully!");

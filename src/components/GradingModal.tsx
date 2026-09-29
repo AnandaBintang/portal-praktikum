@@ -8,6 +8,14 @@ import {
   Robot,
 } from "@phosphor-icons/react";
 
+export interface RubricScores {
+  strukturLaporan: number;
+  tugasGuided: number;
+  tugasUnguided: number;
+  analisisPemahaman: number;
+  kreativitasInisiatif: number;
+}
+
 export interface SubmissionItem {
   id: string;
   assignmentId: string;
@@ -22,6 +30,7 @@ export interface SubmissionItem {
   daysLate: number;
   penaltyPoints: number;
   rawScore?: number;
+  rubricScores?: RubricScores;
   finalScore?: number;
   feedback?: string;
   status: string;
@@ -41,8 +50,10 @@ interface GradingModalProps {
     finalScore: number,
     feedback: string,
     isAiIndicated?: boolean,
-    aiIndicatedReason?: string
+    aiIndicatedReason?: string,
+    rubricScores?: RubricScores
   ) => Promise<void>;
+  isBisnisDigital?: boolean;
 }
 
 export const GradingModal: React.FC<GradingModalProps> = ({
@@ -50,8 +61,14 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   onClose,
   submission,
   onSaveGrade,
+  isBisnisDigital = false,
 }) => {
   if (!isOpen || !submission) return null;
+
+  const isBd =
+    isBisnisDigital ||
+    Boolean(submission.rubricScores) ||
+    ["05-01", "05-02", "05-05"].includes(submission.studentClass);
 
   const [score, setScore] = useState<number>(submission.finalScore ?? 75);
   const [feedback, setFeedback] = useState<string>(submission.feedback ?? "");
@@ -59,18 +76,70 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   const [aiIndicatedReason, setAiIndicatedReason] = useState<string>(submission.aiIndicatedReason ?? "");
   const [isSaving, setIsSaving] = useState(false);
 
+  const [rubricScores, setRubricScores] = useState<RubricScores>(() => ({
+    strukturLaporan: submission.rubricScores?.strukturLaporan ?? 75,
+    tugasGuided: submission.rubricScores?.tugasGuided ?? 75,
+    tugasUnguided: submission.rubricScores?.tugasUnguided ?? 75,
+    analisisPemahaman: submission.rubricScores?.analisisPemahaman ?? 75,
+    kreativitasInisiatif: submission.rubricScores?.kreativitasInisiatif ?? 75,
+  }));
+
   useEffect(() => {
     setScore(submission.finalScore ?? 75);
     setFeedback(submission.feedback ?? "");
     setIsAiIndicated(submission.isAiIndicated ?? false);
     setAiIndicatedReason(submission.aiIndicatedReason ?? "");
+    setRubricScores({
+      strukturLaporan: submission.rubricScores?.strukturLaporan ?? 75,
+      tugasGuided: submission.rubricScores?.tugasGuided ?? 75,
+      tugasUnguided: submission.rubricScores?.tugasUnguided ?? 75,
+      analisisPemahaman: submission.rubricScores?.analisisPemahaman ?? 75,
+      kreativitasInisiatif: submission.rubricScores?.kreativitasInisiatif ?? 75,
+    });
   }, [submission]);
+
+  const computeRubricRaw = (r: RubricScores) => {
+    const total =
+      r.strukturLaporan * 0.1 +
+      r.tugasGuided * 0.3 +
+      r.tugasUnguided * 0.3 +
+      r.analisisPemahaman * 0.2 +
+      r.kreativitasInisiatif * 0.1;
+    return Math.round(total * 10) / 10;
+  };
+
+  const handleRubricChange = (key: keyof RubricScores, value: number) => {
+    const val = Math.max(0, Math.min(100, isNaN(value) ? 0 : value));
+    const next = { ...rubricScores, [key]: val };
+    setRubricScores(next);
+    const raw = computeRubricRaw(next);
+    const pen = submission.penaltyPoints || 0;
+    const finalCalc = Math.max(2, Math.min(100, Math.round(raw - pen)));
+    setScore(finalCalc);
+  };
+
+  const getClassification = (sc: number) => {
+    if (sc >= 86)
+      return { label: "Sangat Baik", grade: "A", bg: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+    if (sc >= 71)
+      return { label: "Baik", grade: "B", bg: "bg-blue-50 text-blue-800 border-blue-200" };
+    if (sc >= 60)
+      return { label: "Cukup", grade: "C", bg: "bg-amber-50 text-amber-800 border-amber-200" };
+    return { label: "Kurang (Wajib Remidi)", grade: "E", bg: "bg-rose-50 text-rose-800 border-rose-200" };
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
     try {
-      await onSaveGrade(submission.id, Number(score), feedback, isAiIndicated, aiIndicatedReason);
+      await onSaveGrade(
+        submission.id,
+        Number(score),
+        feedback,
+        isAiIndicated,
+        aiIndicatedReason,
+        isBd ? rubricScores : undefined
+      );
       onClose();
     } finally {
       setIsSaving(false);
@@ -144,6 +213,164 @@ export const GradingModal: React.FC<GradingModalProps> = ({
           </div>
         </div>
 
+        {/* Rubrik Penilaian 2026 for Bisnis Digital */}
+        {isBd && (
+          <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+              <div>
+                <span className="text-[10px] font-bold font-mono text-[#8a0b26] tracking-wider uppercase block">
+                  Panduan Rubrik Penilaian 2026 (Sistem Basis Data)
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Formula: (Struktur 10%) + (Guided 30%) + (Unguided 30%) + (Analisis 20%) + (Kreativitas 10%)
+                </span>
+              </div>
+              <div>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-bold font-mono border ${getClassification(score).bg}`}>
+                  {getClassification(score).label}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* 1. Struktur Laporan */}
+              <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">1. Struktur Laporan</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">10%</span>
+                </div>
+                <p className="text-[10px] text-slate-500">Kerapian, format panduan, kejelasan, minim typo.</p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={rubricScores.strukturLaporan}
+                    onChange={(e) => handleRubricChange("strukturLaporan", Number(e.target.value))}
+                    className="w-full accent-[#8a0b26] cursor-pointer"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={rubricScores.strukturLaporan}
+                    onChange={(e) => handleRubricChange("strukturLaporan", Number(e.target.value))}
+                    className="w-14 px-2 py-1 text-center font-mono font-bold text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#8a0b26]"
+                  />
+                </div>
+              </div>
+
+              {/* 2. Tugas Guided */}
+              <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">2. Tugas Guided (XAMPP)</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">30%</span>
+                </div>
+                <p className="text-[10px] text-slate-500">Apache & MySQL running, screenshot panel & phpMyAdmin.</p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={rubricScores.tugasGuided}
+                    onChange={(e) => handleRubricChange("tugasGuided", Number(e.target.value))}
+                    className="w-full accent-[#8a0b26] cursor-pointer"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={rubricScores.tugasGuided}
+                    onChange={(e) => handleRubricChange("tugasGuided", Number(e.target.value))}
+                    className="w-14 px-2 py-1 text-center font-mono font-bold text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#8a0b26]"
+                  />
+                </div>
+              </div>
+
+              {/* 3. Tugas Unguided */}
+              <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">3. Tugas Unguided (Draw.io)</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">30%</span>
+                </div>
+                <p className="text-[10px] text-slate-500">Skema ERD, entitas, atribut PK & FK, relasi antartabel.</p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={rubricScores.tugasUnguided}
+                    onChange={(e) => handleRubricChange("tugasUnguided", Number(e.target.value))}
+                    className="w-full accent-[#8a0b26] cursor-pointer"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={rubricScores.tugasUnguided}
+                    onChange={(e) => handleRubricChange("tugasUnguided", Number(e.target.value))}
+                    className="w-14 px-2 py-1 text-center font-mono font-bold text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#8a0b26]"
+                  />
+                </div>
+              </div>
+
+              {/* 4. Analisis & Pemahaman */}
+              <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">4. Analisis & Pemahaman</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">20%</span>
+                </div>
+                <p className="text-[10px] text-slate-500">Kedalaman konsep teori dan kaitan teori ke praktik.</p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={rubricScores.analisisPemahaman}
+                    onChange={(e) => handleRubricChange("analisisPemahaman", Number(e.target.value))}
+                    className="w-full accent-[#8a0b26] cursor-pointer"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={rubricScores.analisisPemahaman}
+                    onChange={(e) => handleRubricChange("analisisPemahaman", Number(e.target.value))}
+                    className="w-14 px-2 py-1 text-center font-mono font-bold text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#8a0b26]"
+                  />
+                </div>
+              </div>
+
+              {/* 5. Kreativitas & Inisiatif */}
+              <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5 shadow-2xs sm:col-span-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">5. Kreativitas & Inisiatif</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">10%</span>
+                </div>
+                <p className="text-[10px] text-slate-500">Solusi inovatif, eksplorasi fitur, dan pendekatan orisinal di luar instruksi dasar.</p>
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={rubricScores.kreativitasInisiatif}
+                    onChange={(e) => handleRubricChange("kreativitasInisiatif", Number(e.target.value))}
+                    className="w-full accent-[#8a0b26] cursor-pointer"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={rubricScores.kreativitasInisiatif}
+                    onChange={(e) => handleRubricChange("kreativitasInisiatif", Number(e.target.value))}
+                    className="w-14 px-2 py-1 text-center font-mono font-bold text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#8a0b26]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* AI Auto-Grading Recommendation Box */}
         <div className="p-5 rounded-2xl bg-[#fdf2f4]/60 border border-[#fecdd3] space-y-3">
           <div className="flex items-center justify-between">
@@ -158,7 +385,9 @@ export const GradingModal: React.FC<GradingModalProps> = ({
 
           <div className="grid grid-cols-3 gap-3 text-center bg-white p-3 rounded-xl border border-rose-100 shadow-xs">
             <div>
-              <span className="text-[10px] font-mono text-slate-500 block">Skor Kualitas Kode</span>
+              <span className="text-[10px] font-mono text-slate-500 block">
+                {isBd ? "Skor Rubrik AI" : "Skor Kualitas Kode"}
+              </span>
               <span className="text-lg font-bold text-slate-900 font-mono">{submission.rawScore ?? 75}</span>
               <span className="text-[10px] text-slate-400 block">Skor Riil (0-100)</span>
             </div>
@@ -225,6 +454,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 type="number"
                 min={0}
                 max={100}
+                step={0.1}
                 required
                 value={score}
                 onChange={(e) => setScore(Number(e.target.value))}

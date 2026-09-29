@@ -15,7 +15,7 @@ import { AssignmentSelect } from "./components/AssignmentSelect";
 import { SubmissionSuccessModal } from "./components/SubmissionSuccessModal";
 import { LoginModal } from "./components/LoginModal";
 import { AsprakDashboard } from "./components/AsprakDashboard";
-import { GradingModal, SubmissionItem } from "./components/GradingModal";
+import { GradingModal, SubmissionItem, RubricScores } from "./components/GradingModal";
 import { ManageStudentsModal } from "./components/ManageStudentsModal";
 import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
 import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
@@ -251,7 +251,8 @@ export default function App() {
     finalScore: number,
     feedback: string,
     isAiIndicated?: boolean,
-    aiIndicatedReason?: string
+    aiIndicatedReason?: string,
+    rubricScores?: RubricScores
   ) => {
     try {
       const res = await fetch(`/api/submissions/${submissionId}/grade`, {
@@ -263,6 +264,7 @@ export default function App() {
           asprakName: asprakUser?.name || "Asprak",
           isAiIndicated,
           aiIndicatedReason,
+          rubricScores,
         }),
       });
       if (res.ok) {
@@ -657,7 +659,9 @@ export default function App() {
                     Laporan Praktikum (Format PDF) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Unggah 1 file PDF yang memuat source code Golang dan screenshot output eksekusi terminal
+                    {currentProdi === "bisnis-digital"
+                      ? "Unggah 1 file PDF laporan praktikum sesuai Panduan Rubrik Penilaian 2026"
+                      : "Unggah 1 file PDF yang memuat source code Golang dan screenshot output eksekusi terminal"}
                   </p>
                 </div>
 
@@ -785,6 +789,7 @@ export default function App() {
         onClose={() => setSelectedSubmissionForGrade(null)}
         submission={selectedSubmissionForGrade}
         onSaveGrade={handleSaveGrade}
+        isBisnisDigital={currentProdi === "bisnis-digital"}
       />
 
       <ManageStudentsModal

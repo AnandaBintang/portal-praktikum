@@ -529,9 +529,29 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                       {/* Final Score */}
                       <td className="py-3 px-4 font-mono">
                         {sub?.finalScore !== undefined ? (
-                          <span className="text-base font-extrabold text-emerald-700">
-                            {sub.finalScore}
-                          </span>
+                          <div className="space-y-0.5">
+                            <span
+                              className={`text-base font-extrabold ${
+                                sub.finalScore < 60 ? "text-rose-600" : "text-emerald-700"
+                              }`}
+                            >
+                              {sub.finalScore}
+                            </span>
+                            {sub.finalScore < 60 && (
+                              <span className="block text-[9px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded w-fit uppercase">
+                                Remidi
+                              </span>
+                            )}
+                            {currentProdi === "bisnis-digital" && sub.finalScore >= 60 && (
+                              <span className="block text-[9px] font-semibold text-slate-500 font-sans">
+                                {sub.finalScore >= 86
+                                  ? "Sangat Baik"
+                                  : sub.finalScore >= 71
+                                  ? "Baik"
+                                  : "Cukup"}
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-sm font-semibold text-slate-400 font-mono">0</span>
                         )}
