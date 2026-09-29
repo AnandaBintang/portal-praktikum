@@ -458,6 +458,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     const submissionData = {
       id: subId,
       assignmentId,
+      prodi: req.body.prodi || "informatika",
       studentNim: student.nim,
       studentName: student.name,
       studentClass: student.class,
@@ -587,6 +588,11 @@ app.get("/api/rekap/csv", (_req, res) => {
 // Serve Frontend in Production or Fallback (Express 4/5 compatible)
 const DIST_DIR = path.join(__dirname, "dist");
 if (fs.existsSync(DIST_DIR)) {
+  // Redirect root path to default prodi (/informatika)
+  app.get("/", (_req, res) => {
+    res.redirect("/informatika");
+  });
+
   app.use(express.static(DIST_DIR));
   app.use((_req, res) => {
     const indexPath = path.join(DIST_DIR, "index.html");

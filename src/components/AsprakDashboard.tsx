@@ -16,6 +16,7 @@ import {
 import { Student } from "./StudentSelect";
 import { AssignmentItem } from "./AssignmentModal";
 import { SubmissionItem } from "./GradingModal";
+import { ProdiType, PRODI_CONFIGS } from "../types/prodi";
 
 interface AsprakDashboardProps {
   students: Student[];
@@ -27,6 +28,8 @@ interface AsprakDashboardProps {
   onDeleteAssignment: (id: string) => void;
   onOpenManageStudents: () => void;
   onRefresh: () => void;
+  currentProdi?: ProdiType;
+  onSwitchProdi?: (prodi: ProdiType) => void;
 }
 
 export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
@@ -39,7 +42,10 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   onDeleteAssignment,
   onOpenManageStudents,
   onRefresh,
+  currentProdi = "informatika",
+  onSwitchProdi,
 }) => {
+  const prodiConfig = PRODI_CONFIGS[currentProdi];
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>(
     assignments[0]?.id || "ALL"
   );
@@ -101,21 +107,51 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       {/* ── Top Header Actions Bar ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-slate-200 p-6 rounded-2xl shadow-xs">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="px-2.5 py-0.5 rounded-full bg-[#fdf2f4] text-[#8a0b26] border border-[#fecdd3] text-[10px] font-mono font-bold">
               AI 9ROUTER CONNECTED
             </span>
-            <span className="text-xs font-mono text-slate-500">Kelas: IF-50-REG-04</span>
+            <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono font-bold">
+              {prodiConfig.name.toUpperCase()}
+            </span>
+            <span className="text-xs font-mono text-slate-500">Kelas: {prodiConfig.className}</span>
           </div>
           <h2 className="font-display font-extrabold text-xl text-slate-900 mt-1">
             Dashboard Monitoring & Auto-Grading Praktikum
           </h2>
           <p className="text-xs text-slate-500">
-            Mata Kuliah: Algoritma & Pemrograman 1 (Golang Fundamental)
+            Mata Kuliah: Algoritma & Pemrograman 1 ({prodiConfig.name})
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {onSwitchProdi && (
+            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold mr-1">
+              <button
+                type="button"
+                onClick={() => onSwitchProdi("informatika")}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  currentProdi === "informatika"
+                    ? "bg-white text-[#8a0b26] shadow-xs font-bold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Informatika
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchProdi("bisnis-digital")}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  currentProdi === "bisnis-digital"
+                    ? "bg-white text-[#8a0b26] shadow-xs font-bold"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Bisnis Digital
+              </button>
+            </div>
+          )}
+
           <button
             onClick={onOpenNewAssignment}
             className="px-3.5 py-2 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
@@ -151,7 +187,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <Users size={16} className="text-[#8a0b26]" />
           </div>
           <div className="text-2xl font-extrabold font-mono text-slate-900">{totalStudents}</div>
-          <p className="text-[11px] text-slate-500">Terdaftar di kelas IF-50-REG-04</p>
+          <p className="text-[11px] text-slate-500">Terdaftar di kelas {prodiConfig.className}</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-1 shadow-xs">

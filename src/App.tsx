@@ -17,8 +17,24 @@ import { AsprakDashboard } from "./components/AsprakDashboard";
 import { GradingModal, SubmissionItem } from "./components/GradingModal";
 import { ManageStudentsModal } from "./components/ManageStudentsModal";
 import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
+import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
+
+function getProdiFromPath(): ProdiType {
+  if (typeof window !== "undefined") {
+    const path = window.location.pathname.toLowerCase();
+    if (path.startsWith("/bisnis-digital")) {
+      return "bisnis-digital";
+    }
+    if (path.startsWith("/informatika")) {
+      return "informatika";
+    }
+  }
+  return "informatika";
+}
 
 export default function App() {
+  const [currentProdi, setCurrentProdi] = useState<ProdiType>(getProdiFromPath);
+  const prodiConfig = PRODI_CONFIGS[currentProdi];
   const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">("mahasiswa");
 
   // Auth State
@@ -80,7 +96,29 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
+
+    // If user accesses root or other path, replace URL to match default prodi
+    if (typeof window !== "undefined") {
+      const path = window.location.pathname.toLowerCase();
+      if (path === "/" || path === "") {
+        window.history.replaceState(null, "", "/informatika");
+        setCurrentProdi("informatika");
+      }
+    }
+
+    const handlePopState = () => {
+      setCurrentProdi(getProdiFromPath());
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
   }, []);
+
+  const handleSwitchProdi = (prodi: ProdiType) => {
+    setCurrentProdi(prodi);
+    if (typeof window !== "undefined") {
+      window.history.pushState(null, "", `/${prodi}`);
+    }
+  };
 
   const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
   const selectedStudent = students.find((s) => s.nim === selectedNim);
@@ -101,6 +139,7 @@ export default function App() {
       formData.append("assignmentId", selectedAssignmentId);
       formData.append("studentNim", selectedNim);
       formData.append("pdfFile", pdfFile);
+      formData.append("prodi", currentProdi);
 
       const res = await fetch("/api/submissions", {
         method: "POST",
@@ -184,9 +223,9 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#f1f5f9] text-slate-900 font-sans antialiased selection:bg-[#8a0b26] selection:text-white">
       {/* ── Minimalist Top Nav ── */}
-      <nav className="border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between">
+      <nav className="border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#fdf2f4] border border-[#fecdd3] flex items-center justify-center text-[#8a0b26]">
+          <div className="w-8 h-8 rounded-lg bg-[#fdf2f4] border border-[#fecdd3] flex items-center justify-center text-[#8a0b26] shrink-0">
             <FileText size={18} weight="bold" />
           </div>
           <div>
@@ -194,9 +233,35 @@ export default function App() {
               Formulir Pengumpulan Praktikum
             </h1>
             <p className="text-[11px] text-slate-500 font-mono">
-              Algoritma & Pemrograman 1 - Kelas IF-50-REG-04
+              {prodiConfig.subTitle}
             </p>
           </div>
+        </div>
+
+        {/* Prodi Switcher (Informatika vs Bisnis Digital) */}
+        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => handleSwitchProdi("informatika")}
+            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+              currentProdi === "informatika"
+                ? "bg-white text-[#8a0b26] shadow-xs font-bold"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Informatika
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchProdi("bisnis-digital")}
+            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+              currentProdi === "bisnis-digital"
+                ? "bg-white text-[#8a0b26] shadow-xs font-bold"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Bisnis Digital
+          </button>
         </div>
 
         <div>
@@ -237,17 +302,19 @@ export default function App() {
             {/* Form Header Card with iconic crimson accent top bar */}
             <div className="bg-white border border-slate-200 border-t-[10px] border-t-[#8a0b26] rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
               <div>
+                <div className="inline-block px-2.5 py-0.5 rounded-full bg-[#fdf2f4] text-[#8a0b26] border border-[#fecdd3] text-[10px] font-mono font-bold mb-2">
+                  PROGRAM STUDI {prodiConfig.name.toUpperCase()}
+                </div>
                 <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-900 tracking-tight">
                   Pengumpulan Tugas Praktikum
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
-                  Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma & Pemrograman 1 (Golang).
-                  Silakan pilih tugas pekanan (Week), pilih nama Anda pada daftar kelas, dan lampirkan berkas laporan praktikum berformat PDF.
+                  {prodiConfig.description} Silakan pilih tugas pekanan (Week), pilih nama Anda pada daftar kelas, dan lampirkan berkas laporan praktikum berformat PDF.
                 </p>
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 font-mono">
-                <span>Kelas: <strong className="text-slate-900 font-bold">IF-50-REG-04</strong></span>
+                <span>Kelas: <strong className="text-slate-900 font-bold">{prodiConfig.className}</strong></span>
                 <span className="text-[#8a0b26] font-medium">* Menunjukkan pertanyaan wajib</span>
               </div>
             </div>
@@ -350,10 +417,10 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
-                    Nama & NIM Mahasiswa <span className="text-[#8a0b26]">*</span>
+                    Nama & NIM Mahasiswa ({prodiConfig.shortName}) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih nama Anda dari daftar mahasiswa kelas IF-50-REG-04
+                    Pilih nama Anda dari daftar mahasiswa kelas {prodiConfig.className}
                   </p>
                 </div>
 
@@ -459,6 +526,8 @@ export default function App() {
               students={students}
               assignments={assignments}
               submissions={submissions}
+              currentProdi={currentProdi}
+              onSwitchProdi={handleSwitchProdi}
               onOpenGradingModal={(sub) => setSelectedSubmissionForGrade(sub)}
               onOpenNewAssignment={() => {
                 setEditingAssignment(null);
@@ -515,7 +584,7 @@ export default function App() {
 
       {/* ── Minimal Footer ── */}
       <footer className="mt-auto border-t border-slate-200 py-6 text-center text-xs text-slate-500 font-mono">
-        Praktikum Algoritma & Pemrograman 1 - Teknik Informatika
+        Praktikum Algoritma & Pemrograman 1 - {prodiConfig.name}
       </footer>
     </div>
   );
