@@ -797,6 +797,11 @@ export default function App() {
         onClose={() => setIsManageStudentsOpen(false)}
         students={students}
         onRefresh={fetchData}
+        authorizedClasses={
+          asprakUser && asprakUser.assignedClasses && !asprakUser.assignedClasses.includes("*")
+            ? asprakUser.assignedClasses
+            : undefined
+        }
       />
 
       <AssignmentModal

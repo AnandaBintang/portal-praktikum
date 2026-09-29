@@ -68,7 +68,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             <Lock size={24} weight="duotone" />
           </div>
           <h3 className="font-display font-extrabold text-lg text-slate-900">
-            Login Asisten Praktikum
+            Login Asprak & Dosen
           </h3>
           <p className="text-xs text-slate-500">
             Masuk untuk memantau pengumpulan tugas dan rekapitulasi nilai.

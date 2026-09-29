@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { X, Trash } from "@phosphor-icons/react";
 import { Student } from "./StudentSelect";
 
@@ -7,6 +7,7 @@ interface ManageStudentsModalProps {
   onClose: () => void;
   students: Student[];
   onRefresh: () => void;
+  authorizedClasses?: string[];
 }
 
 export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
@@ -14,14 +15,30 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   onClose,
   students,
   onRefresh,
+  authorizedClasses,
 }) => {
   const [activeTab, setActiveTab] = useState<"list" | "add" | "bulk">("list");
   const [newNim, setNewNim] = useState("");
   const [newName, setNewName] = useState("");
-  const [newClass, setNewClass] = useState("IF-50-REG-04");
+
+  const defaultClass = useMemo(() => {
+    if (authorizedClasses && authorizedClasses.length > 0 && !authorizedClasses.includes("*")) {
+      return authorizedClasses[0];
+    }
+    return "IF-50-REG-04";
+  }, [authorizedClasses]);
+
+  const [newClass, setNewClass] = useState(defaultClass);
   const [bulkText, setBulkText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [msg, setMsg] = useState("");
+
+  const filteredStudents = useMemo(() => {
+    if (!authorizedClasses || authorizedClasses.includes("*")) {
+      return students;
+    }
+    return students.filter((s) => authorizedClasses.includes(s.class));
+  }, [students, authorizedClasses]);
 
   if (!isOpen) return null;
 
@@ -119,7 +136,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                 : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
-            Daftar Mahasiswa ({students.length})
+            Daftar Mahasiswa ({filteredStudents.length})
           </button>
           <button
             onClick={() => setActiveTab("add")}
@@ -153,7 +170,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
         <div className="flex-1 overflow-y-auto">
           {activeTab === "list" && (
             <div className="divide-y divide-slate-100">
-              {students.map((std, i) => (
+              {filteredStudents.map((std, i) => (
                 <div key={std.nim} className="py-2.5 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-3">
                     <span className="font-mono text-slate-400 text-[11px] w-6">{i + 1}.</span>
