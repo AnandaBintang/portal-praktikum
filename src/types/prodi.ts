@@ -5,7 +5,8 @@ export interface ProdiConfig {
   name: string;
   slug: string;
   shortName: string;
-  className: string;
+  classes: string[];
+  defaultClass: string;
   subTitle: string;
   description: string;
 }
@@ -16,7 +17,8 @@ export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
     name: "S1 Informatika",
     slug: "informatika",
     shortName: "Informatika",
-    className: "IF-50-REG-04",
+    classes: ["IF-50-REG-04"],
+    defaultClass: "IF-50-REG-04",
     subTitle: "Algoritma & Pemrograman 1 - Kelas IF-50-REG-04",
     description:
       "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma & Pemrograman 1 (Golang) untuk mahasiswa Program Studi S1 Informatika.",
@@ -26,7 +28,8 @@ export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
     name: "S1 Bisnis Digital",
     slug: "bisnis-digital",
     shortName: "Bisnis Digital",
-    className: "BD-50-REG-01",
+    classes: ["05-01", "05-02", "05-05"],
+    defaultClass: "05-01",
     subTitle: "Algoritma & Pemrograman 1 - S1 Bisnis Digital",
     description:
       "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma & Pemrograman 1 (Golang) untuk mahasiswa Program Studi S1 Bisnis Digital.",

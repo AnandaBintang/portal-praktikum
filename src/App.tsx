@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   FilePdf,
   UploadSimple,
@@ -57,6 +57,14 @@ export default function App() {
 
   // Student Form State
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>("");
+  const [selectedClass, setSelectedClass] = useState<string>(() => {
+    const p = getProdiFromPath();
+    if (p) {
+      const cfg = PRODI_CONFIGS[p];
+      return cfg.classes.length === 1 ? cfg.classes[0] : "";
+    }
+    return "";
+  });
   const [selectedNim, setSelectedNim] = useState<string>("");
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -99,7 +107,15 @@ export default function App() {
     fetchData();
 
     const handlePopState = () => {
-      setCurrentProdi(getProdiFromPath());
+      const p = getProdiFromPath();
+      setCurrentProdi(p);
+      if (p) {
+        const cfg = PRODI_CONFIGS[p];
+        setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
+      } else {
+        setSelectedClass("");
+      }
+      setSelectedNim("");
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -107,6 +123,9 @@ export default function App() {
 
   const handleSelectProdi = (prodi: ProdiType) => {
     setCurrentProdi(prodi);
+    const cfg = PRODI_CONFIGS[prodi];
+    setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
+    setSelectedNim("");
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", `/${prodi}`);
     }
@@ -114,6 +133,8 @@ export default function App() {
 
   const handleNavigateHome = () => {
     setCurrentProdi(null);
+    setSelectedClass("");
+    setSelectedNim("");
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", "/");
     }
@@ -122,9 +143,22 @@ export default function App() {
   const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
   const selectedStudent = students.find((s) => s.nim === selectedNim);
 
+  // Filter students based on prodi and selected class
+  const prodiStudents = useMemo(() => {
+    if (!prodiConfig) return students;
+    if (selectedClass) {
+      return students.filter((s) => s.class === selectedClass);
+    }
+    return students.filter((s) => prodiConfig.classes.includes(s.class));
+  }, [students, prodiConfig, selectedClass]);
+
   // Student Submit Handler
   const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (prodiConfig && prodiConfig.classes.length > 1 && !selectedClass) {
+      setSubmitError("Silakan pilih kelas praktikum Anda terlebih dahulu.");
+      return;
+    }
     if (!selectedAssignmentId || !selectedNim || !pdfFile) {
       setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas laporan PDF.");
       return;
@@ -139,6 +173,10 @@ export default function App() {
       formData.append("studentNim", selectedNim);
       formData.append("pdfFile", pdfFile);
       formData.append("prodi", currentProdi || "informatika");
+      formData.append(
+        "studentClass",
+        selectedClass || selectedStudent?.class || prodiConfig?.defaultClass || ""
+      );
 
       const res = await fetch("/api/submissions", {
         method: "POST",
@@ -348,10 +386,17 @@ export default function App() {
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 group-hover:bg-[#fdf2f4] text-slate-700 group-hover:text-[#8a0b26] border border-slate-200 group-hover:border-[#fecdd3] text-[11px] font-mono font-bold transition-colors">
-                      BD-50-REG-01
-                    </span>
-                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {PRODI_CONFIGS["bisnis-digital"].classes.map((cls) => (
+                        <span
+                          key={cls}
+                          className="px-2 py-0.5 rounded-lg bg-slate-100 group-hover:bg-[#fdf2f4] text-slate-700 group-hover:text-[#8a0b26] border border-slate-200 group-hover:border-[#fecdd3] text-[10px] font-mono font-bold transition-colors"
+                        >
+                          {cls}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
                       <ArrowSquareOut size={18} weight="bold" />
                     </div>
                   </div>
@@ -361,7 +406,7 @@ export default function App() {
                       S1 Bisnis Digital
                     </h3>
                     <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                      Pengumpulan laporan mingguan, butir soal praktikum, dan monitoring untuk kelas BD-50-REG-01.
+                      Pengumpulan laporan mingguan, butir soal praktikum, dan monitoring untuk kelas 05-01, 05-02, dan 05-05.
                     </p>
                   </div>
                 </div>
@@ -401,7 +446,7 @@ export default function App() {
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 font-mono">
-                <span>Kelas: <strong className="text-slate-900 font-bold">{prodiConfig.className}</strong></span>
+                <span>Kelas: <strong className="text-slate-900 font-bold">{prodiConfig.classes.join(", ")}</strong></span>
                 <span className="text-[#8a0b26] font-medium">* Menunjukkan pertanyaan wajib</span>
               </div>
             </div>
@@ -500,6 +545,48 @@ export default function App() {
                 )}
               </div>
 
+              {/* Question: Pilihan Kelas (If multi-class prodi) */}
+              {prodiConfig.classes.length > 1 && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
+                  <div>
+                    <label className="block text-sm font-bold text-slate-900">
+                      Pilihan Kelas Praktikum <span className="text-[#8a0b26]">*</span>
+                    </label>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Pilih kelas praktikum Anda ({prodiConfig.classes.join(", ")})
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    {prodiConfig.classes.map((cls) => {
+                      const isSelected = selectedClass === cls;
+                      return (
+                        <button
+                          key={cls}
+                          type="button"
+                          onClick={() => {
+                            setSelectedClass(cls);
+                            if (selectedStudent && selectedStudent.class !== cls) {
+                              setSelectedNim("");
+                            }
+                          }}
+                          className={`p-3 rounded-xl border text-center font-mono font-bold text-xs transition-all cursor-pointer ${
+                            isSelected
+                              ? "bg-[#fdf2f4] border-[#8a0b26] text-[#8a0b26] shadow-xs ring-2 ring-[#8a0b26]/20"
+                              : "bg-slate-50 hover:bg-white border-slate-200 text-slate-700 hover:border-slate-300"
+                          }`}
+                        >
+                          <div className="text-sm">{cls}</div>
+                          <div className="text-[10px] text-slate-400 font-sans font-normal mt-0.5">
+                            Kelas {cls}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Question 2: Student Identity (Searchable Dropdown) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
@@ -507,14 +594,21 @@ export default function App() {
                     Nama & NIM Mahasiswa ({prodiConfig.shortName}) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih nama Anda dari daftar mahasiswa kelas {prodiConfig.className}
+                    {selectedClass
+                      ? `Pilih nama Anda dari daftar mahasiswa kelas ${selectedClass}`
+                      : `Pilih nama Anda dari daftar mahasiswa (${prodiConfig.classes.join(", ")})`}
                   </p>
                 </div>
 
                 <StudentSelect
-                  students={students}
+                  students={prodiStudents}
                   selectedNim={selectedNim}
-                  onSelect={(std) => setSelectedNim(std.nim)}
+                  onSelect={(std) => {
+                    setSelectedNim(std.nim);
+                    if (std.class && prodiConfig.classes.includes(std.class)) {
+                      setSelectedClass(std.class);
+                    }
+                  }}
                   disabled={isSubmitting}
                 />
               </div>

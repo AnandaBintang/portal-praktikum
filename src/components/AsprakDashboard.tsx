@@ -53,13 +53,23 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const [filterStatus, setFilterStatus] = useState<
     "ALL" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED"
   >("ALL");
+  const [filterClass, setFilterClass] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
   const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
 
+  // Filter students belonging to this prodi and matching class filter
+  const prodiStudents = useMemo(() => {
+    return students.filter((s) => {
+      const isProdiMatch = prodiConfig.classes.includes(s.class);
+      const isClassMatch = filterClass === "ALL" || s.class === filterClass;
+      return isProdiMatch && isClassMatch;
+    });
+  }, [students, prodiConfig, filterClass]);
+
   // Combine students and submissions for comprehensive monitoring matrix
   const monitoringRows = useMemo(() => {
-    return students.map((std) => {
+    return prodiStudents.map((std) => {
       const sub = submissions.find(
         (s) =>
           (selectedAssignmentId === "ALL" || s.assignmentId === selectedAssignmentId) &&
@@ -76,7 +86,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
         isLate,
       };
     });
-  }, [students, submissions, selectedAssignmentId]);
+  }, [prodiStudents, submissions, selectedAssignmentId]);
 
   // Filter rows
   const filteredRows = useMemo(() => {
@@ -96,7 +106,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   }, [monitoringRows, searchQuery, filterStatus]);
 
   // Statistics
-  const totalStudents = students.length;
+  const totalStudents = prodiStudents.length;
   const totalSubmitted = monitoringRows.filter((r) => r.isSubmitted).length;
   const totalNotSubmitted = totalStudents - totalSubmitted;
   const totalLate = monitoringRows.filter((r) => r.isLate).length;
@@ -115,7 +125,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono font-bold">
               {prodiConfig.name.toUpperCase()}
             </span>
-            <span className="text-xs font-mono text-slate-500">Kelas: {prodiConfig.className}</span>
+            <span className="text-xs font-mono text-slate-500">Kelas: {prodiConfig.classes.join(", ")}</span>
           </div>
           <h2 className="font-display font-extrabold text-xl text-slate-900 mt-1">
             Dashboard Monitoring & Auto-Grading Praktikum
@@ -172,7 +182,9 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <Users size={16} className="text-[#8a0b26]" />
           </div>
           <div className="text-2xl font-extrabold font-mono text-slate-900">{totalStudents}</div>
-          <p className="text-[11px] text-slate-500">Terdaftar di kelas {prodiConfig.className}</p>
+          <p className="text-[11px] text-slate-500">
+            Terdaftar di kelas {filterClass === "ALL" ? prodiConfig.classes.join(", ") : filterClass}
+          </p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-1 shadow-xs">
@@ -307,6 +319,21 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] w-48 font-sans"
             />
+
+            {prodiConfig.classes.length > 1 && (
+              <select
+                value={filterClass}
+                onChange={(e) => setFilterClass(e.target.value)}
+                className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer font-mono"
+              >
+                <option value="ALL">Semua Kelas ({prodiConfig.classes.join(", ")})</option>
+                {prodiConfig.classes.map((cls) => (
+                  <option key={cls} value={cls}>
+                    Kelas {cls}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               value={filterStatus}

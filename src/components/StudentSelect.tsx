@@ -66,7 +66,11 @@ export const StudentSelect: React.FC<StudentSelectProps> = ({
               <p className="text-xs font-mono text-[#8a0b26]">{selectedStudent.nim} - {selectedStudent.class}</p>
             </div>
           ) : (
-            <span className="text-sm text-slate-500">Cari berdasarkan Nama atau NIM...</span>
+            <span className="text-sm text-slate-500">
+              {students.length === 0
+                ? "Belum ada mahasiswa terdaftar di kelas ini..."
+                : "Cari berdasarkan Nama atau NIM..."}
+            </span>
           )}
         </div>
         <CaretDown size={18} className={`text-slate-500 transition-transform ${isOpen ? "rotate-180" : ""}`} />
@@ -99,7 +103,11 @@ export const StudentSelect: React.FC<StudentSelectProps> = ({
 
           {/* Student List */}
           <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
-            {filteredStudents.length === 0 ? (
+            {students.length === 0 ? (
+              <div className="p-4 text-center text-xs text-slate-500">
+                Belum ada data mahasiswa untuk kelas ini. Mahasiswa dapat ditambahkan oleh Asprak.
+              </div>
+            ) : filteredStudents.length === 0 ? (
               <div className="p-4 text-center text-xs text-slate-500">
                 Tidak ada mahasiswa dengan kata kunci "{query}"
               </div>
