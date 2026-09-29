@@ -19,7 +19,7 @@ import { ManageStudentsModal } from "./components/ManageStudentsModal";
 import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
 import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
 
-function getProdiFromPath(): ProdiType {
+function getProdiFromPath(): ProdiType | null {
   if (typeof window !== "undefined") {
     const path = window.location.pathname.toLowerCase();
     if (path.startsWith("/bisnis-digital")) {
@@ -29,12 +29,12 @@ function getProdiFromPath(): ProdiType {
       return "informatika";
     }
   }
-  return "informatika";
+  return null;
 }
 
 export default function App() {
-  const [currentProdi, setCurrentProdi] = useState<ProdiType>(getProdiFromPath);
-  const prodiConfig = PRODI_CONFIGS[currentProdi];
+  const [currentProdi, setCurrentProdi] = useState<ProdiType | null>(getProdiFromPath);
+  const prodiConfig = currentProdi ? PRODI_CONFIGS[currentProdi] : null;
   const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">("mahasiswa");
 
   // Auth State
@@ -97,15 +97,6 @@ export default function App() {
   useEffect(() => {
     fetchData();
 
-    // If user accesses root or other path, replace URL to match default prodi
-    if (typeof window !== "undefined") {
-      const path = window.location.pathname.toLowerCase();
-      if (path === "/" || path === "") {
-        window.history.replaceState(null, "", "/informatika");
-        setCurrentProdi("informatika");
-      }
-    }
-
     const handlePopState = () => {
       setCurrentProdi(getProdiFromPath());
     };
@@ -113,10 +104,17 @@ export default function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
-  const handleSwitchProdi = (prodi: ProdiType) => {
+  const handleSelectProdi = (prodi: ProdiType) => {
     setCurrentProdi(prodi);
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", `/${prodi}`);
+    }
+  };
+
+  const handleNavigateHome = () => {
+    setCurrentProdi(null);
+    if (typeof window !== "undefined") {
+      window.history.pushState(null, "", "/");
     }
   };
 
@@ -139,7 +137,7 @@ export default function App() {
       formData.append("assignmentId", selectedAssignmentId);
       formData.append("studentNim", selectedNim);
       formData.append("pdfFile", pdfFile);
-      formData.append("prodi", currentProdi);
+      formData.append("prodi", currentProdi || "informatika");
 
       const res = await fetch("/api/submissions", {
         method: "POST",
@@ -224,16 +222,20 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#f1f5f9] text-slate-900 font-sans antialiased selection:bg-[#8a0b26] selection:text-white">
       {/* ── Minimalist Top Nav ── */}
       <nav className="border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#fdf2f4] border border-[#fecdd3] flex items-center justify-center text-[#8a0b26] shrink-0">
+        <div
+          onClick={handleNavigateHome}
+          className="flex items-center gap-2.5 cursor-pointer select-none group"
+          title="Kembali ke Pilihan Program Studi"
+        >
+          <div className="w-8 h-8 rounded-lg bg-[#fdf2f4] border border-[#fecdd3] group-hover:border-[#8a0b26] flex items-center justify-center text-[#8a0b26] shrink-0 transition-colors">
             <FileText size={18} weight="bold" />
           </div>
           <div>
-            <h1 className="text-sm font-bold text-slate-900 tracking-tight">
-              Formulir Pengumpulan Praktikum
+            <h1 className="text-sm font-bold text-slate-900 tracking-tight group-hover:text-[#8a0b26] transition-colors">
+              Portal Praktikum Alpro 1
             </h1>
             <p className="text-[11px] text-slate-500 font-mono">
-              {prodiConfig.subTitle}
+              {prodiConfig ? prodiConfig.subTitle : "Pilih Program Studi"}
             </p>
           </div>
         </div>
@@ -242,8 +244,8 @@ export default function App() {
         <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
           <button
             type="button"
-            onClick={() => handleSwitchProdi("informatika")}
-            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+            onClick={() => handleSelectProdi("informatika")}
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
               currentProdi === "informatika"
                 ? "bg-white text-[#8a0b26] shadow-xs font-bold"
                 : "text-slate-600 hover:text-slate-900"
@@ -253,8 +255,8 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => handleSwitchProdi("bisnis-digital")}
-            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+            onClick={() => handleSelectProdi("bisnis-digital")}
+            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
               currentProdi === "bisnis-digital"
                 ? "bg-white text-[#8a0b26] shadow-xs font-bold"
                 : "text-slate-600 hover:text-slate-900"
@@ -296,9 +298,122 @@ export default function App() {
 
       {/* ── Main Content Area ── */}
       <main className="flex-1 py-8 px-4 sm:px-6">
-        {/* VIEW 1: GOOGLE FORMS CLEAN LIGHT STYLE (STUDENT PORTAL) */}
-        {activePortal === "mahasiswa" && (
+        {/* VIEW 0: PRODI SELECTION LANDING (WHEN AT BASE URL /) */}
+        {activePortal === "mahasiswa" && !prodiConfig && (
           <div className="max-w-2xl mx-auto space-y-4">
+            {/* Header Card */}
+            <div className="bg-white border border-slate-200 border-t-[10px] border-t-[#8a0b26] rounded-2xl p-6 sm:p-8 shadow-xs space-y-3">
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#fdf2f4] text-[#8a0b26] border border-[#fecdd3] text-[10px] font-mono font-bold">
+                PORTAL RESMI PRAKTIKUM
+              </span>
+              <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-900 tracking-tight">
+                Praktikum Algoritma & Pemrograman 1
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Selamat datang di sistem pengumpulan tugas praktikum mandiri dan auto-grading berbasis AI.
+                Silakan pilih program studi Anda untuk menuju formulir pengumpulan dan spesifikasi tugas pekanan.
+              </p>
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono">
+                <span>Semester Ganjil 2026/2027</span>
+                <span className="text-[#8a0b26] font-medium">Pilih Program Studi</span>
+              </div>
+            </div>
+
+            {/* Program Studi Cards Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Option 1: S1 Informatika */}
+              <button
+                type="button"
+                onClick={() => handleSelectProdi("informatika")}
+                className="w-full bg-white border border-slate-200 hover:border-[#8a0b26] hover:ring-2 hover:ring-[#8a0b26]/10 rounded-2xl p-6 text-left transition-all group cursor-pointer shadow-xs flex flex-col justify-between"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 group-hover:bg-[#fdf2f4] text-slate-700 group-hover:text-[#8a0b26] border border-slate-200 group-hover:border-[#fecdd3] text-[11px] font-mono font-bold transition-colors">
+                      IF-50-REG-04
+                    </span>
+                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
+                      <ArrowSquareOut size={18} weight="bold" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-slate-900 group-hover:text-[#8a0b26] transition-colors">
+                      S1 Informatika
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                      Pengumpulan laporan mingguan, butir soal praktikum, dan monitoring untuk kelas IF-50-REG-04.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#8a0b26]">
+                  <span>Buka Portal Pengumpulan</span>
+                  <span className="transform group-hover:translate-x-1 transition-transform font-bold">&rarr;</span>
+                </div>
+              </button>
+
+              {/* Option 2: S1 Bisnis Digital */}
+              <button
+                type="button"
+                onClick={() => handleSelectProdi("bisnis-digital")}
+                className="w-full bg-white border border-slate-200 hover:border-[#8a0b26] hover:ring-2 hover:ring-[#8a0b26]/10 rounded-2xl p-6 text-left transition-all group cursor-pointer shadow-xs flex flex-col justify-between"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 group-hover:bg-[#fdf2f4] text-slate-700 group-hover:text-[#8a0b26] border border-slate-200 group-hover:border-[#fecdd3] text-[11px] font-mono font-bold transition-colors">
+                      BD-50-REG-01
+                    </span>
+                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
+                      <ArrowSquareOut size={18} weight="bold" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-slate-900 group-hover:text-[#8a0b26] transition-colors">
+                      S1 Bisnis Digital
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                      Pengumpulan laporan mingguan, butir soal praktikum, dan monitoring untuk kelas BD-50-REG-01.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-[#8a0b26]">
+                  <span>Buka Portal Pengumpulan</span>
+                  <span className="transform group-hover:translate-x-1 transition-transform font-bold">&rarr;</span>
+                </div>
+              </button>
+            </div>
+
+            {/* Information Note Card */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs text-xs text-slate-500 space-y-1">
+              <p className="font-semibold text-slate-700">Petunjuk Pengumpulan Praktikum:</p>
+              <p>
+                Pastikan Anda memilih program studi yang sesuai dengan kelas terdaftar Anda. File laporan praktikum wajib berformat PDF dan memuat kode program Golang beserta tangkapan layar terminal.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* VIEW 1: GOOGLE FORMS CLEAN LIGHT STYLE (STUDENT PORTAL WHEN PRODI SELECTED) */}
+        {activePortal === "mahasiswa" && prodiConfig && (
+          <div className="max-w-2xl mx-auto space-y-4">
+            {/* Top link to switch prodi */}
+            <div className="flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={handleNavigateHome}
+                className="text-slate-500 hover:text-[#8a0b26] flex items-center gap-1 font-medium cursor-pointer"
+              >
+                <span>&larr;</span>
+                <span>Pilih Program Studi Lain</span>
+              </button>
+              <span className="font-mono text-slate-400">
+                {prodiConfig.name} - {prodiConfig.className}
+              </span>
+            </div>
+
             {/* Form Header Card with iconic crimson accent top bar */}
             <div className="bg-white border border-slate-200 border-t-[10px] border-t-[#8a0b26] rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
               <div>
@@ -526,8 +641,8 @@ export default function App() {
               students={students}
               assignments={assignments}
               submissions={submissions}
-              currentProdi={currentProdi}
-              onSwitchProdi={handleSwitchProdi}
+              currentProdi={currentProdi || "informatika"}
+              onSwitchProdi={handleSelectProdi}
               onOpenGradingModal={(sub) => setSelectedSubmissionForGrade(sub)}
               onOpenNewAssignment={() => {
                 setEditingAssignment(null);
@@ -584,7 +699,7 @@ export default function App() {
 
       {/* ── Minimal Footer ── */}
       <footer className="mt-auto border-t border-slate-200 py-6 text-center text-xs text-slate-500 font-mono">
-        Praktikum Algoritma & Pemrograman 1 - {prodiConfig.name}
+        Praktikum Algoritma & Pemrograman 1{prodiConfig ? ` - ${prodiConfig.name}` : ""}
       </footer>
     </div>
   );
