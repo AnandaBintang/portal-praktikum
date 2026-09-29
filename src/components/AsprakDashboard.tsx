@@ -94,15 +94,26 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   const activeAssignment = authorizedAssignments.find((a) => a.id === selectedAssignmentId);
 
-  // Filter students belonging to this prodi and matching authorized & selected class filter
+  // Filter students belonging to this prodi and matching authorized, active assignment, and selected class filter
   const prodiStudents = useMemo(() => {
     return students.filter((s) => {
       const isProdiMatch = prodiConfig.classes.includes(s.class);
       const isAuthorized = userAuthorizedClasses.includes(s.class);
       const isClassMatch = filterClass === "ALL" || s.class === filterClass;
-      return isProdiMatch && isAuthorized && isClassMatch;
+
+      let isAssignmentMatch = true;
+      if (
+        activeAssignment &&
+        activeAssignment.targetClasses &&
+        Array.isArray(activeAssignment.targetClasses) &&
+        !activeAssignment.targetClasses.includes("*")
+      ) {
+        isAssignmentMatch = activeAssignment.targetClasses.includes(s.class);
+      }
+
+      return isProdiMatch && isAuthorized && isClassMatch && isAssignmentMatch;
     });
-  }, [students, prodiConfig, userAuthorizedClasses, filterClass]);
+  }, [students, prodiConfig, userAuthorizedClasses, filterClass, activeAssignment]);
 
   // Combine students and submissions for comprehensive monitoring matrix
   const monitoringRows = useMemo(() => {
@@ -227,7 +238,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           </div>
           <div className="text-2xl font-extrabold font-mono text-slate-900">{totalStudents}</div>
           <p className="text-[11px] text-slate-500">
-            Terdaftar di kelas {filterClass === "ALL" ? prodiConfig.classes.join(", ") : filterClass}
+            Terdaftar di kelas{" "}
+            {activeAssignment &&
+            activeAssignment.targetClasses &&
+            !activeAssignment.targetClasses.includes("*")
+              ? activeAssignment.targetClasses.join(", ")
+              : filterClass === "ALL"
+              ? userAuthorizedClasses.join(", ")
+              : filterClass}
           </p>
         </div>
 
