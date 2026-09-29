@@ -12,6 +12,7 @@ import {
   Trash,
   ArrowSquareOut,
   Robot,
+  ArrowLeft,
 } from "@phosphor-icons/react";
 import { Student } from "./StudentSelect";
 import { AssignmentItem } from "./AssignmentModal";
@@ -29,7 +30,7 @@ interface AsprakDashboardProps {
   onOpenManageStudents: () => void;
   onRefresh: () => void;
   currentProdi?: ProdiType;
-  onSwitchProdi?: (prodi: ProdiType) => void;
+  onNavigateHome?: () => void;
 }
 
 export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
@@ -43,7 +44,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   onOpenManageStudents,
   onRefresh,
   currentProdi = "informatika",
-  onSwitchProdi,
+  onNavigateHome,
 }) => {
   const prodiConfig = PRODI_CONFIGS[currentProdi];
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>(
@@ -125,31 +126,15 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {onSwitchProdi && (
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold mr-1">
-              <button
-                type="button"
-                onClick={() => onSwitchProdi("informatika")}
-                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                  currentProdi === "informatika"
-                    ? "bg-white text-[#8a0b26] shadow-xs font-bold"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                Informatika
-              </button>
-              <button
-                type="button"
-                onClick={() => onSwitchProdi("bisnis-digital")}
-                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                  currentProdi === "bisnis-digital"
-                    ? "bg-white text-[#8a0b26] shadow-xs font-bold"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                Bisnis Digital
-              </button>
-            </div>
+          {onNavigateHome && (
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              <ArrowLeft size={14} weight="bold" />
+              <span>Menu Utama</span>
+            </button>
           )}
 
           <button

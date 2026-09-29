@@ -8,6 +8,7 @@ import {
   CaretDown,
   Eye,
   ArrowSquareOut,
+  ArrowLeft,
 } from "@phosphor-icons/react";
 import { StudentSelect, Student } from "./components/StudentSelect";
 import { AssignmentSelect } from "./components/AssignmentSelect";
@@ -221,52 +222,38 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#f1f5f9] text-slate-900 font-sans antialiased selection:bg-[#8a0b26] selection:text-white">
       {/* ── Minimalist Top Nav ── */}
-      <nav className="border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <nav className="border-b border-slate-200 bg-white/95 backdrop-blur-md px-4 sm:px-8 py-3.5 flex items-center justify-between gap-3">
         <div
           onClick={handleNavigateHome}
-          className="flex items-center gap-2.5 cursor-pointer select-none group"
-          title="Kembali ke Pilihan Program Studi"
+          className="flex items-center gap-2.5 cursor-pointer select-none group min-w-0"
+          title="Kembali ke Menu Utama"
         >
           <div className="w-8 h-8 rounded-lg bg-[#fdf2f4] border border-[#fecdd3] group-hover:border-[#8a0b26] flex items-center justify-center text-[#8a0b26] shrink-0 transition-colors">
             <FileText size={18} weight="bold" />
           </div>
-          <div>
-            <h1 className="text-sm font-bold text-slate-900 tracking-tight group-hover:text-[#8a0b26] transition-colors">
+          <div className="min-w-0">
+            <h1 className="text-sm font-bold text-slate-900 tracking-tight group-hover:text-[#8a0b26] transition-colors leading-tight">
               Portal Praktikum Alpro 1
             </h1>
-            <p className="text-[11px] text-slate-500 font-mono">
+            <p className="hidden sm:block text-[11px] text-slate-500 font-mono">
               {prodiConfig ? prodiConfig.subTitle : "Pilih Program Studi"}
             </p>
           </div>
         </div>
 
-        {/* Prodi Switcher (Informatika vs Bisnis Digital) */}
-        <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => handleSelectProdi("informatika")}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-              currentProdi === "informatika"
-                ? "bg-white text-[#8a0b26] shadow-xs font-bold"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Informatika
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSelectProdi("bisnis-digital")}
-            className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-              currentProdi === "bisnis-digital"
-                ? "bg-white text-[#8a0b26] shadow-xs font-bold"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Bisnis Digital
-          </button>
-        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Back to Main Menu Button (only shown when inside a prodi portal) */}
+          {currentProdi && (
+            <button
+              type="button"
+              onClick={handleNavigateHome}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <ArrowLeft size={14} weight="bold" />
+              <span><span className="hidden sm:inline">Kembali ke </span>Menu Utama</span>
+            </button>
+          )}
 
-        <div>
           {asprakUser ? (
             <div className="flex items-center gap-2">
               <button
@@ -275,7 +262,7 @@ export default function App() {
                 }
                 className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#8a0b26] border border-slate-200 transition-colors cursor-pointer"
               >
-                {activePortal === "mahasiswa" ? "Buka Dashboard Asprak" : "Lihat Tampilan Form"}
+                {activePortal === "mahasiswa" ? "Dashboard" : "Form"}
               </button>
               <button
                 onClick={handleLogout}
@@ -399,21 +386,6 @@ export default function App() {
         {/* VIEW 1: GOOGLE FORMS CLEAN LIGHT STYLE (STUDENT PORTAL WHEN PRODI SELECTED) */}
         {activePortal === "mahasiswa" && prodiConfig && (
           <div className="max-w-2xl mx-auto space-y-4">
-            {/* Top link to switch prodi */}
-            <div className="flex items-center justify-between text-xs">
-              <button
-                type="button"
-                onClick={handleNavigateHome}
-                className="text-slate-500 hover:text-[#8a0b26] flex items-center gap-1 font-medium cursor-pointer"
-              >
-                <span>&larr;</span>
-                <span>Pilih Program Studi Lain</span>
-              </button>
-              <span className="font-mono text-slate-400">
-                {prodiConfig.name} - {prodiConfig.className}
-              </span>
-            </div>
-
             {/* Form Header Card with iconic crimson accent top bar */}
             <div className="bg-white border border-slate-200 border-t-[10px] border-t-[#8a0b26] rounded-2xl p-6 sm:p-8 shadow-xs space-y-4">
               <div>
@@ -642,7 +614,7 @@ export default function App() {
               assignments={assignments}
               submissions={submissions}
               currentProdi={currentProdi || "informatika"}
-              onSwitchProdi={handleSelectProdi}
+              onNavigateHome={handleNavigateHome}
               onOpenGradingModal={(sub) => setSelectedSubmissionForGrade(sub)}
               onOpenNewAssignment={() => {
                 setEditingAssignment(null);
