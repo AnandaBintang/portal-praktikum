@@ -13,6 +13,7 @@ interface SubmissionSuccessModalProps {
     submittedAt: string;
     isLate: boolean;
     daysLate: number;
+    isResubmission?: boolean;
   } | null;
 }
 
@@ -47,11 +48,18 @@ export const SubmissionSuccessModal: React.FC<SubmissionSuccessModalProps> = ({
             <CheckCircle size={36} weight="fill" />
           </div>
           <div>
+            {data.isResubmission && (
+              <div className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono uppercase bg-amber-100 text-amber-800 border border-amber-300 mb-1.5">
+                Pengumpulan Ulang (Diperbarui)
+              </div>
+            )}
             <h3 className="font-display font-extrabold text-xl text-slate-900">
-              Laporan Berhasil Dikumpulkan
+              {data.isResubmission ? "Laporan Berhasil Diperbarui" : "Laporan Berhasil Dikumpulkan"}
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Tanggapan Anda telah dicatat dalam sistem praktikum.
+              {data.isResubmission
+                ? "Berkas laporan sebelumnya telah berhasil digantikan dengan berkas baru."
+                : "Tanggapan Anda telah dicatat dalam sistem praktikum."}
             </p>
           </div>
         </div>

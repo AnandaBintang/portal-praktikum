@@ -504,8 +504,19 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       (s) => s.assignmentId === assignmentId && s.studentNim === studentNim
     );
 
+    const isResubmission = existingIndex !== -1;
+    let previousSubmissionInfo = null;
+
+    if (isResubmission) {
+      const prev = submissions[existingIndex];
+      previousSubmissionInfo = {
+        previousSubmittedAt: prev.submittedAt,
+        previousFileName: prev.fileName,
+      };
+    }
+
     const submissionData = {
-      id: subId,
+      id: isResubmission ? submissions[existingIndex].id : subId,
       assignmentId,
       prodi: req.body.prodi || "informatika",
       studentNim: student.nim,
@@ -528,9 +539,16 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       gradedAt: gradeResult.gradedAt,
       gradedBy: gradeResult.gradedBy,
       extractedSnippet: (pdfText || "").slice(0, 500),
+      isResubmission,
+      resubmittedAt: isResubmission ? submittedAt : undefined,
+      previousSubmittedAt: previousSubmissionInfo?.previousSubmittedAt,
+      previousFileName: previousSubmissionInfo?.previousFileName,
+      resubmissionCount: isResubmission
+        ? (submissions[existingIndex].resubmissionCount || 0) + 1
+        : 0,
     };
 
-    if (existingIndex !== -1) {
+    if (isResubmission) {
       submissions[existingIndex] = { ...submissions[existingIndex], ...submissionData };
     } else {
       submissions.push(submissionData);
@@ -541,14 +559,18 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     // Respond to student cleanly WITHOUT exposing autograding score
     res.json({
       success: true,
-      message: "Laporan praktikum berhasil dikumpulkan dan tersimpan aman di sistem.",
+      isResubmission,
+      message: isResubmission
+        ? "Pengumpulan ulang berhasil! Berkas laporan Anda sebelumnya telah diperbarui."
+        : "Laporan praktikum berhasil dikumpulkan dan tersimpan aman di sistem.",
       submission: {
-        id: subId,
+        id: submissionData.id,
         submittedAt,
         fileName: req.file.originalname,
         fileSize: fileSizeFormatted,
         isLate: penalty.isLate,
         daysLate: penalty.daysLate,
+        isResubmission,
       },
     });
   } catch (err) {

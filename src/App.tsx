@@ -9,10 +9,12 @@ import {
   Eye,
   ArrowSquareOut,
   ArrowLeft,
+  ArrowsClockwise,
 } from "@phosphor-icons/react";
 import { StudentSelect, Student } from "./components/StudentSelect";
 import { AssignmentSelect } from "./components/AssignmentSelect";
 import { SubmissionSuccessModal } from "./components/SubmissionSuccessModal";
+import { ResubmitConfirmModal } from "./components/ResubmitConfirmModal";
 import { LoginModal } from "./components/LoginModal";
 import { AsprakDashboard } from "./components/AsprakDashboard";
 import { GradingModal, SubmissionItem, RubricScores } from "./components/GradingModal";
@@ -77,6 +79,7 @@ export default function App() {
   const [submitError, setSubmitError] = useState("");
   const [successModalData, setSuccessModalData] = useState<any | null>(null);
   const [isTaskPreviewOpen, setIsTaskPreviewOpen] = useState(false);
+  const [isResubmitConfirmOpen, setIsResubmitConfirmOpen] = useState(false);
 
   // Asprak Modals State
   const [selectedSubmissionForGrade, setSelectedSubmissionForGrade] = useState<SubmissionItem | null>(null);
@@ -187,18 +190,16 @@ export default function App() {
 
   const currentActiveAssignment = availableAssignments.find((a) => a.id === selectedAssignmentId);
 
-  // Student Submit Handler
-  const handleStudentSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (prodiConfig && prodiConfig.classes.length > 1 && !selectedClass) {
-      setSubmitError("Silakan pilih kelas praktikum Anda terlebih dahulu.");
-      return;
-    }
-    if (!selectedAssignmentId || !selectedNim || !pdfFile) {
-      setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas laporan PDF.");
-      return;
-    }
+  // Check if current selected student has already submitted for this assignment
+  const existingSubmission = useMemo(() => {
+    if (!selectedAssignmentId || !selectedNim) return null;
+    return submissions.find(
+      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
+    );
+  }, [submissions, selectedAssignmentId, selectedNim]);
 
+  // Actual submission execution
+  const executeSubmission = async () => {
     setIsSubmitting(true);
     setSubmitError("");
 
@@ -206,7 +207,7 @@ export default function App() {
       const formData = new FormData();
       formData.append("assignmentId", selectedAssignmentId);
       formData.append("studentNim", selectedNim);
-      formData.append("pdfFile", pdfFile);
+      formData.append("pdfFile", pdfFile!);
       formData.append("prodi", currentProdi || "informatika");
       formData.append(
         "studentClass",
@@ -220,6 +221,7 @@ export default function App() {
       const data = await res.json();
 
       if (res.ok && data.success) {
+        setIsResubmitConfirmOpen(false);
         setSuccessModalData({
           studentName: selectedStudent?.name || "",
           studentNim: selectedStudent?.nim || "",
@@ -229,6 +231,7 @@ export default function App() {
           submittedAt: data.submission.submittedAt,
           isLate: data.submission.isLate,
           daysLate: data.submission.daysLate,
+          isResubmission: Boolean(data.isResubmission),
         });
 
         // Reset file and selection
@@ -243,6 +246,27 @@ export default function App() {
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Student Submit Handler
+  const handleStudentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (prodiConfig && prodiConfig.classes.length > 1 && !selectedClass) {
+      setSubmitError("Silakan pilih kelas praktikum Anda terlebih dahulu.");
+      return;
+    }
+    if (!selectedAssignmentId || !selectedNim || !pdfFile) {
+      setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas laporan PDF.");
+      return;
+    }
+
+    // If already submitted, open confirmation modal
+    if (existingSubmission) {
+      setIsResubmitConfirmOpen(true);
+      return;
+    }
+
+    await executeSubmission();
   };
 
   // Asprak Grade Save Handler
@@ -626,7 +650,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Question 3: Student Identity (Searchable Dropdown) */}
+              {/* Question 2: Student Identity (Searchable Dropdown) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
@@ -651,6 +675,45 @@ export default function App() {
                   disabled={isSubmitting}
                 />
               </div>
+
+              {/* Resubmission Warning Card */}
+              {existingSubmission && (
+                <div className="bg-amber-50/90 border border-amber-300/80 rounded-2xl p-4 sm:p-5 text-amber-950 space-y-2.5 shadow-xs">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-amber-200/80 text-amber-800 flex items-center justify-center shrink-0 mt-0.5 shadow-inner">
+                      <WarningCircle size={22} weight="fill" />
+                    </div>
+                    <div className="space-y-1.5 text-xs">
+                      <p className="font-bold text-sm text-amber-950">
+                        Perhatian: Anda Sudah Mengumpulkan Tugas Ini Sebelumnya
+                      </p>
+                      <p className="text-slate-700 leading-relaxed">
+                        Sistem mencatat Anda telah mengumpulkan tugas ini pada{" "}
+                        <span className="font-semibold text-slate-900">
+                          {new Date(existingSubmission.submittedAt).toLocaleString("id-ID", {
+                            weekday: "long",
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })} WIB
+                        </span>{" "}
+                        dengan berkas{" "}
+                        <span className="font-mono font-semibold text-slate-900 bg-amber-100/80 px-1.5 py-0.5 rounded border border-amber-200">
+                          {existingSubmission.fileName}
+                        </span>
+                        {existingSubmission.finalScore !== undefined && (
+                          <span> (Nilai saat ini: <strong className="font-mono">{existingSubmission.finalScore}</strong>)</span>
+                        )}.
+                      </p>
+                      <p className="text-amber-900 font-medium">
+                        Jika Anda mengunggah berkas baru, berkas sebelumnya akan <strong className="underline">ditimpa (digantikan)</strong> dan evaluasi draf AI akan dihitung ulang.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Question 3: PDF File Upload */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
@@ -718,9 +781,29 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={isSubmitting || !pdfFile || !selectedNim || !selectedAssignmentId}
-                  className="px-8 py-3 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className={`px-8 py-3 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed ${
+                    existingSubmission
+                      ? "bg-amber-600 hover:bg-amber-700 text-white shadow-amber-900/10"
+                      : "bg-[#8a0b26] hover:bg-[#70091f] text-white"
+                  }`}
                 >
-                  {isSubmitting ? "Mengirim Laporan..." : "Kirim Laporan"}
+                  {isSubmitting ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>{existingSubmission ? "Memperbarui Laporan..." : "Mengirim Laporan..."}</span>
+                    </>
+                  ) : (
+                    <>
+                      {existingSubmission ? (
+                        <ArrowsClockwise size={16} weight="bold" />
+                      ) : (
+                        <UploadSimple size={16} weight="bold" />
+                      )}
+                      <span>
+                        {existingSubmission ? "Kirim Ulang & Timpa Laporan" : "Kirim Laporan"}
+                      </span>
+                    </>
+                  )}
                 </button>
 
                 <button
@@ -773,6 +856,19 @@ export default function App() {
         isOpen={!!successModalData}
         onClose={() => setSuccessModalData(null)}
         data={successModalData}
+      />
+
+      <ResubmitConfirmModal
+        isOpen={isResubmitConfirmOpen}
+        onClose={() => setIsResubmitConfirmOpen(false)}
+        onConfirm={executeSubmission}
+        studentName={selectedStudent?.name || ""}
+        studentNim={selectedStudent?.nim || ""}
+        assignmentTitle={activeAssignment?.title || ""}
+        previousSubmittedAt={existingSubmission?.submittedAt || ""}
+        previousFileName={existingSubmission?.fileName || ""}
+        newFileName={pdfFile?.name || ""}
+        isSubmitting={isSubmitting}
       />
 
       <LoginModal
