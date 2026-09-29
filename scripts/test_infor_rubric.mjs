@@ -10,6 +10,9 @@ async function run() {
 
   const page = await browser.newPage();
 
+  // 1. Backup existing submissions
+  const originalSubmissions = fs.readFileSync("./data/submissions.json", "utf-8");
+
   // 1. Inject test submissions for real Informatika students
   const sampleSubs = [
     {
@@ -134,14 +137,13 @@ async function run() {
     await page.screenshot({ path: "screenshots/infor_grading_modal_mobile.png" });
     console.log("Captured infor_grading_modal_mobile.png");
   } finally {
-    // Reset submissions.json to []
-    fs.writeFileSync("./data/submissions.json", "[]\n");
+    // Restore original submissions
+    fs.writeFileSync("./data/submissions.json", originalSubmissions);
     await browser.close();
   }
 }
 
 run().catch((e) => {
   console.error("Test failed:", e);
-  fs.writeFileSync("./data/submissions.json", "[]\n");
   process.exit(1);
 });

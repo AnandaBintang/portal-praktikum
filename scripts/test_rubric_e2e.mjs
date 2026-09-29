@@ -10,6 +10,7 @@ async function run() {
 
   const page = await browser.newPage();
   const subFile = "data/submissions.json";
+  const originalSubmissions = fs.readFileSync(subFile, "utf-8");
 
   const testSub = {
     id: "sub-test-bd-rubric",
@@ -119,8 +120,8 @@ async function run() {
     console.log("Captured bd_asprak_table_remidi_verified.png");
   } finally {
     await browser.close();
-    // Reset test submissions
-    fs.writeFileSync(subFile, "[]\n");
+    // Restore original submissions
+    fs.writeFileSync(subFile, originalSubmissions);
   }
 }
 
