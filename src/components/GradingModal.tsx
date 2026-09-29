@@ -128,6 +128,43 @@ export const GradingModal: React.FC<GradingModalProps> = ({
     return { label: "Kurang (Wajib Remidi)", grade: "E", bg: "bg-rose-50 text-rose-800 border-rose-200" };
   };
 
+  const getIfClassification = (sc: number) => {
+    if (sc >= 90) {
+      return {
+        tier: "90-100",
+        label: "Lengkap & Benar",
+        desc: "Lengkap, terstruktur, jawaban benar, punya pemahaman flow",
+        bg: "bg-emerald-50 text-emerald-800 border-emerald-200",
+        isRemidi: false,
+      };
+    }
+    if (sc >= 80) {
+      return {
+        tier: "80-89",
+        label: "Kurang Lengkap, Terstruktur",
+        desc: "Kurang lengkap, terstruktur, jawaban benar atau hampir benar, punya pemahaman flow",
+        bg: "bg-blue-50 text-blue-800 border-blue-200",
+        isRemidi: false,
+      };
+    }
+    if (sc >= 65) {
+      return {
+        tier: "65-79",
+        label: "Kurang Lengkap, Ada Pemahaman Flow",
+        desc: "Kurang lengkap, tidak terstruktur, jawaban salah, punya pemahaman flow",
+        bg: "bg-amber-50 text-amber-800 border-amber-200",
+        isRemidi: false,
+      };
+    }
+    return {
+      tier: "<65",
+      label: "Kurang (Wajib Remidi)",
+      desc: "Jawaban salah, tidak lengkap, tidak ada pemahaman flow",
+      bg: "bg-rose-50 text-rose-800 border-rose-200",
+      isRemidi: true,
+    };
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -366,6 +403,134 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                     className="w-14 px-2 py-1 text-center font-mono font-bold text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#8a0b26]"
                   />
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Rubrik Penilaian S1 Informatika (Alpro 1 - Golang) */}
+        {!isBd && (
+          <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 pb-3">
+              <div>
+                <span className="text-[10px] font-bold font-mono text-[#8a0b26] tracking-wider uppercase block">
+                  Panduan Rubrik Penilaian S1 Informatika (Alpro 1 - Golang)
+                </span>
+                <span className="text-xs text-slate-500">
+                  Evaluasi kelengkapan berkas, struktur kode, kebenaran jawaban, dan pemahaman flow program
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className={`px-2.5 py-1 rounded-full text-xs font-bold font-mono border ${getIfClassification(score).bg}`}>
+                  {getIfClassification(score).tier}: {getIfClassification(score).label} ({score})
+                </span>
+              </div>
+            </div>
+
+            {/* 4 Tier Cards with Quick Preset Buttons */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {/* Tier 1: 90 - 100 */}
+              <button
+                type="button"
+                onClick={() => setScore(95)}
+                className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
+                  score >= 90
+                    ? "bg-emerald-50/70 border-emerald-300 ring-1 ring-emerald-400"
+                    : "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-800 font-mono">90 - 100</span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                    Lengkap & Benar
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                  Lengkap, terstruktur, jawaban benar, punya pemahaman flow.
+                </p>
+              </button>
+
+              {/* Tier 2: 80 - 89 */}
+              <button
+                type="button"
+                onClick={() => setScore(85)}
+                className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
+                  score >= 80 && score < 90
+                    ? "bg-blue-50/70 border-blue-300 ring-1 ring-blue-400"
+                    : "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-blue-800 font-mono">80 - 89</span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
+                    Kurang Lengkap, Terstruktur
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                  Kurang lengkap, terstruktur, jawaban benar atau hampir benar, punya pemahaman flow.
+                </p>
+              </button>
+
+              {/* Tier 3: 65 - 79 */}
+              <button
+                type="button"
+                onClick={() => setScore(75)}
+                className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
+                  score >= 65 && score < 80
+                    ? "bg-amber-50/70 border-amber-300 ring-1 ring-amber-400"
+                    : "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-800 font-mono">65 - 79</span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                    Ada Pemahaman Flow
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                  Kurang lengkap, tidak terstruktur, jawaban salah, punya pemahaman flow.
+                </p>
+              </button>
+
+              {/* Tier 4: < 65 */}
+              <button
+                type="button"
+                onClick={() => setScore(50)}
+                className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
+                  score < 65
+                    ? "bg-rose-50/70 border-rose-300 ring-1 ring-rose-400"
+                    : "bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-rose-800 font-mono">&lt; 65</span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-mono">
+                    Wajib Remidi
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                  Jawaban salah, tidak lengkap, tidak ada pemahaman flow.
+                </p>
+              </button>
+            </div>
+
+            {/* Rubric Criteria Checklist Reference */}
+            <div className="pt-2 border-t border-slate-200/80 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] font-mono text-slate-500">
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <span className="font-bold text-slate-700 block">1. Kelengkapan</span>
+                <span>Code, screenshot, narasi</span>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <span className="font-bold text-slate-700 block">2. Struktur</span>
+                <span>Indentasi & kerapian</span>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <span className="font-bold text-slate-700 block">3. Jawaban</span>
+                <span>Output & logika benar</span>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <span className="font-bold text-slate-700 block">4. Pemahaman Flow</span>
+                <span>Alur eksekusi jelas</span>
               </div>
             </div>
           </div>

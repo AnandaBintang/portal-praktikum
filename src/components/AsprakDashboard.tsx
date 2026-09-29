@@ -576,18 +576,38 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                           <div className="space-y-0.5">
                             <span
                               className={`text-base font-extrabold ${
-                                sub.finalScore < 60 ? "text-rose-600" : "text-emerald-700"
+                                (currentProdi === "informatika" ? sub.finalScore < 65 : sub.finalScore < 60)
+                                  ? "text-rose-600"
+                                  : "text-emerald-700"
                               }`}
                             >
                               {sub.finalScore}
                             </span>
-                            {sub.finalScore < 60 && (
+
+                            {/* Remidi badge */}
+                            {currentProdi === "informatika" && sub.finalScore < 65 && (
+                              <span className="block text-[9px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded w-fit uppercase">
+                                Remidi (&lt;65)
+                              </span>
+                            )}
+                            {currentProdi === "bisnis-digital" && sub.finalScore < 60 && (
                               <span className="block text-[9px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded w-fit uppercase">
                                 Remidi
                               </span>
                             )}
+
+                            {/* Classification label */}
+                            {currentProdi === "informatika" && sub.finalScore >= 65 && (
+                              <span className="block text-[9px] font-semibold text-slate-500 font-sans whitespace-nowrap">
+                                {sub.finalScore >= 90
+                                  ? "Lengkap & Benar"
+                                  : sub.finalScore >= 80
+                                  ? "Terstruktur"
+                                  : "Punya Flow"}
+                              </span>
+                            )}
                             {currentProdi === "bisnis-digital" && sub.finalScore >= 60 && (
-                              <span className="block text-[9px] font-semibold text-slate-500 font-sans">
+                              <span className="block text-[9px] font-semibold text-slate-500 font-sans whitespace-nowrap">
                                 {sub.finalScore >= 86
                                   ? "Sangat Baik"
                                   : sub.finalScore >= 71

@@ -70,6 +70,55 @@ export function getGradeClassification(score) {
 }
 
 /**
+ * Official Informatika Rubric classification
+ * 90-100: Lengkap, terstruktur, jawaban benar, punya pemahaman flow
+ * 80-89: Kurang lengkap, terstruktur, jawaban benar atau hampir benar, punya pemahaman flow
+ * 65-79: Kurang lengkap, tidak terstruktur, jawaban salah, punya pemahaman flow
+ * <65: Jawaban salah, tidak lengkap, tidak ada pemahaman flow (Wajib Remidi)
+ */
+export function getInformatikaClassification(score) {
+  const num = Number(score) || 0;
+  if (num >= 90) {
+    return {
+      tier: "90-100",
+      label: "Lengkap & Benar",
+      grade: "A",
+      color: "emerald",
+      desc: "Lengkap, terstruktur, jawaban benar, punya pemahaman flow",
+      isRemidi: false,
+    };
+  }
+  if (num >= 80) {
+    return {
+      tier: "80-89",
+      label: "Kurang Lengkap, Terstruktur",
+      grade: "B",
+      color: "blue",
+      desc: "Kurang lengkap, terstruktur, jawaban benar atau hampir benar, punya pemahaman flow",
+      isRemidi: false,
+    };
+  }
+  if (num >= 65) {
+    return {
+      tier: "65-79",
+      label: "Kurang Lengkap, Ada Pemahaman Flow",
+      grade: "C",
+      color: "amber",
+      desc: "Kurang lengkap, tidak terstruktur, jawaban salah, punya pemahaman flow",
+      isRemidi: false,
+    };
+  }
+  return {
+    tier: "<65",
+    label: "Kurang (Wajib Remidi)",
+    grade: "E",
+    color: "rose",
+    desc: "Jawaban salah, tidak lengkap, tidak ada pemahaman flow",
+    isRemidi: true,
+  };
+}
+
+/**
  * Heuristic detector for obvious AI/LLM generation boilerplate phrases in student reports.
  */
 export function detectAiIndicators(text) {
@@ -166,22 +215,30 @@ Tugas Mahasiswa: "${assignment.title}"
 Deskripsi Soal & Spesifikasi:
 ${assignment.description}
 
-Pedoman Penilaian Objektif:
-1. Berikan nilai secara OBJEKTIF dan RIIL pada rentang 0 s/d 100 berdasarkan kebenaran kode Golang, output terminal, dan kelengkapan pembahasan. JANGAN membagus-baguskan nilai dan JANGAN menjelek-jelekkan nilai:
-   - 0-30: Laporan kosong, salah tugas sama sekali, atau tidak ada kode program Golang yang relevan.
-   - 31-60: Kode program tidak lengkap, sintaks banyak error/tidak bisa dijalankan, atau hanya screenshot tanpa kode dan tanpa pembahasan alur.
-   - 61-79: Kode program ada dan berjalan sebagian, namun terdapat kesalahan logika, pembahasan sangat minim/tidak lengkap, atau format laporan kurang terstruktur.
-   - 80-89: Solusi program benar dan berjalan sesuai spesifikasi soal, output sesuai contoh, analisis alur logika dan penjelasan variabel memadai.
-   - 90-100: Solusi sangat tepat, kode bersih dan idiomatik Golang, penanganan edge cases baik, penjelasan dan screenshot hasil eksekusi terminal sangat lengkap dan rapi.
-2. Analisis Indikasi AI (AI Indicated):
-   Periksa apakah dokumen laporan dan/atau kode program terindikasi kuat digenerate secara langsung oleh AI (ChatGPT, Claude, LLM):
-   - Frasa pembuka/penutup klise AI ('Tentu, berikut...', 'Sebagai kesimpulan...', 'Penting untuk diingat bahwa...').
-   - Komentar kode berlebihan di setiap baris dengan gaya template LLM.
-   - Narasi penjelasan textbook yang tidak wajar ditulis mahasiswa praktikum tingkat awal.
-   Set "isAiIndicated": true jika terindikasi kuat buatan AI, atau false jika tulisan natural mahasiswa.
-   Set "aiIndicatedReason": alasan singkat jika terindikasi AI, atau kosong jika false.
-3. Jangan mengurangi nilai karena keterlambatan waktu, karena penalti waktu (-5 per hari) dihitung terpisah oleh sistem.
-4. Berikan feedback evaluasi yang objektif, konstruktif, dan to-the-point dalam Bahasa Indonesia (2-3 kalimat).
+Pedoman Rubrik Penilaian S1 Informatika (Alpro 1 - Golang):
+Evaluasi laporan praktikum berdasarkan 4 kriteria utama:
+1. Kelengkapan: Apakah berkas memuat source code Golang, screenshot output terminal, dan penjelasan alur program.
+2. Struktur: Kerapian penulisan kode program (indentasi, penamaan variabel) dan kerapian struktur laporan.
+3. Kebenaran Jawaban: Apakah logika algoritma dan output eksekusi program benar sesuai spesifikasi butir soal praktikum.
+4. Pemahaman Flow: Apakah mahasiswa menjelaskan alur logika dan jalannya program secara runtut dan tepat.
+
+Klasifikasi Nilai Berdasarkan 4 Tier Rubrik Resmi:
+- 90 - 100: Lengkap, terstruktur, jawaban benar, punya pemahaman flow.
+- 80 - 89: Kurang lengkap, terstruktur, jawaban benar atau hampir benar, punya pemahaman flow.
+- 65 - 79: Kurang lengkap, tidak terstruktur, jawaban salah, punya pemahaman flow.
+- < 65: Jawaban salah, tidak lengkap, tidak ada pemahaman flow (Wajib Remidi).
+
+Analisis Indikasi AI (AI Indicated):
+Periksa apakah dokumen laporan dan/atau kode program terindikasi kuat digenerate secara langsung oleh AI (ChatGPT, Claude, LLM):
+- Frasa pembuka/penutup klise AI ('Tentu, berikut...', 'Sebagai kesimpulan...', 'Penting untuk diingat bahwa...').
+- Komentar kode berlebihan di setiap baris dengan gaya template LLM.
+- Narasi penjelasan textbook yang tidak wajar ditulis mahasiswa praktikum tingkat awal.
+Set "isAiIndicated": true jika terindikasi kuat buatan AI, atau false jika tulisan natural mahasiswa.
+Set "aiIndicatedReason": alasan singkat jika terindikasi AI, atau kosong jika false.
+
+Catatan Tambahan:
+- Jangan mengurangi nilai karena keterlambatan waktu, karena penalti waktu (-5 per hari) dihitung terpisah oleh sistem.
+- Berikan feedback evaluasi yang objektif, konstruktif, dan to-the-point dalam Bahasa Indonesia (2-3 kalimat) merujuk pada 4 kriteria rubrik di atas.
 
 Laporan Praktikum Mahasiswa (${student.nim} - ${student.name}):
 """

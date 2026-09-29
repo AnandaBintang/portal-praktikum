@@ -7,6 +7,7 @@ import {
   detectAiIndicators,
   calculateRubricGrade,
   getGradeClassification,
+  getInformatikaClassification,
 } from "../server/gradingLogic.js";
 import {
   authenticateUser,
@@ -312,6 +313,25 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.ok(dosenKoor);
   assert.strictEqual(dosenKoor.user.role, "dosen");
   assert.deepStrictEqual(dosenKoor.user.assignedClasses, ["*"]);
+}
+
+// Test 13: Official Informatika Rubric classification
+{
+  assert.strictEqual(getInformatikaClassification(100).label, "Lengkap & Benar");
+  assert.strictEqual(getInformatikaClassification(90).label, "Lengkap & Benar");
+  assert.strictEqual(getInformatikaClassification(90).isRemidi, false);
+
+  assert.strictEqual(getInformatikaClassification(89).label, "Kurang Lengkap, Terstruktur");
+  assert.strictEqual(getInformatikaClassification(80).label, "Kurang Lengkap, Terstruktur");
+  assert.strictEqual(getInformatikaClassification(80).isRemidi, false);
+
+  assert.strictEqual(getInformatikaClassification(79).label, "Kurang Lengkap, Ada Pemahaman Flow");
+  assert.strictEqual(getInformatikaClassification(65).label, "Kurang Lengkap, Ada Pemahaman Flow");
+  assert.strictEqual(getInformatikaClassification(65).isRemidi, false);
+
+  assert.strictEqual(getInformatikaClassification(64).label, "Kurang (Wajib Remidi)");
+  assert.strictEqual(getInformatikaClassification(64).isRemidi, true);
+  assert.strictEqual(getInformatikaClassification(0).isRemidi, true);
 }
 
 console.log("All unit tests passed successfully!");
