@@ -318,6 +318,53 @@ export default function App() {
     setActivePortal("mahasiswa");
   };
 
+  const handleLoginSuccess = (user: {
+    username: string;
+    name: string;
+    role: string;
+    assignedClasses?: string[];
+    prodi?: string[];
+  }) => {
+    setAsprakUser(user);
+    setActivePortal("asprak");
+
+    // Automatically route to the appropriate dashboard based on user's role and prodi
+    const userProdis = user.prodi || [];
+    let targetProdi: ProdiType = "informatika";
+
+    if (userProdis.length === 1) {
+      targetProdi = userProdis[0] as ProdiType;
+    } else if (
+      currentProdi &&
+      (userProdis.includes(currentProdi) || user.assignedClasses?.includes("*"))
+    ) {
+      targetProdi = currentProdi;
+    } else if (userProdis.length > 0) {
+      targetProdi = userProdis[0] as ProdiType;
+    }
+
+    setCurrentProdi(targetProdi);
+
+    const targetPath = `/${targetProdi}`;
+    if (typeof window !== "undefined" && window.location.pathname !== targetPath) {
+      window.history.pushState({}, "", targetPath);
+    }
+  };
+
+  // Enforce prodi alignment when active in Asprak Dashboard
+  useEffect(() => {
+    if (activePortal === "asprak" && asprakUser && asprakUser.prodi && asprakUser.prodi.length === 1) {
+      const allowedProdi = asprakUser.prodi[0] as ProdiType;
+      if (currentProdi !== allowedProdi) {
+        setCurrentProdi(allowedProdi);
+        const targetPath = `/${allowedProdi}`;
+        if (typeof window !== "undefined" && window.location.pathname !== targetPath) {
+          window.history.pushState({}, "", targetPath);
+        }
+      }
+    }
+  }, [activePortal, asprakUser, currentProdi]);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f1f5f9] text-slate-900 font-sans antialiased selection:bg-[#8a0b26] selection:text-white">
       {/* ── Minimalist Top Nav ── */}
@@ -356,9 +403,20 @@ export default function App() {
           {asprakUser ? (
             <div className="flex items-center gap-2">
               <button
-                onClick={() =>
-                  setActivePortal(activePortal === "mahasiswa" ? "asprak" : "mahasiswa")
-                }
+                onClick={() => {
+                  if (activePortal === "mahasiswa") {
+                    if (asprakUser.prodi && asprakUser.prodi.length === 1) {
+                      const allowedProdi = asprakUser.prodi[0] as ProdiType;
+                      if (currentProdi !== allowedProdi) {
+                        setCurrentProdi(allowedProdi);
+                        window.history.pushState({}, "", `/${allowedProdi}`);
+                      }
+                    }
+                    setActivePortal("asprak");
+                  } else {
+                    setActivePortal("mahasiswa");
+                  }
+                }}
                 className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#8a0b26] border border-slate-200 transition-colors cursor-pointer"
               >
                 {activePortal === "mahasiswa" ? "Dashboard" : "Form"}
@@ -871,10 +929,7 @@ export default function App() {
       <LoginModal
         isOpen={isLoginModalOpen}
         onClose={() => setIsLoginModalOpen(false)}
-        onLoginSuccess={(user) => {
-          setAsprakUser(user);
-          setActivePortal("asprak");
-        }}
+        onLoginSuccess={handleLoginSuccess}
       />
 
       <GradingModal
