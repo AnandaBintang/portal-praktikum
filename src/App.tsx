@@ -39,7 +39,13 @@ export default function App() {
   const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">("mahasiswa");
 
   // Auth State
-  const [asprakUser, setAsprakUser] = useState<{ username: string; name: string; role: string } | null>(() => {
+  const [asprakUser, setAsprakUser] = useState<{
+    username: string;
+    name: string;
+    role: string;
+    assignedClasses?: string[];
+    prodi?: string[];
+  } | null>(() => {
     try {
       const saved = localStorage.getItem("asprak_auth_user");
       return saved ? JSON.parse(saved) : null;
@@ -151,6 +157,35 @@ export default function App() {
     }
     return students.filter((s) => prodiConfig.classes.includes(s.class));
   }, [students, prodiConfig, selectedClass]);
+
+  // Filter assignments available for this student based on prodi and selected class
+  const availableAssignments = useMemo(() => {
+    if (!prodiConfig) return assignments;
+    const activeClass =
+      selectedClass || (prodiConfig.classes.length === 1 ? prodiConfig.classes[0] : "");
+    if (!activeClass && prodiConfig.classes.length > 1) {
+      return [];
+    }
+    return assignments.filter((asg) => {
+      if (asg.prodi && asg.prodi !== currentProdi) return false;
+      if (asg.targetClasses && Array.isArray(asg.targetClasses)) {
+        if (asg.targetClasses.includes("*")) return true;
+        if (activeClass && asg.targetClasses.includes(activeClass)) return true;
+        return false;
+      }
+      return true;
+    });
+  }, [assignments, prodiConfig, currentProdi, selectedClass]);
+
+  // Reset selected assignment if it is no longer in available assignments
+  useEffect(() => {
+    if (selectedAssignmentId && !availableAssignments.some((a) => a.id === selectedAssignmentId)) {
+      setSelectedAssignmentId("");
+      setIsTaskPreviewOpen(false);
+    }
+  }, [availableAssignments, selectedAssignmentId]);
+
+  const currentActiveAssignment = availableAssignments.find((a) => a.id === selectedAssignmentId);
 
   // Student Submit Handler
   const handleStudentSubmit = async (e: React.FormEvent) => {
@@ -460,92 +495,7 @@ export default function App() {
             )}
 
             <form onSubmit={handleStudentSubmit} className="space-y-4">
-              {/* Question 1: Tugas Pekanan (Week) */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-                <div>
-                  <label className="block text-sm font-bold text-slate-900">
-                    Pilihan Tugas Pekanan (Week) <span className="text-[#8a0b26]">*</span>
-                  </label>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih pekan tugas untuk melihat butir soal dan mengumpulkan laporan
-                  </p>
-                </div>
-
-                {/* Custom Assignment Dropdown Selector */}
-                <AssignmentSelect
-                  assignments={assignments}
-                  selectedAssignmentId={selectedAssignmentId}
-                  onSelect={(asg) => {
-                    setSelectedAssignmentId(asg.id);
-                    setIsTaskPreviewOpen(false);
-                  }}
-                  disabled={isSubmitting}
-                />
-
-                {/* Info Detail Soal & Lampiran */}
-                {activeAssignment && (
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pb-2 border-b border-slate-200">
-                      <span className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
-                        Rincian & Butir Soal Praktikum
-                      </span>
-                      <span className="text-[11px] font-mono text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded shrink-0 self-start sm:self-auto font-medium">
-                        Batas: {new Date(activeAssignment.deadline).toLocaleDateString("id-ID", {
-                          timeZone: "Asia/Jakarta",
-                          weekday: "long",
-                          day: "numeric",
-                          month: "short",
-                        })} ({new Date(activeAssignment.deadline).toLocaleTimeString("id-ID", {
-                          timeZone: "Asia/Jakarta",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })} WIB)
-                      </span>
-                    </div>
-
-                    <div className="p-3.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed font-sans whitespace-pre-line shadow-2xs">
-                      {activeAssignment.description}
-                    </div>
-
-                    {activeAssignment.attachmentUrl && (
-                      <div className="space-y-2 pt-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setIsTaskPreviewOpen(!isTaskPreviewOpen)}
-                            className="font-semibold text-[#8a0b26] hover:underline flex items-center gap-1.5 cursor-pointer py-1"
-                          >
-                            <Eye size={16} weight="bold" />
-                            <span>{isTaskPreviewOpen ? "Sembunyikan Lembar Soal" : "Lihat Lembar Soal Asli"}</span>
-                          </button>
-
-                          <a
-                            href={activeAssignment.attachmentUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-[11px] font-mono text-slate-500 hover:text-slate-900 flex items-center gap-1 underline"
-                          >
-                            <span>Buka berkas di tab baru</span>
-                            <ArrowSquareOut size={12} />
-                          </a>
-                        </div>
-
-                        {isTaskPreviewOpen && (
-                          <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-xs animate-in fade-in duration-150">
-                            <img
-                              src={activeAssignment.attachmentUrl}
-                              alt="Lembar Soal Praktikum"
-                              className="w-full max-h-96 object-contain rounded-lg border border-slate-100 mx-auto"
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Question: Pilihan Kelas (If multi-class prodi) */}
+              {/* Question 1: Pilihan Kelas Praktikum (If multi-class prodi) */}
               {prodiConfig.classes.length > 1 && (
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                   <div>
@@ -553,11 +503,11 @@ export default function App() {
                       Pilihan Kelas Praktikum <span className="text-[#8a0b26]">*</span>
                     </label>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Pilih kelas praktikum Anda ({prodiConfig.classes.join(", ")})
+                      Pilih kelas praktikum Anda terlebih dahulu ({prodiConfig.classes.join(", ")})
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-3 gap-2 sm:gap-3">
                     {prodiConfig.classes.map((cls) => {
                       const isSelected = selectedClass === cls;
                       return (
@@ -570,7 +520,7 @@ export default function App() {
                               setSelectedNim("");
                             }
                           }}
-                          className={`p-3 rounded-xl border text-center font-mono font-bold text-xs transition-all cursor-pointer ${
+                          className={`min-h-[48px] py-2.5 px-2 rounded-xl border text-center font-mono font-bold text-xs transition-all cursor-pointer ${
                             isSelected
                               ? "bg-[#fdf2f4] border-[#8a0b26] text-[#8a0b26] shadow-xs ring-2 ring-[#8a0b26]/20"
                               : "bg-slate-50 hover:bg-white border-slate-200 text-slate-700 hover:border-slate-300"
@@ -587,7 +537,94 @@ export default function App() {
                 </div>
               )}
 
-              {/* Question 2: Student Identity (Searchable Dropdown) */}
+              {/* Question 2: Tugas Pekanan (Week) */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
+                <div>
+                  <label className="block text-sm font-bold text-slate-900">
+                    Pilihan Tugas Pekanan (Week) <span className="text-[#8a0b26]">*</span>
+                  </label>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {prodiConfig.classes.length > 1 && !selectedClass
+                      ? "Pilih kelas praktikum Anda di atas terlebih dahulu untuk melihat daftar tugas"
+                      : "Pilih pekan tugas untuk melihat butir soal dan mengumpulkan laporan"}
+                  </p>
+                </div>
+
+                {/* Custom Assignment Dropdown Selector */}
+                <AssignmentSelect
+                  assignments={availableAssignments}
+                  selectedAssignmentId={selectedAssignmentId}
+                  onSelect={(asg) => {
+                    setSelectedAssignmentId(asg.id);
+                    setIsTaskPreviewOpen(false);
+                  }}
+                  disabled={isSubmitting || (prodiConfig.classes.length > 1 && !selectedClass)}
+                />
+
+                {/* Info Detail Soal & Lampiran */}
+                {currentActiveAssignment && (
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pb-2 border-b border-slate-200">
+                      <span className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
+                        Rincian & Butir Soal Praktikum
+                      </span>
+                      <span className="text-[11px] font-mono text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded shrink-0 self-start sm:self-auto font-medium">
+                        Batas: {new Date(currentActiveAssignment.deadline).toLocaleDateString("id-ID", {
+                          timeZone: "Asia/Jakarta",
+                          weekday: "long",
+                          day: "numeric",
+                          month: "short",
+                        })} ({new Date(currentActiveAssignment.deadline).toLocaleTimeString("id-ID", {
+                          timeZone: "Asia/Jakarta",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })} WIB)
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 leading-relaxed font-sans whitespace-pre-line shadow-2xs">
+                      {currentActiveAssignment.description}
+                    </div>
+
+                    {currentActiveAssignment.attachmentUrl && (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setIsTaskPreviewOpen(!isTaskPreviewOpen)}
+                            className="font-semibold text-[#8a0b26] hover:underline flex items-center gap-1.5 cursor-pointer py-1"
+                          >
+                            <Eye size={16} weight="bold" />
+                            <span>{isTaskPreviewOpen ? "Sembunyikan Lembar Soal" : "Lihat Lembar Soal Asli"}</span>
+                          </button>
+
+                          <a
+                            href={currentActiveAssignment.attachmentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] font-mono text-slate-500 hover:text-slate-900 flex items-center gap-1 underline"
+                          >
+                            <span>Buka berkas di tab baru</span>
+                            <ArrowSquareOut size={12} />
+                          </a>
+                        </div>
+
+                        {isTaskPreviewOpen && (
+                          <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-xs animate-in fade-in duration-150">
+                            <img
+                              src={currentActiveAssignment.attachmentUrl}
+                              alt="Lembar Soal Praktikum"
+                              className="w-full max-h-96 object-contain rounded-lg border border-slate-100 mx-auto"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Question 3: Student Identity (Searchable Dropdown) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
@@ -707,6 +744,7 @@ export default function App() {
               students={students}
               assignments={assignments}
               submissions={submissions}
+              currentUser={asprakUser}
               currentProdi={currentProdi || "informatika"}
               onNavigateHome={handleNavigateHome}
               onOpenGradingModal={(sub) => setSelectedSubmissionForGrade(sub)}
@@ -761,6 +799,12 @@ export default function App() {
         onClose={() => setIsAssignmentModalOpen(false)}
         assignment={editingAssignment}
         onRefresh={fetchData}
+        currentProdi={currentProdi || "informatika"}
+        availableClasses={
+          asprakUser && asprakUser.assignedClasses && !asprakUser.assignedClasses.includes("*")
+            ? asprakUser.assignedClasses
+            : undefined
+        }
       />
 
       {/* ── Minimal Footer ── */}

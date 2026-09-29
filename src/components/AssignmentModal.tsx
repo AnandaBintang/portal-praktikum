@@ -6,6 +6,8 @@ export interface AssignmentItem {
   week: number;
   title: string;
   course: string;
+  prodi?: string;
+  targetClasses?: string[];
   description: string;
   deadline: string;
   attachmentUrl?: string;
@@ -19,6 +21,8 @@ interface AssignmentModalProps {
   onClose: () => void;
   assignment: AssignmentItem | null;
   onRefresh: () => void;
+  currentProdi?: string;
+  availableClasses?: string[];
 }
 
 export const AssignmentModal: React.FC<AssignmentModalProps> = ({
@@ -26,10 +30,14 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
   onClose,
   assignment,
   onRefresh,
+  currentProdi = "informatika",
+  availableClasses,
 }) => {
   const [week, setWeek] = useState<number>(1);
   const [title, setTitle] = useState("");
   const course = "Algoritma & Pemrograman 1";
+  const [selectedProdi, setSelectedProdi] = useState(currentProdi);
+  const [selectedTargetClasses, setSelectedTargetClasses] = useState<string[]>([]);
   const [description, setDescription] = useState("");
   const [deadline, setDeadline] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -37,11 +45,21 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
+  const classesList = availableClasses && availableClasses.length > 0
+    ? availableClasses
+    : (currentProdi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"]);
+
   useEffect(() => {
     if (assignment) {
       setWeek(assignment.week);
       setTitle(assignment.title);
       setDescription(assignment.description);
+      setSelectedProdi(assignment.prodi || currentProdi);
+      setSelectedTargetClasses(
+        assignment.targetClasses && assignment.targetClasses.length > 0
+          ? assignment.targetClasses
+          : classesList
+      );
       try {
         const d = new Date(assignment.deadline);
         const pad = (n: number) => String(n).padStart(2, "0");
@@ -54,6 +72,8 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       setWeek(1);
       setTitle("");
       setDescription("");
+      setSelectedProdi(currentProdi);
+      setSelectedTargetClasses(classesList);
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 7);
       const pad = (n: number) => String(n).padStart(2, "0");
@@ -62,7 +82,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
     setFile(null);
     setIsAnalyzingFile(false);
     setErrorMsg("");
-  }, [assignment, isOpen]);
+  }, [assignment, isOpen, currentProdi]);
 
   if (!isOpen) return null;
 
@@ -106,6 +126,11 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       return;
     }
 
+    if (selectedTargetClasses.length === 0) {
+      setErrorMsg("Pilih minimal satu kelas target untuk tugas ini!");
+      return;
+    }
+
     if (!file && !assignment?.attachmentUrl && (!title.trim() || !description.trim())) {
       setErrorMsg("Judul dan deskripsi wajib diisi jika tidak mengunggah berkas soal!");
       return;
@@ -119,6 +144,8 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       formData.append("week", String(week));
       formData.append("title", title);
       formData.append("course", course);
+      formData.append("prodi", selectedProdi);
+      formData.append("targetClasses", JSON.stringify(selectedTargetClasses));
       formData.append("description", description);
       formData.append("deadline", new Date(deadline).toISOString());
       if (file) {
@@ -204,6 +231,63 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
                 className="w-full bg-slate-100 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-700 font-medium cursor-not-allowed select-none"
               />
             </div>
+          </div>
+
+          {/* Target Kelas Selector */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="block text-[11px] font-semibold text-slate-600 font-mono">
+                TARGET KELAS PRAKTIKUM *
+              </label>
+              {classesList.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedTargetClasses.length === classesList.length) {
+                      setSelectedTargetClasses([]);
+                    } else {
+                      setSelectedTargetClasses([...classesList]);
+                    }
+                  }}
+                  className="text-[10px] font-mono text-[#8a0b26] hover:underline cursor-pointer font-semibold"
+                >
+                  {selectedTargetClasses.length === classesList.length ? "Hapus Semua" : "Pilih Semua Kelas"}
+                </button>
+              )}
+            </div>
+
+            {classesList.length > 1 ? (
+              <div className="flex flex-wrap gap-2">
+                {classesList.map((cls) => {
+                  const isChecked = selectedTargetClasses.includes(cls);
+                  return (
+                    <button
+                      key={cls}
+                      type="button"
+                      onClick={() => {
+                        if (isChecked) {
+                          setSelectedTargetClasses(selectedTargetClasses.filter((c) => c !== cls));
+                        } else {
+                          setSelectedTargetClasses([...selectedTargetClasses, cls]);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-bold transition-all cursor-pointer ${
+                        isChecked
+                          ? "bg-[#fdf2f4] border-[#8a0b26] text-[#8a0b26] ring-1 ring-[#8a0b26]/30"
+                          : "bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300"
+                      }`}
+                    >
+                      Kelas {cls}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700 flex items-center justify-between">
+                <span>Kelas Target: <strong>{classesList[0]}</strong></span>
+                <span className="text-[10px] text-slate-400 font-sans">Single class</span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1">

@@ -4,7 +4,13 @@ import { Lock, User, X, ArrowRight } from "@phosphor-icons/react";
 interface LoginModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onLoginSuccess: (user: { username: string; name: string; role: string }) => void;
+  onLoginSuccess: (user: {
+    username: string;
+    name: string;
+    role: string;
+    assignedClasses?: string[];
+    prodi?: string[];
+  }) => void;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({

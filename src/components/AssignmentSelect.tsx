@@ -67,7 +67,7 @@ export const AssignmentSelect: React.FC<AssignmentSelectProps> = ({
               </p>
             </div>
           ) : (
-            <span className="text-sm text-slate-500 font-medium">
+            <span className="text-xs sm:text-sm text-slate-500 font-medium truncate">
               Pilih pekan tugas praktikum...
             </span>
           )}

@@ -4,6 +4,8 @@
     "week": 1,
     "title": "Week 1: Luas Lingkaran & Konversi Suhu",
     "course": "Algoritma & Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": ["IF-50-REG-04"],
     "description": "Tugas Mandiri Week 1:\n1. Luas Lingkaran:\nBuatlah code luas lingkaran dengan r / jari-jari sebagai variabel input.\nRumus: phi x r x r (dimana r adalah bilangan real float64).\nContoh: Input r = 7 -> Output: Luas = 153.94.\n\n2. Konversi Celsius ke Fahrenheit:\nBuatlah code konversi suhu celcius ke fahrenheit.\nRumus: (celcius x 9/5) + 32 (Celsius bertipe data int).\nContoh: Input Celsius = 25°C -> Output: Fahrenheit = 77°F.\n\nFormat Pengumpulan:\nUnggah berkas laporan praktikum berformat PDF yang memuat source code Golang dan screenshot hasil eksekusi terminal.",
     "deadline": "2026-10-01T16:59:00.000Z",
     "attachmentUrl": "/uploads/questions/soal_week_1.jpg",

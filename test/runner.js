@@ -6,6 +6,13 @@ import {
   parseAiGradingResponse,
   detectAiIndicators,
 } from "../server/gradingLogic.js";
+import {
+  authenticateUser,
+  isClassAuthorized,
+  isProdiAuthorized,
+  filterAssignmentsForStudent,
+  filterAssignmentsForUser,
+} from "../server/authLogic.js";
 
 console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
 
@@ -71,6 +78,106 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   
   assert.strictEqual(detectAiIndicators(aiText).isAiIndicated, true);
   assert.strictEqual(detectAiIndicators(humanText).isAiIndicated, false);
+}
+
+// Test 6: RBAC Authenticate User against users list
+{
+  const mockUsers = [
+    {
+      id: "usr-admin",
+      username: "admin",
+      password: "***REMOVED***",
+      name: "Administrator",
+      role: "admin",
+      prodi: ["informatika", "bisnis-digital"],
+      assignedClasses: ["*"],
+    },
+    {
+      id: "usr-asprak-if",
+      username: "asprak.if",
+      password: "***REMOVED***",
+      name: "Asprak IF",
+      role: "asprak",
+      prodi: ["informatika"],
+      assignedClasses: ["IF-50-REG-04"],
+    },
+    {
+      id: "usr-asprak-bd",
+      username: "asprak.bd",
+      password: "***REMOVED***",
+      name: "Asprak BD",
+      role: "asprak",
+      prodi: ["bisnis-digital"],
+      assignedClasses: ["05-01", "05-02", "05-05"],
+    },
+  ];
+
+  // Success admin
+  const authAdmin = authenticateUser(mockUsers, "admin", "***REMOVED***");
+  assert.ok(authAdmin);
+  assert.strictEqual(authAdmin.user.role, "admin");
+  assert.deepStrictEqual(authAdmin.user.assignedClasses, ["*"]);
+
+  // Success asprak.if (case-insensitive username)
+  const authIf = authenticateUser(mockUsers, "ASPRAK.IF", "***REMOVED***");
+  assert.ok(authIf);
+  assert.strictEqual(authIf.user.role, "asprak");
+  assert.deepStrictEqual(authIf.user.assignedClasses, ["IF-50-REG-04"]);
+
+  // Wrong password
+  const failPass = authenticateUser(mockUsers, "admin", "wrong_password");
+  assert.strictEqual(failPass, null);
+
+  // Unknown user
+  const failUnknown = authenticateUser(mockUsers, "unknown_user", "***REMOVED***");
+  assert.strictEqual(failUnknown, null);
+}
+
+// Test 7: Authorization checking (isClassAuthorized & isProdiAuthorized)
+{
+  const admin = { role: "admin", assignedClasses: ["*"], prodi: ["informatika", "bisnis-digital"] };
+  const asprakIf = { role: "asprak", assignedClasses: ["IF-50-REG-04"], prodi: ["informatika"] };
+  const asprakBd = { role: "asprak", assignedClasses: ["05-01", "05-02"], prodi: ["bisnis-digital"] };
+
+  assert.strictEqual(isClassAuthorized(admin, "05-01"), true);
+  assert.strictEqual(isClassAuthorized(admin, "IF-50-REG-04"), true);
+
+  assert.strictEqual(isClassAuthorized(asprakIf, "IF-50-REG-04"), true);
+  assert.strictEqual(isClassAuthorized(asprakIf, "05-01"), false);
+
+  assert.strictEqual(isClassAuthorized(asprakBd, "05-01"), true);
+  assert.strictEqual(isClassAuthorized(asprakBd, "05-05"), false);
+
+  assert.strictEqual(isProdiAuthorized(asprakIf, "informatika"), true);
+  assert.strictEqual(isProdiAuthorized(asprakIf, "bisnis-digital"), false);
+}
+
+// Test 8: Filter assignments for student based on class and prodi
+{
+  const sampleAssignments = [
+    { id: "asg-if-1", prodi: "informatika", targetClasses: ["IF-50-REG-04"], title: "Task IF 1" },
+    { id: "asg-bd-01", prodi: "bisnis-digital", targetClasses: ["05-01"], title: "Task BD 05-01" },
+    { id: "asg-bd-all", prodi: "bisnis-digital", targetClasses: ["05-01", "05-02", "05-05"], title: "Task BD All" },
+    { id: "asg-global", prodi: "bisnis-digital", targetClasses: ["*"], title: "Global BD" },
+  ];
+
+  // Student in BD class 05-01 should see asg-bd-01, asg-bd-all, and asg-global (3 tasks)
+  const tasks0501 = filterAssignmentsForStudent(sampleAssignments, "bisnis-digital", "05-01");
+  assert.strictEqual(tasks0501.length, 3);
+  assert.ok(tasks0501.some((t) => t.id === "asg-bd-01"));
+  assert.ok(tasks0501.some((t) => t.id === "asg-bd-all"));
+  assert.ok(tasks0501.some((t) => t.id === "asg-global"));
+  assert.ok(!tasks0501.some((t) => t.id === "asg-if-1"));
+
+  // Student in BD class 05-02 should see asg-bd-all and asg-global (2 tasks)
+  const tasks0502 = filterAssignmentsForStudent(sampleAssignments, "bisnis-digital", "05-02");
+  assert.strictEqual(tasks0502.length, 2);
+  assert.ok(!tasks0502.some((t) => t.id === "asg-bd-01"));
+
+  // Student in IF class IF-50-REG-04 should only see asg-if-1
+  const tasksIf = filterAssignmentsForStudent(sampleAssignments, "informatika", "IF-50-REG-04");
+  assert.strictEqual(tasksIf.length, 1);
+  assert.strictEqual(tasksIf[0].id, "asg-if-1");
 }
 
 console.log("All unit tests passed successfully!");

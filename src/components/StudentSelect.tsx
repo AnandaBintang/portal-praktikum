@@ -66,7 +66,7 @@ export const StudentSelect: React.FC<StudentSelectProps> = ({
               <p className="text-xs font-mono text-[#8a0b26]">{selectedStudent.nim} - {selectedStudent.class}</p>
             </div>
           ) : (
-            <span className="text-sm text-slate-500">
+            <span className="text-xs sm:text-sm text-slate-500 truncate">
               {students.length === 0
                 ? "Belum ada mahasiswa terdaftar di kelas ini..."
                 : "Cari berdasarkan Nama atau NIM..."}

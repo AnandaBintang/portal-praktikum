@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   FileText,
   CheckCircle,
@@ -23,6 +23,13 @@ interface AsprakDashboardProps {
   students: Student[];
   assignments: AssignmentItem[];
   submissions: SubmissionItem[];
+  currentUser?: {
+    username: string;
+    name: string;
+    role: string;
+    assignedClasses?: string[];
+    prodi?: string[];
+  } | null;
   onOpenGradingModal: (submission: SubmissionItem) => void;
   onOpenNewAssignment: () => void;
   onEditAssignment: (asg: AssignmentItem) => void;
@@ -37,6 +44,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   students,
   assignments,
   submissions,
+  currentUser,
   onOpenGradingModal,
   onOpenNewAssignment,
   onEditAssignment,
@@ -47,8 +55,29 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   onNavigateHome,
 }) => {
   const prodiConfig = PRODI_CONFIGS[currentProdi];
+
+  // User's authorized classes in this prodi
+  const userAuthorizedClasses = useMemo(() => {
+    if (!currentUser || !currentUser.assignedClasses || currentUser.assignedClasses.includes("*")) {
+      return prodiConfig.classes;
+    }
+    return prodiConfig.classes.filter((c) => currentUser.assignedClasses?.includes(c));
+  }, [currentUser, prodiConfig]);
+
+  // Filter assignments authorized for this user
+  const authorizedAssignments = useMemo(() => {
+    return assignments.filter((asg) => {
+      if (asg.prodi && asg.prodi !== currentProdi) return false;
+      if (asg.targetClasses && Array.isArray(asg.targetClasses)) {
+        if (asg.targetClasses.includes("*")) return true;
+        return asg.targetClasses.some((cls) => userAuthorizedClasses.includes(cls));
+      }
+      return true;
+    });
+  }, [assignments, currentProdi, userAuthorizedClasses]);
+
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>(
-    assignments[0]?.id || "ALL"
+    authorizedAssignments[0]?.id || "ALL"
   );
   const [filterStatus, setFilterStatus] = useState<
     "ALL" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED"
@@ -56,16 +85,24 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const [filterClass, setFilterClass] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
+  // Update selectedAssignmentId if current selection is invalid
+  useEffect(() => {
+    if (selectedAssignmentId !== "ALL" && !authorizedAssignments.some((a) => a.id === selectedAssignmentId)) {
+      setSelectedAssignmentId(authorizedAssignments[0]?.id || "ALL");
+    }
+  }, [authorizedAssignments, selectedAssignmentId]);
 
-  // Filter students belonging to this prodi and matching class filter
+  const activeAssignment = authorizedAssignments.find((a) => a.id === selectedAssignmentId);
+
+  // Filter students belonging to this prodi and matching authorized & selected class filter
   const prodiStudents = useMemo(() => {
     return students.filter((s) => {
       const isProdiMatch = prodiConfig.classes.includes(s.class);
+      const isAuthorized = userAuthorizedClasses.includes(s.class);
       const isClassMatch = filterClass === "ALL" || s.class === filterClass;
-      return isProdiMatch && isClassMatch;
+      return isProdiMatch && isAuthorized && isClassMatch;
     });
-  }, [students, prodiConfig, filterClass]);
+  }, [students, prodiConfig, userAuthorizedClasses, filterClass]);
 
   // Combine students and submissions for comprehensive monitoring matrix
   const monitoringRows = useMemo(() => {
@@ -125,7 +162,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono font-bold">
               {prodiConfig.name.toUpperCase()}
             </span>
-            <span className="text-xs font-mono text-slate-500">Kelas: {prodiConfig.classes.join(", ")}</span>
+            {currentUser && (
+              <span className="px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-mono font-bold uppercase">
+                {currentUser.role}: {currentUser.name}
+              </span>
+            )}
+            <span className="text-xs font-mono text-slate-500">
+              Kelas Diampu: {userAuthorizedClasses.join(", ")}
+            </span>
           </div>
           <h2 className="font-display font-extrabold text-xl text-slate-900 mt-1">
             Dashboard Monitoring & Auto-Grading Praktikum
@@ -159,12 +203,12 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             onClick={onOpenManageStudents}
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
-            <Users size={16} />
+            <Users size={16} weight="bold" />
             <span>Kelola Mahasiswa ({students.length})</span>
           </button>
 
           <a
-            href="/api/rekap/csv"
+            href={`/api/rekap/csv?prodi=${currentProdi}&class=${filterClass}`}
             download
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
@@ -245,7 +289,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
         </div>
 
         <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
-          {assignments.map((asg) => {
+          {authorizedAssignments.map((asg) => {
             const isSelected = asg.id === selectedAssignmentId;
             return (
               <button
@@ -257,8 +301,17 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                     : "bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-100"
                 }`}
               >
-                <p className="text-[10px] font-mono opacity-80">Week {asg.week}</p>
-                <p className="font-bold text-xs whitespace-nowrap">{asg.title}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-mono opacity-80">Week {asg.week}</span>
+                  {asg.targetClasses && (
+                    <span className={`text-[9px] px-1.5 py-0.2 rounded font-mono ${
+                      isSelected ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                    }`}>
+                      {asg.targetClasses.includes("*") ? "Semua Kelas" : asg.targetClasses.join(", ")}
+                    </span>
+                  )}
+                </div>
+                <p className="font-bold text-xs whitespace-nowrap mt-0.5">{asg.title}</p>
               </button>
             );
           })}
@@ -320,14 +373,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] w-48 font-sans"
             />
 
-            {prodiConfig.classes.length > 1 && (
+            {userAuthorizedClasses.length > 1 && (
               <select
                 value={filterClass}
                 onChange={(e) => setFilterClass(e.target.value)}
                 className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer font-mono"
               >
-                <option value="ALL">Semua Kelas ({prodiConfig.classes.join(", ")})</option>
-                {prodiConfig.classes.map((cls) => (
+                <option value="ALL">Semua Kelas ({userAuthorizedClasses.join(", ")})</option>
+                {userAuthorizedClasses.map((cls) => (
                   <option key={cls} value={cls}>
                     Kelas {cls}
                   </option>

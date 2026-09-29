@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 import { calculateLatePenalty } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
+import {
+  authenticateUser,
+  filterAssignmentsForStudent,
+} from "./server/authLogic.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -107,18 +111,17 @@ function writeJson(fileName, data) {
 // ── AUTH ENDPOINTS ──
 app.post("/api/auth/login", (req, res) => {
   const { username, password } = req.body;
-  // Default Asprak / Dosen account
-  if (username === "admin" && password === "***REMOVED***") {
+  const users = readJson("users.json", []);
+  const authResult = authenticateUser(users, username, password);
+
+  if (authResult) {
     return res.json({
       success: true,
-      token: "asprak_token_2026_authorized",
-      user: {
-        username: "admin",
-        name: "Asisten Praktikum Alpro 1",
-        role: "asprak",
-      },
+      token: authResult.token,
+      user: authResult.user,
     });
   }
+
   return res.status(401).json({ success: false, message: "Kredensial login salah!" });
 });
 
@@ -128,20 +131,35 @@ app.get("/api/health", (_req, res) => {
 });
 
 // ── ASSIGNMENTS CRUD ──
-app.get("/api/assignments", (_req, res) => {
-  const assignments = readJson("assignments.json", []);
+app.get("/api/assignments", (req, res) => {
+  let assignments = readJson("assignments.json", []);
   const submissions = readJson("submissions.json", []);
   const students = readJson("students.json", []);
+
+  const { prodi, class: studentClass } = req.query;
+  if (prodi || studentClass) {
+    assignments = filterAssignmentsForStudent(assignments, prodi, studentClass);
+  }
 
   // Enrich with stats
   const enriched = assignments.map((asg) => {
     const asgSubs = submissions.filter((s) => s.assignmentId === asg.id);
     const gradedCount = asgSubs.filter((s) => s.status === "GRADED").length;
+
+    // Count eligible students based on targetClasses or prodi
+    let eligibleStudents = students;
+    if (asg.targetClasses && Array.isArray(asg.targetClasses) && !asg.targetClasses.includes("*")) {
+      eligibleStudents = students.filter((s) => asg.targetClasses.includes(s.class));
+    } else if (asg.prodi) {
+      const prodiClasses = asg.prodi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"];
+      eligibleStudents = students.filter((s) => prodiClasses.includes(s.class));
+    }
+
     return {
       ...asg,
       totalSubmitted: asgSubs.length,
       totalGraded: gradedCount,
-      totalStudents: students.length,
+      totalStudents: eligibleStudents.length,
     };
   });
 
@@ -178,7 +196,7 @@ app.post("/api/assignments/generate-details", uploadQuestion.single("attachment"
 });
 
 app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, res) => {
-  const { title, course, description, deadline, week } = req.body;
+  const { title, course, description, deadline, week, prodi, targetClasses } = req.body;
 
   if (!deadline) {
     return res.status(400).json({ success: false, message: "Batas waktu deadline wajib diisi!" });
@@ -211,6 +229,19 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
     finalDescription = `Tugas Mandiri Week ${weekNum}: Kerjakan instruksi sesuai berkas lampiran praktikum.`;
   }
 
+  // Parse targetClasses
+  let parsedClasses = ["*"];
+  if (Array.isArray(targetClasses)) {
+    parsedClasses = targetClasses;
+  } else if (typeof targetClasses === "string" && targetClasses.trim()) {
+    try {
+      const parsed = JSON.parse(targetClasses);
+      parsedClasses = Array.isArray(parsed) ? parsed : [targetClasses];
+    } catch {
+      parsedClasses = targetClasses.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+  }
+
   const assignments = readJson("assignments.json", []);
   const newId = `week-${String(assignments.length + 1).padStart(2, "0")}`;
 
@@ -219,6 +250,8 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
     week: weekNum,
     title: finalTitle,
     course: (course || "Algoritma & Pemrograman 1").trim(),
+    prodi: prodi || "informatika",
+    targetClasses: parsedClasses,
     description: finalDescription,
     deadline: new Date(deadline).toISOString(),
     attachmentUrl,
@@ -239,7 +272,7 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
     return res.status(404).json({ success: false, message: "Tugas tidak ditemukan!" });
   }
 
-  const { title, course, description, deadline, week } = req.body;
+  const { title, course, description, deadline, week, prodi, targetClasses } = req.body;
   const current = assignments[index];
   const weekNum = week ? parseInt(week, 10) : current.week;
 
@@ -262,10 +295,26 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
     }
   }
 
+  let parsedClasses = current.targetClasses || ["*"];
+  if (targetClasses !== undefined) {
+    if (Array.isArray(targetClasses)) {
+      parsedClasses = targetClasses;
+    } else if (typeof targetClasses === "string" && targetClasses.trim()) {
+      try {
+        const parsed = JSON.parse(targetClasses);
+        parsedClasses = Array.isArray(parsed) ? parsed : [targetClasses];
+      } catch {
+        parsedClasses = targetClasses.split(",").map((s) => s.trim()).filter(Boolean);
+      }
+    }
+  }
+
   assignments[index] = {
     ...current,
     title: finalTitle || current.title,
     course: course ? course.trim() : current.course,
+    prodi: prodi || current.prodi || "informatika",
+    targetClasses: parsedClasses,
     description: finalDescription || current.description,
     deadline: deadline ? new Date(deadline).toISOString() : current.deadline,
     week: weekNum,
@@ -538,10 +587,23 @@ app.put("/api/submissions/:id/grade", (req, res) => {
 });
 
 // ── REKAP CSV EXPORT ──
-app.get("/api/rekap/csv", (_req, res) => {
-  const students = readJson("students.json", []);
-  const assignments = readJson("assignments.json", []);
+app.get("/api/rekap/csv", (req, res) => {
+  const { prodi, class: targetClass } = req.query;
+  let students = readJson("students.json", []);
+  let assignments = readJson("assignments.json", []);
   const submissions = readJson("submissions.json", []);
+
+  if (prodi) {
+    const prodiClasses = prodi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"];
+    students = students.filter((s) => prodiClasses.includes(s.class));
+    assignments = assignments.filter((a) => !a.prodi || a.prodi === prodi);
+  }
+  if (targetClass && targetClass !== "ALL") {
+    students = students.filter((s) => s.class === targetClass);
+    assignments = assignments.filter(
+      (a) => !a.targetClasses || a.targetClasses.includes("*") || a.targetClasses.includes(targetClass)
+    );
+  }
 
   // Header
   const headers = ["NIM", "Nama Mahasiswa", "Kelas"];
