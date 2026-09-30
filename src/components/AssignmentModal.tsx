@@ -313,7 +313,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               </label>
               {isAnalyzingFile && (
                 <span className="text-[10px] font-mono text-[#8a0b26] animate-pulse font-semibold">
-                  Menganalisis berkas soal via AI...
+                  Menganalisis berkas soal...
                 </span>
               )}
             </div>

@@ -132,7 +132,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   // Search & Status filters
   const [filterStatus, setFilterStatus] = useState<
-    "ALL" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED"
+    "ALL" | "PENDING_REVIEW" | "VALIDATED" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED"
   >("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -143,7 +143,9 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
         row.student.nim.includes(searchQuery);
 
       let matchStatus = true;
-      if (filterStatus === "SUBMITTED") matchStatus = row.isSubmitted;
+      if (filterStatus === "PENDING_REVIEW") matchStatus = Boolean(row.submission && !row.submission.isValidated);
+      else if (filterStatus === "VALIDATED") matchStatus = Boolean(row.submission && row.submission.isValidated);
+      else if (filterStatus === "SUBMITTED") matchStatus = row.isSubmitted;
       else if (filterStatus === "NOT_SUBMITTED") matchStatus = !row.isSubmitted;
       else if (filterStatus === "LATE") matchStatus = row.isLate;
       else if (filterStatus === "AI_INDICATED") matchStatus = Boolean(row.submission?.isAiIndicated);
@@ -157,6 +159,8 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const totalSubmitted = monitoringRows.filter((r) => r.isSubmitted).length;
   const totalNotSubmitted = totalStudents - totalSubmitted;
   const totalLate = monitoringRows.filter((r) => r.isLate).length;
+  const totalValidated = monitoringRows.filter((r) => r.submission?.isValidated).length;
+  const totalPendingReview = monitoringRows.filter((r) => r.submission && !r.submission.isValidated).length;
   const totalAiIndicated = monitoringRows.filter((r) => r.submission?.isAiIndicated).length;
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
 
@@ -166,9 +170,6 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-slate-200 p-6 rounded-2xl shadow-xs">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2.5 py-0.5 rounded-full bg-[#fdf2f4] text-[#8a0b26] border border-[#fecdd3] text-[10px] font-mono font-bold">
-              AI 9ROUTER CONNECTED
-            </span>
             <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-mono font-bold">
               {prodiConfig.name.toUpperCase()}
             </span>
@@ -182,7 +183,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             </span>
           </div>
           <h2 className="font-display font-extrabold text-xl text-slate-900 mt-1">
-            Dashboard Monitoring & Auto-Grading Praktikum
+            Dashboard Monitoring & Penilaian Praktikum
           </h2>
           <p className="text-xs text-slate-500">
             Mata Kuliah: Algoritma & Pemrograman 1 ({prodiConfig.name})
@@ -400,7 +401,9 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           <div className="text-2xl font-extrabold font-mono text-emerald-600">
             {totalSubmitted} <span className="text-xs font-normal text-slate-500">({submissionRate}%)</span>
           </div>
-          <p className="text-[11px] text-slate-500">Laporan PDF terunggah</p>
+          <p className="text-[11px] text-slate-500 font-mono">
+            {totalValidated} divalidasi, {totalPendingReview} perlu review
+          </p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-1 shadow-xs">
@@ -446,10 +449,12 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value as any)}
-              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer"
+              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer font-sans"
             >
               <option value="ALL">Semua Status</option>
-              <option value="SUBMITTED">Sudah Kumpul ({totalSubmitted})</option>
+              <option value="PENDING_REVIEW">Menunggu Review ({totalPendingReview})</option>
+              <option value="VALIDATED">Sudah Divalidasi ({totalValidated})</option>
+              <option value="SUBMITTED">Semua Terkumpul ({totalSubmitted})</option>
               <option value="NOT_SUBMITTED">Belum Kumpul ({totalNotSubmitted})</option>
               <option value="LATE">Terlambat ({totalLate})</option>
               <option value="AI_INDICATED">AI Indicated ({totalAiIndicated})</option>
@@ -466,8 +471,8 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                 <th className="py-3 px-4">STATUS PENGUMPULAN</th>
                 <th className="py-3 px-4">WAKTU KUMPUL</th>
                 <th className="py-3 px-4">BERKAS PDF</th>
-                <th className="py-3 px-4">DRAFT AI</th>
-                <th className="py-3 px-4">NILAI AKHIR</th>
+                <th className="py-3 px-4">DRAF SISTEM</th>
+                <th className="py-3 px-4">NILAI AKHIR RESMI</th>
                 <th className="py-3 px-4 text-right">AKSI</th>
               </tr>
             </thead>
@@ -506,6 +511,18 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                               <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold flex items-center gap-1">
                                 <CheckCircle size={11} weight="bold" />
                                 <span>Tepat Waktu</span>
+                              </span>
+                            )}
+
+                            {sub?.isValidated ? (
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-100/70 text-emerald-800 border border-emerald-300 text-[10px] font-mono font-bold flex items-center gap-1">
+                                <CheckCircle size={11} weight="fill" />
+                                <span>Divalidasi</span>
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-mono font-bold flex items-center gap-1">
+                                <Clock size={11} weight="bold" />
+                                <span>Menunggu Review</span>
                               </span>
                             )}
 
@@ -555,12 +572,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                         )}
                       </td>
 
-                      {/* Draft AI Score */}
+                      {/* Draft System Score */}
                       <td className="py-3 px-4 font-mono">
-                        {sub?.rawScore !== undefined ? (
-                          <div className="flex items-center gap-1.5">
+                        {sub ? (
+                          <div className="flex items-center gap-1.5" title="Draf rekomendasi sistem (wajib direviu pengajar)">
                             <Robot size={15} className="text-[#8a0b26]" />
-                            <span className="text-slate-700 font-bold">{sub.rawScore}</span>
+                            <span className="text-slate-700 font-bold">
+                              {sub.draftScore ?? sub.rawScore ?? "-"}
+                            </span>
                             {sub.penaltyPoints > 0 && (
                               <span className="text-[10px] text-rose-600">(-{sub.penaltyPoints})</span>
                             )}
@@ -570,54 +589,63 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                         )}
                       </td>
 
-                      {/* Final Score */}
+                      {/* Final Score (Official Validated Only) */}
                       <td className="py-3 px-4 font-mono">
-                        {sub?.finalScore !== undefined ? (
-                          <div className="space-y-0.5">
-                            <span
-                              className={`text-base font-extrabold ${
-                                (currentProdi === "informatika" ? sub.finalScore < 65 : sub.finalScore < 60)
-                                  ? "text-rose-600"
-                                  : "text-emerald-700"
-                              }`}
-                            >
-                              {sub.finalScore}
-                            </span>
+                        {sub ? (
+                          sub.isValidated && sub.finalScore !== null && sub.finalScore !== undefined ? (
+                            <div className="space-y-0.5">
+                              <span
+                                className={`text-base font-extrabold ${
+                                  (currentProdi === "informatika" ? sub.finalScore < 65 : sub.finalScore < 60)
+                                    ? "text-rose-600"
+                                    : "text-emerald-700"
+                                }`}
+                              >
+                                {sub.finalScore}
+                              </span>
 
-                            {/* Remidi badge */}
-                            {currentProdi === "informatika" && sub.finalScore < 65 && (
-                              <span className="block text-[9px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded w-fit uppercase">
-                                Remidi (&lt;65)
-                              </span>
-                            )}
-                            {currentProdi === "bisnis-digital" && sub.finalScore < 60 && (
-                              <span className="block text-[9px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded w-fit uppercase">
-                                Remidi
-                              </span>
-                            )}
+                              {/* Remidi badge */}
+                              {currentProdi === "informatika" && sub.finalScore < 65 && (
+                                <span className="block text-[9px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded w-fit uppercase">
+                                  Remidi (&lt;65)
+                                </span>
+                              )}
+                              {currentProdi === "bisnis-digital" && sub.finalScore < 60 && (
+                                <span className="block text-[9px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.2 rounded w-fit uppercase">
+                                  Remidi
+                                </span>
+                              )}
 
-                            {/* Classification label */}
-                            {currentProdi === "informatika" && sub.finalScore >= 65 && (
-                              <span className="block text-[9px] font-semibold text-slate-500 font-sans whitespace-nowrap">
-                                {sub.finalScore >= 90
-                                  ? "Lengkap & Benar"
-                                  : sub.finalScore >= 80
-                                  ? "Terstruktur"
-                                  : "Punya Flow"}
+                              {/* Classification label */}
+                              {currentProdi === "informatika" && sub.finalScore >= 65 && (
+                                <span className="block text-[9px] font-semibold text-slate-500 font-sans whitespace-nowrap">
+                                  {sub.finalScore >= 90
+                                    ? "Lengkap & Benar"
+                                    : sub.finalScore >= 80
+                                    ? "Terstruktur"
+                                    : "Punya Flow"}
+                                </span>
+                              )}
+                              {currentProdi === "bisnis-digital" && sub.finalScore >= 60 && (
+                                <span className="block text-[9px] font-semibold text-slate-500 font-sans whitespace-nowrap">
+                                  {sub.finalScore >= 86
+                                    ? "Sangat Baik"
+                                    : sub.finalScore >= 71
+                                    ? "Baik"
+                                    : "Cukup"}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <span className="text-slate-400 font-mono text-sm font-semibold">-</span>
+                              <span className="block px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 uppercase tracking-wide w-fit">
+                                Belum Valid
                               </span>
-                            )}
-                            {currentProdi === "bisnis-digital" && sub.finalScore >= 60 && (
-                              <span className="block text-[9px] font-semibold text-slate-500 font-sans whitespace-nowrap">
-                                {sub.finalScore >= 86
-                                  ? "Sangat Baik"
-                                  : sub.finalScore >= 71
-                                  ? "Baik"
-                                  : "Cukup"}
-                              </span>
-                            )}
-                          </div>
+                            </div>
+                          )
                         ) : (
-                          <span className="text-sm font-semibold text-slate-400 font-mono">0</span>
+                          <span className="text-sm font-semibold text-slate-400 font-mono">-</span>
                         )}
                       </td>
 
@@ -626,9 +654,13 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                         {sub ? (
                           <button
                             onClick={() => onOpenGradingModal(sub)}
-                            className="px-3 py-1 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shadow-xs transition-colors cursor-pointer ${
+                              sub.isValidated
+                                ? "bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300"
+                                : "bg-[#8a0b26] hover:bg-[#70091f] text-white"
+                            }`}
                           >
-                            Review & Nilai
+                            {sub.isValidated ? "Edit Nilai" : "Review & Validasi"}
                           </button>
                         ) : (
                           <span className="text-slate-400 text-[11px] font-mono">N/A</span>

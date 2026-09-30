@@ -57,7 +57,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
     kreativitasInisiatif: 75,
   } : undefined;
   let feedback = "Laporan praktikum berhasil dievaluasi otomatis.";
-  let gradedBy = "AI 9Router (Draft Rekomendasi)";
+  let gradedBy = "Draf Rekomendasi Sistem";
 
   try {
     const systemPrompt = prodi === "bisnis-digital"
@@ -109,7 +109,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
         }
       }
     } else {
-      console.warn("9Router non-200 response:", response.status, await response.text());
+      console.warn("AI service non-200 response:", response.status, await response.text());
       if (prodi === "bisnis-digital") {
         const hasXampp = /xampp|apache|mysql|phpmyadmin/i.test(pdfText);
         const hasErd = /draw\.?io|erd|entity|diagram|tabel|relasi/i.test(pdfText);
@@ -252,7 +252,7 @@ export async function generateAssignmentDetailsFromFile(filePath, fileMime, week
         }
       }
     } else {
-      console.warn("9Router auto-generate non-200:", response.status, await response.text());
+      console.warn("AI service auto-generate non-200:", response.status, await response.text());
     }
   } catch (err) {
     console.error("AI auto-generate details error:", err.message);

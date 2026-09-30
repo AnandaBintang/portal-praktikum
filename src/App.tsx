@@ -454,7 +454,7 @@ export default function App() {
                 Praktikum Algoritma & Pemrograman 1
               </h2>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Selamat datang di sistem pengumpulan tugas praktikum mandiri dan auto-grading berbasis AI.
+                Selamat datang di portal resmi pengumpulan dan evaluasi praktikum mandiri.
                 Silakan pilih program studi Anda untuk menuju formulir pengumpulan dan spesifikasi tugas pekanan.
               </p>
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono">

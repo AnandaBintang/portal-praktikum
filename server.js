@@ -491,7 +491,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       console.error("Text extract failed:", e.message);
     }
 
-    // Trigger AI Auto-grading with 9Router
+    // Trigger AI Auto-grading evaluation
     const gradeResult = await gradeSubmissionWithAi(
       asg,
       student,
@@ -530,14 +530,16 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       daysLate: penalty.daysLate,
       penaltyPoints: penalty.penaltyPoints,
       rawScore: gradeResult.rawScore,
+      draftScore: gradeResult.finalScore,
       rubricScores: gradeResult.rubricScores || undefined,
-      finalScore: gradeResult.finalScore,
+      finalScore: null,
+      isValidated: false,
       feedback: gradeResult.feedback,
       isAiIndicated: Boolean(gradeResult.isAiIndicated),
       aiIndicatedReason: gradeResult.aiIndicatedReason || "",
-      status: "GRADED",
-      gradedAt: gradeResult.gradedAt,
-      gradedBy: gradeResult.gradedBy,
+      status: "PENDING_REVIEW",
+      gradedAt: null,
+      gradedBy: "Draf Rekomendasi Sistem",
       extractedSnippet: (pdfText || "").slice(0, 500),
       isResubmission,
       resubmittedAt: isResubmission ? submittedAt : undefined,
@@ -579,7 +581,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
   }
 });
 
-// Asprak Override Grade Endpoint
+// Asprak Override / Regrade & Validation Endpoint
 app.put("/api/submissions/:id/grade", (req, res) => {
   const { finalScore, feedback, asprakName, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
   const submissions = readJson("submissions.json", []);
@@ -594,16 +596,19 @@ app.put("/api/submissions/:id/grade", (req, res) => {
     return res.status(400).json({ success: false, message: "Nilai harus berada di rentang 0-100!" });
   }
 
+  const grader = asprakName || "Pengajar";
+
   submissions[index] = {
     ...submissions[index],
     finalScore: scoreNum,
+    isValidated: true,
     rubricScores: rubricScores !== undefined ? rubricScores : submissions[index].rubricScores,
     feedback: feedback !== undefined ? feedback.trim() : submissions[index].feedback,
     isAiIndicated: typeof isAiIndicated === "boolean" ? isAiIndicated : submissions[index].isAiIndicated,
     aiIndicatedReason: aiIndicatedReason !== undefined ? aiIndicatedReason : submissions[index].aiIndicatedReason,
-    gradedBy: `Asprak: ${asprakName || "Admin"} (Manual Override)`,
+    gradedBy: `${grader} (Tervalidasi)`,
     gradedAt: new Date().toISOString(),
-    status: "GRADED",
+    status: "VALIDATED",
   };
 
   writeJson("submissions.json", submissions);
@@ -645,12 +650,16 @@ app.get("/api/rekap/csv", (req, res) => {
       const sub = submissions.find(
         (s) => s.assignmentId === asg.id && s.studentNim === std.nim
       );
-      if (sub && sub.finalScore !== undefined) {
+      if (sub && sub.isValidated && sub.finalScore !== null && sub.finalScore !== undefined) {
         row.push(sub.finalScore);
         const lateStatus = sub.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu";
         const aiStatus = sub.isAiIndicated ? `${lateStatus} (AI Indicated)` : lateStatus;
-        row.push(`"${aiStatus}"`);
+        row.push(`"${aiStatus} (Divalidasi)"`);
         totalScore += sub.finalScore;
+      } else if (sub) {
+        row.push('"Belum Divalidasi"');
+        const lateStatus = sub.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu";
+        row.push(`"${lateStatus} (Menunggu Review)"`);
       } else {
         // Tidak mengumpulkan tugas mendapatkan nilai 0
         row.push(0);

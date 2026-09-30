@@ -30,10 +30,12 @@ export interface SubmissionItem {
   daysLate: number;
   penaltyPoints: number;
   rawScore?: number;
+  draftScore?: number;
   rubricScores?: RubricScores;
-  finalScore?: number;
+  finalScore?: number | null;
   feedback?: string;
   status: string;
+  isValidated?: boolean;
   gradedAt?: string;
   gradedBy?: string;
   extractedSnippet?: string;
@@ -70,7 +72,14 @@ export const GradingModal: React.FC<GradingModalProps> = ({
     Boolean(submission.rubricScores) ||
     ["05-01", "05-02", "05-05"].includes(submission.studentClass);
 
-  const [score, setScore] = useState<number>(submission.finalScore ?? 75);
+  const getInitialScore = (sub: SubmissionItem) => {
+    if (sub.isValidated && sub.finalScore !== null && sub.finalScore !== undefined) {
+      return sub.finalScore;
+    }
+    return sub.draftScore ?? sub.rawScore ?? 75;
+  };
+
+  const [score, setScore] = useState<number>(() => getInitialScore(submission));
   const [feedback, setFeedback] = useState<string>(submission.feedback ?? "");
   const [isAiIndicated, setIsAiIndicated] = useState<boolean>(submission.isAiIndicated ?? false);
   const [aiIndicatedReason, setAiIndicatedReason] = useState<string>(submission.aiIndicatedReason ?? "");
@@ -85,7 +94,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   }));
 
   useEffect(() => {
-    setScore(submission.finalScore ?? 75);
+    setScore(getInitialScore(submission));
     setFeedback(submission.feedback ?? "");
     setIsAiIndicated(submission.isAiIndicated ?? false);
     setAiIndicatedReason(submission.aiIndicatedReason ?? "");
@@ -203,14 +212,25 @@ export const GradingModal: React.FC<GradingModalProps> = ({
         </button>
 
         {/* Header */}
-        <div className="flex items-center gap-3 border-b border-slate-200 pb-4">
-          <div className="w-10 h-10 rounded-2xl bg-[#fdf2f4] text-[#8a0b26] flex items-center justify-center">
+        <div className="flex items-center gap-3 border-b border-slate-200 pb-4 pr-8">
+          <div className="w-10 h-10 rounded-2xl bg-[#fdf2f4] text-[#8a0b26] flex items-center justify-center shrink-0">
             <User size={22} weight="duotone" />
           </div>
-          <div>
-            <h3 className="font-display font-extrabold text-lg text-slate-900">
-              {submission.studentName}
-            </h3>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="font-display font-extrabold text-lg text-slate-900 truncate">
+                {submission.studentName}
+              </h3>
+              {submission.isValidated ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 text-[10px] font-mono font-bold">
+                  SUDAH DIVALIDASI
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-mono font-bold">
+                  MENUNGGU REVIEW & VALIDASI
+                </span>
+              )}
+            </div>
             <p className="text-xs font-mono text-slate-500">
               {submission.studentNim} - {submission.studentClass}
             </p>
@@ -536,22 +556,24 @@ export const GradingModal: React.FC<GradingModalProps> = ({
           </div>
         )}
 
-        {/* AI Auto-Grading Recommendation Box */}
-        <div className="p-5 rounded-2xl bg-[#fdf2f4]/60 border border-[#fecdd3] space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[#8a0b26] text-xs font-bold font-mono">
-              <Robot size={18} weight="duotone" />
-              <span>REKOMENDASI PENILAIAN AI (9ROUTER)</span>
+        {/* System Recommendation Box */}
+        <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 text-slate-800 text-xs font-bold font-mono">
+              <Robot size={18} weight="duotone" className="text-[#8a0b26]" />
+              <span>DRAF REKOMENDASI SISTEM</span>
             </div>
             <span className="text-[10px] font-mono text-slate-500">
-              Evaluator: {submission.gradedBy || "AI Engine"}
+              {submission.isValidated
+                ? `Tervalidasi: ${submission.gradedBy || "Pengajar"}`
+                : "Draf Otomatis (Wajib Direviu Pengajar)"}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 text-center bg-white p-3 rounded-xl border border-rose-100 shadow-xs">
+          <div className="grid grid-cols-3 gap-3 text-center bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
             <div>
               <span className="text-[10px] font-mono text-slate-500 block">
-                {isBd ? "Skor Rubrik AI" : "Skor Kualitas Kode"}
+                {isBd ? "Skor Rubrik Draf" : "Skor Kualitas Draf"}
               </span>
               <span className="text-lg font-bold text-slate-900 font-mono">{submission.rawScore ?? 75}</span>
               <span className="text-[10px] text-slate-400 block">Skor Riil (0-100)</span>
@@ -566,11 +588,11 @@ export const GradingModal: React.FC<GradingModalProps> = ({
             </div>
 
             <div>
-              <span className="text-[10px] font-mono text-slate-500 block">Usulan Nilai AI</span>
+              <span className="text-[10px] font-mono text-slate-500 block">Usulan Draf Nilai</span>
               <span className="text-xl font-extrabold text-[#8a0b26] font-mono">
-                {submission.finalScore ?? 75}
+                {submission.draftScore ?? submission.rawScore ?? 75}
               </span>
-              <span className="text-[10px] text-emerald-600 block font-semibold">Rekomendasi</span>
+              <span className="text-[10px] text-slate-500 block font-medium">Bahan Asistensi</span>
             </div>
           </div>
 
@@ -679,7 +701,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               className="px-6 py-2.5 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <FloppyDisk size={16} weight="bold" />
-              <span>{isSaving ? "Menyimpan..." : "Konfirmasi & Simpan Nilai"}</span>
+              <span>{isSaving ? "Memvalidasi..." : "Simpan & Validasi Nilai Resmi"}</span>
             </button>
           </div>
         </form>
