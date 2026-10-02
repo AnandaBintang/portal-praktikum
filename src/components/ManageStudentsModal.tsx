@@ -122,7 +122,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
             Kelola Master Data Mahasiswa
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Daftar peserta praktikum Algoritma & Pemrograman 1 yang dapat memilih tugas.
+            Daftar peserta praktikum mahasiswa yang terdaftar dalam sistem portal.
           </p>
         </div>
 

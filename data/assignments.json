@@ -41,5 +41,19 @@
     "deadline": "2026-10-06T16:59:00.000Z",
     "attachmentUrl": "",
     "createdAt": "2026-09-29T08:15:00.000Z"
+  },
+  {
+    "id": "week-04",
+    "week": 3,
+    "title": "Week 3: Operasi Aritmatika dan Konversi Nilai",
+    "course": "Algoritma & Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "1. Menghitung Luas dan Keliling Lingkaran: Buat program yang menerima input jari-jari (r) bertipe float, kemudian menghitung keliling (K = 2 * phi * r) dan luas lingkaran (L = phi * r^2) dengan luaran bertipe float.\r\n2. Konversi Waktu ke Detik: Buat program yang menerima masukan waktu berupa jam, menit, dan detik, kemudian mengonversinya ke dalam nilai total detik.",
+    "deadline": "2026-10-08T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1790912427274_vy671.png",
+    "createdAt": "2026-10-02T03:40:27.277Z"
   }
 ]

@@ -51,6 +51,12 @@ const SUBMISSIONS_DIR = path.join(UPLOADS_DIR, "submissions");
 // Serve uploaded files statically
 app.use("/uploads", express.static(UPLOADS_DIR));
 
+// Serve public directory (templates, static assets)
+const PUBLIC_DIR = path.join(__dirname, "public");
+if (fs.existsSync(PUBLIC_DIR)) {
+  app.use(express.static(PUBLIC_DIR));
+}
+
 // Configure Multer for File Uploads
 const questionStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, QUESTIONS_DIR),
@@ -128,6 +134,23 @@ app.post("/api/auth/login", (req, res) => {
 // ── HEALTH CHECK ──
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
+});
+
+// ── TEMPLATES DOWNLOAD ENDPOINT ──
+app.get("/api/templates/basis-data", (_req, res) => {
+  const filePath = path.join(__dirname, "public", "templates", "Template_Laporan_Praktikum_Basis_Data_2026.docx");
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: "Berkas template tidak ditemukan" });
+  }
+  res.setHeader(
+    "Content-Disposition",
+    'attachment; filename="Template_Laporan_Praktikum_Basis_Data_2026.docx"'
+  );
+  res.setHeader(
+    "Content-Type",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
+  return res.sendFile(filePath);
 });
 
 // ── ASSIGNMENTS CRUD ──

@@ -5,10 +5,19 @@ export interface ProdiConfig {
   name: string;
   slug: string;
   shortName: string;
+  courseName: string;
   classes: string[];
   defaultClass: string;
   subTitle: string;
   description: string;
+  templateFile?: {
+    name: string;
+    url: string;
+    downloadName: string;
+    size: string;
+  };
+  reportFormatNote: string;
+  requiredComponents: string[];
 }
 
 export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
@@ -17,21 +26,46 @@ export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
     name: "S1 Informatika",
     slug: "informatika",
     shortName: "Informatika",
+    courseName: "Algoritma Pemrograman 1",
     classes: ["IF-50-REG-04"],
     defaultClass: "IF-50-REG-04",
-    subTitle: "Algoritma & Pemrograman 1 - Kelas IF-50-REG-04",
+    subTitle: "Algoritma Pemrograman 1 - Kelas IF-50-REG-04",
     description:
-      "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma & Pemrograman 1 (Golang) untuk mahasiswa Program Studi S1 Informatika.",
+      "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma Pemrograman 1 untuk mahasiswa Program Studi S1 Informatika.",
+    reportFormatNote:
+      "Tidak ada template khusus. Laporan praktikum cukup memuat 4 komponen: tangkapan layar kode (SS Code), tangkapan layar terminal output (SS Terminal), salinan source code program, dan penjelasan alur program.",
+    requiredComponents: [
+      "SS Code (Tangkapan Layar Kode Program)",
+      "SS Terminal (Tangkapan Layar Output Eksekusi)",
+      "Source Code (Teks Kode Program Asli)",
+      "Penjelasan Program (Analisis & Logika Alur)",
+    ],
   },
   "bisnis-digital": {
     id: "bisnis-digital",
     name: "S1 Bisnis Digital",
     slug: "bisnis-digital",
     shortName: "Bisnis Digital",
+    courseName: "Basis Data",
     classes: ["05-01", "05-02", "05-05"],
     defaultClass: "05-01",
-    subTitle: "Algoritma & Pemrograman 1 - S1 Bisnis Digital",
+    subTitle: "Praktikum Basis Data - S1 Bisnis Digital",
     description:
-      "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma & Pemrograman 1 (Golang) untuk mahasiswa Program Studi S1 Bisnis Digital.",
+      "Formulir pengumpulan tugas praktikum Sistem Basis Data untuk mahasiswa Program Studi S1 Bisnis Digital.",
+    templateFile: {
+      name: "Template Laporan Praktikum Basis Data 2026.docx",
+      url: "/api/templates/basis-data",
+      downloadName: "Template_Laporan_Praktikum_Basis_Data_2026.docx",
+      size: "22 KB",
+    },
+    reportFormatNote:
+      "Gunakan template resmi Microsoft Word (.docx) yang disediakan, lengkapi isi laporan sesuai panduan modul, lalu simpan atau ekspor ke format PDF sebelum mengunggah.",
+    requiredComponents: [
+      "Dasar Teori (Sesuai modul praktikum)",
+      "Pembahasan Tugas Guided (Soal, jawaban, dan pembahasan)",
+      "Pembahasan Tugas Unguided (Soal, jawaban, dan pembahasan)",
+      "Ringkasan Materi (Bahasa sendiri, 200 - 300 kata)",
+    ],
   },
 };
+

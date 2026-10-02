@@ -186,7 +186,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             Dashboard Monitoring & Penilaian Praktikum
           </h2>
           <p className="text-xs text-slate-500">
-            Mata Kuliah: Algoritma & Pemrograman 1 ({prodiConfig.name})
+            Mata Kuliah: {prodiConfig.courseName} ({prodiConfig.name})
           </p>
         </div>
 

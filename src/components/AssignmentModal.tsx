@@ -35,8 +35,8 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
 }) => {
   const [week, setWeek] = useState<number>(1);
   const [title, setTitle] = useState("");
-  const course = "Algoritma & Pemrograman 1";
   const [selectedProdi, setSelectedProdi] = useState(currentProdi);
+  const course = selectedProdi === "bisnis-digital" ? "Basis Data" : "Algoritma Pemrograman 1";
   const [selectedTargetClasses, setSelectedTargetClasses] = useState<string[]>([]);
   const [description, setDescription] = useState("");
   const [deadline, setDeadline] = useState("");
@@ -227,7 +227,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
                 type="text"
                 readOnly
                 value={course}
-                title="Mata kuliah praktikum ini tetap ke Algoritma & Pemrograman 1"
+                title={`Mata kuliah praktikum: ${course}`}
                 className="w-full bg-slate-100 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-700 font-medium cursor-not-allowed select-none"
               />
             </div>
