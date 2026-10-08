@@ -15,15 +15,15 @@
   },
   {
     "id": "week-01-bd-01-02",
-    "week": 1,
-    "title": "Week 1: Instalasi XAMPP & Rancang Database (Draw.io)",
-    "course": "Sistem Basis Data",
+    "week": 4,
+    "title": "Week 5: Instalasi XAMPP & Rancang Database (Draw.io)",
+    "course": "Basis Data",
     "prodi": "bisnis-digital",
     "targetClasses": [
       "05-01",
       "05-02"
     ],
-    "description": "Tugas Praktikum Week 1:\n1. Tugas Guided (Bobot 30%): Instalasi XAMPP\nLakukan instalasi XAMPP pada perangkat masing-masing, pastikan modul Apache dan MySQL dapat berjalan (running) dengan baik. Sertakan tangkapan layar (screenshot) panel kontrol XAMPP yang aktif beserta tampilan dashboard phpMyAdmin di browser.\n\n2. Tugas Unguided (Bobot 30%): Perancangan Database dengan Draw.io\nRancang skema basis data (Entity Relationship Diagram / ERD) menggunakan Draw.io sesuai studi kasus yang diberikan. Cantumkan entitas, atribut (beserta tipe data, primary key, dan foreign key), serta relasi antarentitas secara jelas dan terstruktur.\n\nFormat Pengumpulan:\nUnggah berkas laporan praktikum berformat PDF yang memuat cover, struktur laporan rapi, hasil tugas guided (XAMPP), hasil tugas unguided (Draw.io), serta analisis pembahasan konsep sesuai Panduan Rubrik Penilaian 2026.",
+    "description": "Tugas Praktikum Week 1:\r\n1. Tugas Guided (Bobot 30%): Instalasi XAMPP\r\nLakukan instalasi XAMPP pada perangkat masing-masing, pastikan modul Apache dan MySQL dapat berjalan (running) dengan baik. Sertakan tangkapan layar (screenshot) panel kontrol XAMPP yang aktif beserta tampilan dashboard phpMyAdmin di browser.\r\n\r\n2. Tugas Unguided (Bobot 30%): Perancangan Database dengan Draw.io\r\nRancang skema basis data (Entity Relationship Diagram / ERD) menggunakan Draw.io sesuai studi kasus yang diberikan. Cantumkan entitas, atribut (beserta tipe data, primary key, dan foreign key), serta relasi antarentitas secara jelas dan terstruktur.\r\n\r\nFormat Pengumpulan:\r\nUnggah berkas laporan praktikum berformat PDF yang memuat cover, struktur laporan rapi, hasil tugas guided (XAMPP), hasil tugas unguided (Draw.io), serta analisis pembahasan konsep sesuai Panduan Rubrik Penilaian 2026.",
     "deadline": "2026-10-05T16:59:00.000Z",
     "attachmentUrl": "",
     "createdAt": "2026-09-29T08:15:00.000Z"
@@ -55,5 +55,47 @@
     "deadline": "2026-10-08T16:59:00.000Z",
     "attachmentUrl": "/uploads/questions/soal_1790912427274_vy671.png",
     "createdAt": "2026-10-02T03:40:27.277Z"
+  },
+  {
+    "id": "week-05",
+    "week": 5,
+    "title": "Week 5: Kardinalitas Relasi dan Entity Relationship Diagram (ERD)",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-01"
+    ],
+    "description": "A. GUIDED:\r\n1. Membuat contoh riil himpunan relasi biner berdasarkan pemetaan kardinalitas (One to One, One to Many, Many to One, Many to Many) pada studi kasus seperti kampus, rumah sakit, perpustakaan, atau minimarket.\r\n2. Membuat rancangan ERD dengan ketentuan:\r\n   a. 2 entitas dan 8 atribut\r\n   b. 3 entitas dan 12 atribut\r\n\r\nB. UNGUIDED:\r\n1. Membuat ER Diagram untuk studi kasus Toko Buku dengan ketentuan:\r\n   - Entitas Buku (judul, pengarang, harga, stok) dan Kategori (agama, bahasa, dll.).\r\n   - Entitas Supplier (nama, no_telp, alamat), di mana 1 buku disuplai oleh 1 supplier dan 1 supplier dapat menyuplai banyak buku.\r\n   - Pencatatan transaksi pembelian dan penjualan buku (no_faktur, tgl_transaksi, jml_jual, jml_beli).\r\n   - Entitas Pegawai (nama, alamat, no_telp) yang mencatat setiap transaksi.",
+    "deadline": "2026-10-12T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1791277520840_iofep.png",
+    "createdAt": "2026-10-06T09:05:20.844Z"
+  },
+  {
+    "id": "week-06",
+    "week": 5,
+    "title": "Week 5: Entity Relationship Diagram (ERD)",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "A. GUIDED\r\n1. Buat contoh riil himpunan relasi biner pemetaan kardinalitas (One to One, One to Many, Many to One, Many to Many) dengan cakupan kasus seperti kampus, rumah sakit, perpustakaan, atau minimarket.\r\n2. Buatlah ERD dengan ketentuan:\r\n   a. 2 entitas dan 8 atribut\r\n   b. 3 entitas dan 12 atribut.\r\n\r\nB. UNGUIDED\r\n1. Buatlah ER Diagram untuk studi kasus toko buku dengan ketentuan:\r\n   - Data buku (judul, pengarang, harga, stok, kategori) dan supplier (nama, no_telp, alamat), di mana 1 buku hanya disuplai oleh 1 supplier dan 1 supplier dapat menyuplai banyak buku.\r\n   - Pencatatan data transaksi pembelian dan penjualan buku (no_faktur, tgl_transaksi, jml_jual, jml_beli).\r\n   - Pencatatan setiap transaksi oleh data pegawai (nama, alamat, no_telp).",
+    "deadline": "2026-10-12T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1791277581523_ub8pw.png",
+    "createdAt": "2026-10-06T09:06:21.524Z"
+  },
+  {
+    "id": "week-07",
+    "week": 5,
+    "title": "Week 5: Entity Relationship Diagram (ERD) dan Kardinalitas Relasi",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-05"
+    ],
+    "description": "1. Guided 1: Buat contoh kasus riil pemetaan kardinalitas relasi biner (One to One, One to Many, Many to One, Many to Many) dalam lingkup seperti Kampus, Rumah Sakit, Perpustakaan, atau Minimarket.\r\n2. Guided 2: Rancang ERD dengan ketentuan: (a) 2 entitas dan 8 atribut, serta (b) 3 entitas dan 12 atribut.\r\n3. Unguided: Rancang ERD untuk sistem Toko Buku yang memuat data Buku, Supplier (relasi One to Many dengan Buku), Kategori Buku, Transaksi Penjualan & Pembelian (no_faktur, tgl_transaksi, jml_jual, jml_beli), serta Pegawai pencatat transaksi (nama, alamat, no_telp).",
+    "deadline": "2026-10-13T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1791277633557_0a02r.png",
+    "createdAt": "2026-10-06T09:07:13.557Z"
   }
 ]

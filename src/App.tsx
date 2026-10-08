@@ -491,7 +491,7 @@ export default function App() {
                       S1 Informatika
                     </h3>
                     <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                      Pengumpulan tugas praktikum Algoritma Pemrograman 1, ketentuan format laporan tanpa template khusus, dan monitoring kelas IF-50-REG-04.
+                      Pengumpulan tugas praktikum Algoritma Pemrograman 1, unduh template resmi Word (.docx), dan monitoring kelas IF-50-REG-04.
                     </p>
                   </div>
                 </div>
@@ -549,7 +549,7 @@ export default function App() {
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs text-xs text-slate-500 space-y-1">
               <p className="font-semibold text-slate-700">Petunjuk Pengumpulan Praktikum:</p>
               <p>
-                Pastikan Anda memilih program studi yang sesuai dengan kelas terdaftar Anda. File laporan praktikum wajib berformat PDF (.pdf). Untuk S1 Bisnis Digital tersedia template resmi Word (.docx) di dalam formulir, sedangkan S1 Informatika tidak memerlukan template khusus (cukup memuat SS code, SS terminal, source code, dan penjelasan).
+                Pastikan Anda memilih program studi yang sesuai dengan kelas terdaftar Anda. File laporan praktikum wajib berformat PDF (.pdf) hasil ekspor dari template resmi Word (.docx) yang disediakan di dalam masing-masing formulir pengumpulan.
               </p>
             </div>
           </div>
@@ -783,30 +783,30 @@ export default function App() {
                 </div>
               )}
 
-              {/* Guidance & Template Download for Bisnis Digital */}
-              {currentProdi === "bisnis-digital" && (
+              {/* Guidance & Template Download Card */}
+              {prodiConfig.templateFile && (
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
                   <div className="flex items-start justify-between gap-4 flex-wrap sm:flex-nowrap">
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-mono font-bold">
+                        <span className={`px-2 py-0.5 rounded-md ${currentProdi === "informatika" ? "bg-rose-50 text-[#8a0b26] border border-rose-200" : "bg-blue-50 text-blue-700 border border-blue-200"} text-[10px] font-mono font-bold`}>
                           TEMPLATE RESMI
                         </span>
                         <span className="text-[11px] font-mono text-slate-400">
-                          Microsoft Word (.docx) | 22 KB
+                          Microsoft Word (.docx) | {prodiConfig.templateFile.size}
                         </span>
                       </div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        Template Laporan Praktikum Basis Data 2026
+                        {prodiConfig.templateFile.name.replace(".docx", "")}
                       </h3>
                       <p className="text-xs text-slate-600 leading-relaxed">
-                        Gunakan template resmi Microsoft Word berikut untuk menyusun laporan praktikum Sistem Basis Data. Setelah melengkapi seluruh isi laporan, simpan atau ekspor berkas ke format <strong>PDF (.pdf)</strong> untuk diunggah pada formulir pengumpulan di bawah.
+                        {prodiConfig.reportFormatNote}
                       </p>
                     </div>
 
                     <a
-                      href="/api/templates/basis-data"
-                      download="Template_Laporan_Praktikum_Basis_Data_2026.docx"
+                      href={prodiConfig.templateFile.url}
+                      download={prodiConfig.templateFile.downloadName}
                       className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-all shadow-xs shrink-0 cursor-pointer w-full sm:w-auto"
                     >
                       <DownloadSimple size={16} weight="bold" />
@@ -824,45 +824,15 @@ export default function App() {
                           key={idx}
                           className="flex items-start gap-2 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200/80"
                         >
-                          <CheckCircle size={15} weight="fill" className="text-emerald-600 shrink-0 mt-0.5" />
+                          <CheckCircle
+                            size={15}
+                            weight="fill"
+                            className={`${currentProdi === "informatika" ? "text-[#8a0b26]" : "text-emerald-600"} shrink-0 mt-0.5`}
+                          />
                           <span className="text-xs leading-snug text-slate-700">{item}</span>
                         </div>
                       ))}
                     </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Guidance for Informatika */}
-              {currentProdi === "informatika" && (
-                <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
-                  <div>
-                    <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-mono font-bold">
-                        TIDAK ADA TEMPLATE KHUSUS
-                      </span>
-                      <span className="text-[11px] font-mono text-slate-400">
-                        Format Bebas & Terstruktur
-                      </span>
-                    </div>
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Ketentuan Komponen Laporan Praktikum Algoritma Pemrograman 1
-                    </h3>
-                    <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                      Laporan praktikum Algoritma Pemrograman 1 tidak memerlukan format template khusus. Cukup pastikan berkas laporan Anda berformat <strong>PDF (.pdf)</strong> dan memuat 4 komponen wajib berikut:
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700 pt-1">
-                    {prodiConfig.requiredComponents.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-start gap-2 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200"
-                      >
-                        <CheckCircle size={16} weight="fill" className="text-[#8a0b26] shrink-0 mt-0.5" />
-                        <span className="font-medium text-xs leading-snug">{item}</span>
-                      </div>
-                    ))}
                   </div>
                 </div>
               )}
@@ -874,9 +844,7 @@ export default function App() {
                     Laporan Praktikum (Format PDF) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {currentProdi === "bisnis-digital"
-                      ? "Unggah 1 berkas PDF laporan praktikum hasil ekspor dari template resmi Basis Data (Maks. 25 MB)"
-                      : "Unggah 1 berkas PDF yang memuat SS code, SS terminal, source code, dan penjelasan program (Maks. 25 MB)"}
+                    Unggah 1 berkas PDF laporan praktikum hasil ekspor dari template resmi {prodiConfig.courseName} (Maks. 25 MB)
                   </p>
                 </div>
 

@@ -153,6 +153,22 @@ app.get("/api/templates/basis-data", (_req, res) => {
   return res.sendFile(filePath);
 });
 
+app.get(["/api/templates/informatika", "/api/templates/alpro"], (_req, res) => {
+  const filePath = path.join(__dirname, "public", "templates", "Template_Laporan_Praktikum_Alpro_Informatika_2026.docx");
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: "Berkas template tidak ditemukan" });
+  }
+  res.setHeader(
+    "Content-Disposition",
+    'attachment; filename="Template_Laporan_Praktikum_Alpro_Informatika_2026.docx"'
+  );
+  res.setHeader(
+    "Content-Type",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
+  return res.sendFile(filePath);
+});
+
 // ── ASSIGNMENTS CRUD ──
 app.get("/api/assignments", (req, res) => {
   let assignments = readJson("assignments.json", []);

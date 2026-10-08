@@ -32,8 +32,14 @@ export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
     subTitle: "Algoritma Pemrograman 1 - Kelas IF-50-REG-04",
     description:
       "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma Pemrograman 1 untuk mahasiswa Program Studi S1 Informatika.",
+    templateFile: {
+      name: "Template Laporan Praktikum Alpro Informatika 2026.docx",
+      url: "/api/templates/informatika",
+      downloadName: "Template_Laporan_Praktikum_Alpro_Informatika_2026.docx",
+      size: "42 KB",
+    },
     reportFormatNote:
-      "Tidak ada template khusus. Laporan praktikum cukup memuat 4 komponen: tangkapan layar kode (SS Code), tangkapan layar terminal output (SS Terminal), salinan source code program, dan penjelasan alur program.",
+      "Gunakan template resmi Microsoft Word (.docx) berikut untuk menyusun laporan praktikum Algoritma Pemrograman 1. Pastikan memuat 4 komponen wajib, lalu simpan atau ekspor berkas ke format PDF sebelum mengunggah.",
     requiredComponents: [
       "SS Code (Tangkapan Layar Kode Program)",
       "SS Terminal (Tangkapan Layar Output Eksekusi)",
