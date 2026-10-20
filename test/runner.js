@@ -8,6 +8,8 @@ import {
   calculateRubricGrade,
   getGradeClassification,
   getInformatikaClassification,
+  applyQuizBonus,
+  validateQuizBonusInput,
 } from "../server/gradingLogic.js";
 import {
   authenticateUser,
@@ -332,6 +334,48 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.strictEqual(getInformatikaClassification(64).label, "Kurang (Wajib Remidi)");
   assert.strictEqual(getInformatikaClassification(64).isRemidi, true);
   assert.strictEqual(getInformatikaClassification(0).isRemidi, true);
+}
+
+// Test 14: Quiz bonus (rank 1 = 100, rank 2 = +10, rank 3 = +5, cap 100)
+{
+  assert.deepStrictEqual(applyQuizBonus(85, 1), { score: 100, bonus: 0 });
+  assert.deepStrictEqual(applyQuizBonus(0, 1), { score: 100, bonus: 0 });
+  assert.deepStrictEqual(applyQuizBonus(85, 2), { score: 95, bonus: 10 });
+  assert.deepStrictEqual(applyQuizBonus(95, 2), { score: 100, bonus: 10 });
+  assert.deepStrictEqual(applyQuizBonus(90, 3), { score: 95, bonus: 5 });
+  assert.deepStrictEqual(applyQuizBonus(98, 3), { score: 100, bonus: 5 });
+  assert.deepStrictEqual(applyQuizBonus(80, null), { score: 80, bonus: 0 });
+  assert.deepStrictEqual(applyQuizBonus(undefined, 2), { score: 10, bonus: 10 });
+}
+
+// Test 15: Quiz bonus input validation
+{
+  const students = [
+    { nim: "108072600030", name: "ABIZAR AL FARIZKY", class: "IF-50-REG-04" },
+    { nim: "108072600014", name: "LANGGAM RAMADHAN", class: "IF-50-REG-04" },
+    { nim: "108072600010", name: "MARCHELLO SHANE SARAGI", class: "IF-50-REG-04" },
+  ];
+  const base = {
+    assignmentId: "week-04",
+    studentClass: "IF-50-REG-04",
+    rank1Nim: "108072600030",
+    rank2Nim: "108072600014",
+    rank3Nim: "108072600010",
+  };
+  assert.deepStrictEqual(validateQuizBonusInput(base, students), { ok: true });
+
+  const dup = { ...base, rank3Nim: "108072600030" };
+  assert.strictEqual(validateQuizBonusInput(dup, students).ok, false);
+
+  const outsider = { ...base, rank2Nim: "999999999999" };
+  assert.strictEqual(validateQuizBonusInput(outsider, students).ok, false);
+
+  const empty = { assignmentId: "", studentClass: "", rank1Nim: "", rank2Nim: "", rank3Nim: "" };
+  assert.strictEqual(validateQuizBonusInput(empty, students).ok, false);
+
+  // Rank boleh dikosongkan sebagian
+  const partial = { ...base, rank3Nim: "" };
+  assert.deepStrictEqual(validateQuizBonusInput(partial, students), { ok: true });
 }
 
 console.log("All unit tests passed successfully!");

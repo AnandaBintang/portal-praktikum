@@ -41,6 +41,10 @@ export interface SubmissionItem {
   extractedSnippet?: string;
   isAiIndicated?: boolean;
   aiIndicatedReason?: string;
+  quizRank?: number;
+  quizBonus?: number;
+  quizBonusBy?: string;
+  quizBonusAt?: string;
 }
 
 interface GradingModalProps {
@@ -118,6 +122,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   };
 
   const handleRubricChange = (key: keyof RubricScores, value: number) => {
+    if (submission.quizRank === 1) return;
     const val = Math.max(0, Math.min(100, isNaN(value) ? 0 : value));
     const next = { ...rubricScores, [key]: val };
     setRubricScores(next);
@@ -452,6 +457,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 1: 90 - 100 */}
               <button
                 type="button"
+                disabled={submission.quizRank === 1}
                 onClick={() => setScore(95)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score >= 90
@@ -473,6 +479,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 2: 80 - 89 */}
               <button
                 type="button"
+                disabled={submission.quizRank === 1}
                 onClick={() => setScore(85)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score >= 80 && score < 90
@@ -494,6 +501,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 3: 65 - 79 */}
               <button
                 type="button"
+                disabled={submission.quizRank === 1}
                 onClick={() => setScore(75)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score >= 65 && score < 80
@@ -515,6 +523,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 4: < 65 */}
               <button
                 type="button"
+                disabled={submission.quizRank === 1}
                 onClick={() => setScore(50)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score < 65
@@ -615,6 +624,26 @@ export const GradingModal: React.FC<GradingModalProps> = ({
             </div>
           )}
 
+          {/* Quiz Bonus Banner */}
+          {submission.quizRank ? (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white font-mono font-bold text-[10px] tracking-wide">
+                  QUIZ RANK {submission.quizRank}
+                </span>
+                <span className="font-semibold text-xs text-amber-900">
+                  {submission.quizRank === 1
+                    ? "Bebas Laprak, nilai dikunci 100"
+                    : `Bonus +${submission.quizBonus} dari nilai akhir (maks 100)`}
+                </span>
+              </div>
+              <p className="text-[11px] text-amber-800 font-mono pl-1">
+                Tervalidasi otomatis oleh {submission.quizBonusBy || "Pengajar"}. Nilai tersimpan
+                akan dihitung ulang dengan bonus ini.
+              </p>
+            </div>
+          ) : null}
+
           <div>
             <span className="text-[11px] font-bold text-slate-700 block mb-1">Catatan Analisis AI:</span>
             <p className="text-xs text-slate-700 bg-white p-3 rounded-xl border border-rose-100 leading-relaxed">
@@ -644,9 +673,16 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 step={0.1}
                 required
                 value={score}
+                disabled={submission.quizRank === 1}
+                title={submission.quizRank === 1 ? "Bebas laprak, nilai dikunci 100" : undefined}
                 onChange={(e) => setScore(Number(e.target.value))}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base font-extrabold font-mono text-slate-900 text-center outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base font-extrabold font-mono text-slate-900 text-center outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] disabled:opacity-60"
               />
+              {submission.quizRank === 1 && (
+                <p className="text-[10px] text-amber-700 font-semibold">
+                  Dikunci 100 (Quiz Rank 1 - Bebas Laprak)
+                </p>
+              )}
             </div>
 
             <div className="sm:col-span-3 space-y-1">

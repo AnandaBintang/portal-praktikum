@@ -119,6 +119,49 @@ export function getInformatikaClassification(score) {
 }
 
 /**
+ * Quiz bonus: rank 1 = 100 (bebas laprak), rank 2 = +10, rank 3 = +5.
+ * Dihitung dari nilai akhir, mentok 100. Rank lain = no-op.
+ */
+export function applyQuizBonus(finalScore, rank) {
+  const base = Number(finalScore) || 0;
+  if (rank === 1 || rank === "1") return { score: 100, bonus: 0 };
+  if (rank === 2 || rank === "2") return { score: Math.min(100, base + 10), bonus: 10 };
+  if (rank === 3 || rank === "3") return { score: Math.min(100, base + 5), bonus: 5 };
+  return { score: base, bonus: 0 };
+}
+
+/**
+ * Validasi input bonus quiz manual (3 NIM per week per kelas).
+ * NIM boleh dikosongkan sebagian, tapi tidak boleh duplikat dan
+ * harus milik kelas yang sama.
+ */
+export function validateQuizBonusInput(input, students) {
+  const assignmentId = String(input?.assignmentId || "").trim();
+  const studentClass = String(input?.studentClass || "").trim();
+  if (!assignmentId) return { ok: false, message: "Tugas pekanan wajib dipilih." };
+  if (!studentClass) return { ok: false, message: "Kelas wajib dipilih." };
+
+  const nims = [input?.rank1Nim, input?.rank2Nim, input?.rank3Nim]
+    .map((n) => String(n || "").trim())
+    .filter(Boolean);
+  if (nims.length === 0) return { ok: false, message: "Minimal satu peringkat (1-3) wajib diisi." };
+
+  if (new Set(nims).size !== nims.length) {
+    return { ok: false, message: "Satu mahasiswa tidak boleh memegang dua peringkat." };
+  }
+
+  for (const nim of nims) {
+    const std = (students || []).find((s) => String(s.nim).trim() === nim);
+    if (!std) return { ok: false, message: `NIM ${nim} tidak terdaftar sebagai mahasiswa.` };
+    if (String(std.class).trim() !== studentClass) {
+      return { ok: false, message: `NIM ${nim} bukan mahasiswa kelas ${studentClass}.` };
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
  * Heuristic detector for obvious AI/LLM generation boilerplate phrases in student reports.
  */
 export function detectAiIndicators(text) {

@@ -12,6 +12,7 @@ import {
   ArrowsClockwise,
   DownloadSimple,
   CheckCircle,
+  Trophy,
 } from "@phosphor-icons/react";
 import { StudentSelect, Student } from "./components/StudentSelect";
 import { AssignmentSelect } from "./components/AssignmentSelect";
@@ -22,6 +23,7 @@ import { AsprakDashboard } from "./components/AsprakDashboard";
 import { GradingModal, SubmissionItem, RubricScores } from "./components/GradingModal";
 import { ManageStudentsModal } from "./components/ManageStudentsModal";
 import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
+import { QuizBonusRecord } from "./components/QuizBonusModal";
 import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
 
 function getProdiFromPath(): ProdiType | null {
@@ -63,6 +65,7 @@ export default function App() {
   const [students, setStudents] = useState<Student[]>([]);
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
   const [submissions, setSubmissions] = useState<SubmissionItem[]>([]);
+  const [quizBonus, setQuizBonus] = useState<QuizBonusRecord[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
 
   // Student Form State
@@ -92,21 +95,24 @@ export default function App() {
   // Fetch Core Data
   const fetchData = async () => {
     try {
-      const [resStd, resAsg, resSub] = await Promise.all([
+      const [resStd, resAsg, resSub, resQuiz] = await Promise.all([
         fetch("/api/students"),
         fetch("/api/assignments"),
         fetch("/api/submissions"),
+        fetch("/api/quiz-bonus"),
       ]);
 
-      const [dataStd, dataAsg, dataSub] = await Promise.all([
+      const [dataStd, dataAsg, dataSub, dataQuiz] = await Promise.all([
         resStd.json(),
         resAsg.json(),
         resSub.json(),
+        resQuiz.json(),
       ]);
 
       if (dataStd.success) setStudents(dataStd.data);
       if (dataAsg.success) setAssignments(dataAsg.data);
       if (dataSub.success) setSubmissions(dataSub.data);
+      if (dataQuiz.success) setQuizBonus(dataQuiz.data);
     } catch (err) {
       console.error("Failed to fetch portal data:", err);
     } finally {
@@ -199,6 +205,20 @@ export default function App() {
       (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
     );
   }, [submissions, selectedAssignmentId, selectedNim]);
+
+  // Peringkat quiz mahasiswa terpilih untuk tugas + kelas aktif
+  const studentQuizRank = useMemo(() => {
+    if (!selectedAssignmentId || !selectedNim) return 0;
+    const activeClass = selectedClass || selectedStudent?.class || "";
+    const rec = quizBonus.find(
+      (r) => r.assignmentId === selectedAssignmentId && (!activeClass || r.studentClass === activeClass)
+    );
+    if (!rec) return 0;
+    if (rec.rank1Nim === selectedNim) return 1;
+    if (rec.rank2Nim === selectedNim) return 2;
+    if (rec.rank3Nim === selectedNim) return 3;
+    return 0;
+  }, [quizBonus, selectedAssignmentId, selectedNim, selectedClass, selectedStudent]);
 
   // Actual submission execution
   const executeSubmission = async () => {
@@ -783,6 +803,47 @@ export default function App() {
                 </div>
               )}
 
+              {/* Quiz Bonus Banner */}
+              {studentQuizRank === 1 && (
+                <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 sm:p-5 text-emerald-950 space-y-1.5 shadow-xs">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-200/80 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
+                      <Trophy size={22} weight="fill" />
+                    </div>
+                    <div className="space-y-1 text-xs">
+                      <p className="font-bold text-sm text-emerald-950">
+                        Selamat! Kamu Peringkat 1 Quiz Minggu Ini
+                      </p>
+                      <p className="leading-relaxed">
+                        Kamu <strong>bebas laporan praktikum</strong> untuk tugas ini dan nilai
+                        otomatis <strong>100 (tervalidasi resmi)</strong>. Tidak wajib mengunggah
+                        berkas. Formulir di bawah tetap bisa dipakai kalau kamu tetap ingin
+                        mengumpulkan laporan.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {(studentQuizRank === 2 || studentQuizRank === 3) && (
+                <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 sm:p-5 text-blue-950 space-y-1.5 shadow-xs">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-blue-200/80 text-blue-800 flex items-center justify-center shrink-0 mt-0.5">
+                      <Trophy size={22} weight="fill" />
+                    </div>
+                    <div className="space-y-1 text-xs">
+                      <p className="font-bold text-sm text-blue-950">
+                        Kamu Peringkat {studentQuizRank} Quiz Minggu Ini (+{studentQuizRank === 2 ? "10" : "5"})
+                      </p>
+                      <p className="leading-relaxed">
+                        Bonus <strong>+{studentQuizRank === 2 ? "10" : "5"} dari nilai akhir</strong>{" "}
+                        (maks 100, tervalidasi resmi) akan diterapkan otomatis. Tetap unggah laporan
+                        praktikum seperti biasa pada formulir di bawah.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Guidance & Template Download Card */}
               {prodiConfig.templateFile && (
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
@@ -966,6 +1027,7 @@ export default function App() {
               onDeleteAssignment={handleDeleteAssignment}
               onOpenManageStudents={() => setIsManageStudentsOpen(true)}
               onRefresh={fetchData}
+              quizBonus={quizBonus}
             />
           </div>
         )}

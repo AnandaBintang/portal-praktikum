@@ -1,0 +1,95 @@
+-- Skema MySQL portal praktikum (database: praktikum)
+-- Mirror 1:1 dari data/*.json. JSON tetap jadi sumber baca sampai migrasi divalidasi.
+
+CREATE TABLE IF NOT EXISTS students (
+  nim VARCHAR(32) PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  class VARCHAR(32) NOT NULL,
+  INDEX idx_students_class (class)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS assignments (
+  id VARCHAR(64) PRIMARY KEY,
+  week INT NOT NULL DEFAULT 1,
+  title VARCHAR(500) NOT NULL,
+  course VARCHAR(255) NOT NULL DEFAULT '',
+  prodi VARCHAR(32) NOT NULL DEFAULT 'informatika',
+  target_classes JSON NULL,
+  description MEDIUMTEXT NULL,
+  deadline DATETIME NULL,
+  attachment_url VARCHAR(500) NOT NULL DEFAULT '',
+  created_at DATETIME NULL,
+  INDEX idx_assignments_prodi (prodi)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS submissions (
+  id VARCHAR(64) PRIMARY KEY,
+  assignment_id VARCHAR(64) NOT NULL,
+  student_nim VARCHAR(32) NOT NULL,
+  student_name VARCHAR(255) NOT NULL DEFAULT '',
+  student_class VARCHAR(32) NOT NULL DEFAULT '',
+  prodi VARCHAR(32) NOT NULL DEFAULT 'informatika',
+  submitted_at DATETIME NULL,
+  file_name VARCHAR(500) NOT NULL DEFAULT '',
+  file_path VARCHAR(500) NOT NULL DEFAULT '',
+  file_size VARCHAR(32) NOT NULL DEFAULT '',
+  is_late TINYINT(1) NOT NULL DEFAULT 0,
+  days_late INT NOT NULL DEFAULT 0,
+  penalty_points INT NOT NULL DEFAULT 0,
+  raw_score DECIMAL(5,1) NULL,
+  draft_score DECIMAL(5,1) NULL,
+  final_score DECIMAL(5,1) NULL,
+  rubric_scores JSON NULL,
+  feedback MEDIUMTEXT NULL,
+  is_ai_indicated TINYINT(1) NOT NULL DEFAULT 0,
+  ai_indicated_reason TEXT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'PENDING_REVIEW',
+  graded_at DATETIME NULL,
+  graded_by VARCHAR(255) NOT NULL DEFAULT '',
+  extracted_snippet MEDIUMTEXT NULL,
+  is_validated TINYINT(1) NOT NULL DEFAULT 0,
+  is_resubmission TINYINT(1) NOT NULL DEFAULT 0,
+  resubmitted_at DATETIME NULL,
+  previous_submitted_at DATETIME NULL,
+  previous_file_name VARCHAR(500) NOT NULL DEFAULT '',
+  resubmission_count INT NOT NULL DEFAULT 0,
+  quiz_rank TINYINT NULL,
+  quiz_bonus INT NULL,
+  quiz_bonus_by VARCHAR(255) NULL,
+  quiz_bonus_at DATETIME NULL,
+  INDEX idx_sub_asg (assignment_id),
+  INDEX idx_sub_nim (student_nim),
+  INDEX idx_sub_asg_nim (assignment_id, student_nim),
+  INDEX idx_sub_class (student_class),
+  CONSTRAINT fk_sub_asg FOREIGN KEY (assignment_id)
+    REFERENCES assignments (id) ON UPDATE CASCADE,
+  CONSTRAINT fk_sub_student FOREIGN KEY (student_nim)
+    REFERENCES students (nim) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS users (
+  id VARCHAR(64) PRIMARY KEY,
+  username VARCHAR(64) NOT NULL UNIQUE,
+  password VARCHAR(255) NOT NULL,
+  name VARCHAR(255) NOT NULL DEFAULT '',
+  role VARCHAR(32) NOT NULL DEFAULT 'asprak',
+  prodi JSON NULL,
+  assigned_classes JSON NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quiz_bonus (
+  id VARCHAR(64) PRIMARY KEY,
+  assignment_id VARCHAR(64) NOT NULL,
+  week INT NOT NULL DEFAULT 1,
+  student_class VARCHAR(32) NOT NULL,
+  prodi VARCHAR(32) NOT NULL DEFAULT 'informatika',
+  rank1_nim VARCHAR(32) NOT NULL DEFAULT '',
+  rank2_nim VARCHAR(32) NOT NULL DEFAULT '',
+  rank3_nim VARCHAR(32) NOT NULL DEFAULT '',
+  created_by VARCHAR(255) NOT NULL DEFAULT '',
+  created_at DATETIME NULL,
+  updated_at DATETIME NULL,
+  UNIQUE KEY uq_quiz_asg_class (assignment_id, student_class),
+  CONSTRAINT fk_quiz_asg FOREIGN KEY (assignment_id)
+    REFERENCES assignments (id) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -13,10 +13,12 @@ import {
   ArrowSquareOut,
   Robot,
   ArrowLeft,
+  Trophy,
 } from "@phosphor-icons/react";
 import { Student } from "./StudentSelect";
 import { AssignmentItem } from "./AssignmentModal";
 import { SubmissionItem } from "./GradingModal";
+import { QuizBonusModal, QuizBonusRecord } from "./QuizBonusModal";
 import { ProdiType, PRODI_CONFIGS } from "../types/prodi";
 
 interface AsprakDashboardProps {
@@ -38,6 +40,7 @@ interface AsprakDashboardProps {
   onRefresh: () => void;
   currentProdi?: ProdiType;
   onNavigateHome?: () => void;
+  quizBonus?: QuizBonusRecord[];
 }
 
 export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
@@ -53,6 +56,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   onRefresh,
   currentProdi = "informatika",
   onNavigateHome,
+  quizBonus = [],
 }) => {
   const prodiConfig = PRODI_CONFIGS[currentProdi];
 
@@ -132,9 +136,20 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   // Search & Status filters
   const [filterStatus, setFilterStatus] = useState<
-    "ALL" | "PENDING_REVIEW" | "VALIDATED" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED"
+    "ALL" | "PENDING_REVIEW" | "VALIDATED" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED" | "QUIZ_BONUS"
   >("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
+
+  const activeQuizRecord = useMemo(() => {
+    return quizBonus.find(
+      (r) => r.assignmentId === selectedAssignmentId && r.studentClass === selectedClass
+    ) || null;
+  }, [quizBonus, selectedAssignmentId, selectedClass]);
+
+  const totalQuizBonus = useMemo(() => {
+    return monitoringRows.filter((r) => r.submission?.quizRank).length;
+  }, [monitoringRows]);
 
   const filteredRows = useMemo(() => {
     return monitoringRows.filter((row) => {
@@ -149,6 +164,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       else if (filterStatus === "NOT_SUBMITTED") matchStatus = !row.isSubmitted;
       else if (filterStatus === "LATE") matchStatus = row.isLate;
       else if (filterStatus === "AI_INDICATED") matchStatus = Boolean(row.submission?.isAiIndicated);
+      else if (filterStatus === "QUIZ_BONUS") matchStatus = Boolean(row.submission?.quizRank);
 
       return matchQuery && matchStatus;
     });
@@ -282,6 +298,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
             {activeAssignment && (
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setIsQuizModalOpen(true)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 flex items-center gap-1 cursor-pointer transition-colors"
+                  title="Input peringkat Quizizz mingguan untuk tugas dan kelas ini"
+                >
+                  <Trophy size={14} weight="fill" />
+                  <span>Bonus Quiz{activeQuizRecord ? " (Terisi)" : ""}</span>
+                </button>
                 <button
                   onClick={() => onEditAssignment(activeAssignment)}
                   className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 flex items-center gap-1 cursor-pointer transition-colors"
@@ -458,6 +482,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               <option value="NOT_SUBMITTED">Belum Kumpul ({totalNotSubmitted})</option>
               <option value="LATE">Terlambat ({totalLate})</option>
               <option value="AI_INDICATED">AI Indicated ({totalAiIndicated})</option>
+              <option value="QUIZ_BONUS">Bonus Quiz ({totalQuizBonus})</option>
             </select>
           </div>
         </div>
@@ -534,6 +559,20 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                                 AI Indicated
                               </span>
                             )}
+
+                            {sub?.quizRank ? (
+                              <span
+                                className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-mono font-bold flex items-center gap-1"
+                                title={`Bonus Quizizz oleh ${sub.quizBonusBy || "Pengajar"}`}
+                              >
+                                <Trophy size={11} weight="fill" />
+                                <span>
+                                  {sub.quizRank === 1
+                                    ? "Quiz #1 Bebas Laprak"
+                                    : `Quiz #${sub.quizRank} +${sub.quizBonus}`}
+                                </span>
+                              </span>
+                            ) : null}
                           </div>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-mono">
@@ -556,7 +595,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
                       {/* Berkas PDF */}
                       <td className="py-3 px-4">
-                        {sub ? (
+                        {sub && sub.filePath ? (
                           <a
                             href={sub.filePath}
                             target="_blank"
@@ -567,6 +606,10 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             <FilePdf size={15} className="text-rose-600 shrink-0" weight="fill" />
                             <span className="truncate">{sub.fileName}</span>
                           </a>
+                        ) : sub?.quizRank === 1 ? (
+                          <span className="text-[11px] font-mono text-amber-700 font-semibold">
+                            Bebas Laprak
+                          </span>
                         ) : (
                           <span className="text-slate-400 font-mono">-</span>
                         )}
@@ -674,6 +717,17 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           </table>
         </div>
       </div>
+
+      <QuizBonusModal
+        isOpen={isQuizModalOpen}
+        onClose={() => setIsQuizModalOpen(false)}
+        assignment={activeAssignment || null}
+        studentClass={selectedClass}
+        students={classStudents}
+        existingRecord={activeQuizRecord}
+        asprakName={currentUser?.name}
+        onSaved={onRefresh}
+      />
     </div>
   );
 };

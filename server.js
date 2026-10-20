@@ -4,13 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
 import { fileURLToPath } from "node:url";
-import { calculateLatePenalty } from "./server/gradingLogic.js";
+import { calculateLatePenalty, applyQuizBonus, validateQuizBonusInput } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import {
   authenticateUser,
   filterAssignmentsForStudent,
 } from "./server/authLogic.js";
+import { mirrorToMysql } from "./server/mysqlMirror.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -112,7 +113,18 @@ function readJson(fileName, fallback = []) {
 function writeJson(fileName, data) {
   const filePath = path.join(DATA_DIR, fileName);
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
+  // Dual-write safety: mirror ke MySQL best-effort, JSON tetap sumber baca.
+  mirrorToMysql(fileName, data);
 }
+
+// Health menyertakan status MySQL agar ketahuan kalau mirror putus
+app.get("/api/health", (_req, res) => {
+  import("./server/db.js").then(({ dbPing }) =>
+    dbPing()
+      .then((mysqlOk) => res.json({ status: "ok", mysql: mysqlOk ? "up" : "down", timestamp: new Date().toISOString() }))
+      .catch(() => res.json({ status: "ok", mysql: "down", timestamp: new Date().toISOString() }))
+  );
+});
 
 // ── AUTH ENDPOINTS ──
 app.post("/api/auth/login", (req, res) => {
@@ -131,10 +143,7 @@ app.post("/api/auth/login", (req, res) => {
   return res.status(401).json({ success: false, message: "Kredensial login salah!" });
 });
 
-// ── HEALTH CHECK ──
-app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
-});
+// ── HEALTH CHECK ── (didefinisikan di atas bersama writeJson, sudah termasuk status mysql)
 
 // ── TEMPLATES DOWNLOAD ENDPOINT ──
 app.get("/api/templates/basis-data", (_req, res) => {
@@ -167,6 +176,167 @@ app.get(["/api/templates/informatika", "/api/templates/alpro"], (_req, res) => {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   );
   return res.sendFile(filePath);
+});
+
+// ── QUIZ BONUS (peringkat Quizizz mingguan per kelas) ──
+// Cari rank quiz seorang mahasiswa untuk assignment + kelas tertentu.
+function findQuizRank(quizRecords, assignmentId, studentClass, studentNim) {
+  const rec = (quizRecords || []).find(
+    (r) => r.assignmentId === assignmentId && r.studentClass === studentClass
+  );
+  if (!rec) return 0;
+  const nim = String(studentNim).trim();
+  if (rec.rank1Nim && String(rec.rank1Nim).trim() === nim) return 1;
+  if (rec.rank2Nim && String(rec.rank2Nim).trim() === nim) return 2;
+  if (rec.rank3Nim && String(rec.rank3Nim).trim() === nim) return 3;
+  return 0;
+}
+
+// Terapkan efek bonus ke satu submission dan kembalikan submission baru.
+// Rank 2/3 dihitung dari nilai akhir yang diberikan (mentok 100).
+function withQuizBonusApplied(submission, rank, quizBy) {
+  const baseScore =
+    submission.finalScore !== null && submission.finalScore !== undefined
+      ? Number(submission.finalScore)
+      : (Number(submission.draftScore) || 0);
+  const { score, bonus } = applyQuizBonus(baseScore, rank);
+  return {
+    ...submission,
+    finalScore: score,
+    isValidated: true,
+    status: "VALIDATED",
+    gradedAt: new Date().toISOString(),
+    gradedBy: `${quizBy || "Pengajar"} (Quiz Rank ${rank}${rank === 1 ? " - Bebas Laprak" : ` +${bonus}`})`,
+    feedback:
+      rank === 1
+        ? "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100."
+        : `Peringkat ${rank} Quizizz mingguan: bonus +${bonus} dari nilai akhir (maks 100).`,
+    quizRank: rank,
+    quizBonus: bonus,
+    quizBonusBy: quizBy || "Pengajar",
+    quizBonusAt: new Date().toISOString(),
+  };
+}
+
+app.get("/api/quiz-bonus", (req, res) => {
+  const { assignmentId, class: studentClass } = req.query;
+  let records = readJson("quiz-bonus.json", []);
+  if (assignmentId) records = records.filter((r) => r.assignmentId === assignmentId);
+  if (studentClass) records = records.filter((r) => r.studentClass === studentClass);
+  res.json({ success: true, data: records });
+});
+
+app.post("/api/quiz-bonus", (req, res) => {
+  const { assignmentId, studentClass, rank1Nim, rank2Nim, rank3Nim, asprakName } = req.body || {};
+
+  const assignments = readJson("assignments.json", []);
+  const asg = assignments.find((a) => a.id === assignmentId);
+  if (!asg) {
+    return res.status(404).json({ success: false, message: "Tugas pekanan tidak ditemukan!" });
+  }
+
+  const students = readJson("students.json", []);
+  const check = validateQuizBonusInput(
+    { assignmentId, studentClass, rank1Nim, rank2Nim, rank3Nim },
+    students
+  );
+  if (!check.ok) {
+    return res.status(400).json({ success: false, message: check.message });
+  }
+
+  const norm = (n) => String(n || "").trim();
+  const now = new Date().toISOString();
+  const quizBy = (asprakName || "Pengajar").trim() || "Pengajar";
+
+  let records = readJson("quiz-bonus.json", []);
+  const idx = records.findIndex(
+    (r) => r.assignmentId === assignmentId && r.studentClass === studentClass
+  );
+  const record = {
+    id: idx !== -1 ? records[idx].id : `qb-${Date.now()}`,
+    assignmentId,
+    week: asg.week,
+    studentClass,
+    prodi: asg.prodi || "informatika",
+    rank1Nim: norm(rank1Nim),
+    rank2Nim: norm(rank2Nim),
+    rank3Nim: norm(rank3Nim),
+    createdBy: quizBy,
+    createdAt: idx !== -1 ? records[idx].createdAt : now,
+    updatedAt: now,
+  };
+  if (idx !== -1) records[idx] = record;
+  else records.push(record);
+  writeJson("quiz-bonus.json", records);
+
+  // Terapkan ke submissions, langsung tervalidasi resmi
+  const submissions = readJson("submissions.json", []);
+  const applied = { rank1: null, rank2: null, rank3: null };
+  const skipped = [];
+
+  const applyToNim = (nim, rank) => {
+    if (!nim) return;
+    const std = students.find((s) => s.nim === nim);
+    const subIdx = submissions.findIndex(
+      (s) => s.assignmentId === assignmentId && s.studentNim === nim
+    );
+    if (rank === 1) {
+      if (subIdx === -1) {
+        // Bebas laprak: boleh kosong tanpa upload, langsung 100
+        submissions.push({
+          id: `sub-${Date.now()}-${nim}`,
+          assignmentId,
+          prodi: asg.prodi || "informatika",
+          studentNim: std.nim,
+          studentName: std.name,
+          studentClass: std.class,
+          submittedAt: now,
+          fileName: "",
+          filePath: "",
+          fileSize: "",
+          isLate: false,
+          daysLate: 0,
+          penaltyPoints: 0,
+          rawScore: 100,
+          draftScore: 100,
+          finalScore: 100,
+          isValidated: true,
+          status: "VALIDATED",
+          gradedAt: now,
+          gradedBy: `${quizBy} (Quiz Rank 1 - Bebas Laprak)`,
+          feedback: "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.",
+          isAiIndicated: false,
+          aiIndicatedReason: "",
+          extractedSnippet: "",
+          isResubmission: false,
+          resubmissionCount: 0,
+          quizRank: 1,
+          quizBonus: 0,
+          quizBonusBy: quizBy,
+          quizBonusAt: now,
+        });
+      } else {
+        submissions[subIdx] = withQuizBonusApplied(submissions[subIdx], 1, quizBy);
+      }
+      applied.rank1 = nim;
+      return;
+    }
+    // Rank 2/3: hanya jika submission sudah ada
+    if (subIdx === -1) {
+      skipped.push(nim);
+      return;
+    }
+    submissions[subIdx] = withQuizBonusApplied(submissions[subIdx], rank, quizBy);
+    if (rank === 2) applied.rank2 = nim;
+    else applied.rank3 = nim;
+  };
+
+  applyToNim(record.rank1Nim, 1);
+  applyToNim(record.rank2Nim, 2);
+  applyToNim(record.rank3Nim, 3);
+
+  writeJson("submissions.json", submissions);
+  res.json({ success: true, data: record, applied, skipped });
 });
 
 // ── ASSIGNMENTS CRUD ──
@@ -595,6 +765,39 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       submissions.push(submissionData);
     }
 
+    // Jika bonus quiz sudah dicatat sebelum mahasiswa upload,
+    // terapkan bonus ke submission yang baru masuk.
+    const savedIdx = isResubmission
+      ? existingIndex
+      : submissions.findIndex((s) => s.id === submissionData.id);
+    if (savedIdx !== -1) {
+      const quizRecords = readJson("quiz-bonus.json", []);
+      const rank = findQuizRank(quizRecords, assignmentId, student.class, student.nim);
+      if (rank >= 1) {
+        // Nilai dasar = draf sistem dari penilaian berkas yang baru diupload.
+        // withQuizBonusApplied menghitung dari finalScore, jadi set dulu
+        // finalScore sementara ke draf agar bonus dihitung dari draf baru.
+        const rec = quizRecords.find(
+          (r) => r.assignmentId === assignmentId && r.studentClass === student.class
+        );
+        const bonusBy = rec?.createdBy || submissions[savedIdx].quizBonusBy || "Pengajar";
+        const draftBase = submissions[savedIdx].draftScore ?? gradeResult.finalScore ?? 0;
+        const prevFeedback = submissions[savedIdx].feedback;
+        submissions[savedIdx] = withQuizBonusApplied(
+          { ...submissions[savedIdx], finalScore: draftBase },
+          rank,
+          bonusBy
+        );
+        if (rank !== 1) {
+          // Pertahankan catatan draf berkas, tambah info bonus di belakang
+          submissions[savedIdx] = {
+            ...submissions[savedIdx],
+            feedback: `${prevFeedback} Bonus Quiz Rank ${rank} diterapkan otomatis.`,
+          };
+        }
+      }
+    }
+
     writeJson("submissions.json", submissions);
 
     // Respond to student cleanly WITHOUT exposing autograding score
@@ -649,6 +852,19 @@ app.put("/api/submissions/:id/grade", (req, res) => {
     gradedAt: new Date().toISOString(),
     status: "VALIDATED",
   };
+
+  // Jika mahasiswa punya bonus quiz, terapkan ulang di atas nilai baru
+  // agar regrade manual tidak menghapus bonus secara diam-diam.
+  const target = submissions[index];
+  const quizRecords = readJson("quiz-bonus.json", []);
+  const rank = findQuizRank(quizRecords, target.assignmentId, target.studentClass, target.studentNim);
+  if (rank > 0) {
+    submissions[index] = withQuizBonusApplied(
+      { ...target, finalScore: scoreNum, feedback: submissions[index].feedback },
+      rank,
+      target.quizBonusBy || grader
+    );
+  }
 
   writeJson("submissions.json", submissions);
   res.json({ success: true, data: submissions[index] });
