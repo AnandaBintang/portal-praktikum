@@ -228,6 +228,12 @@ Klasifikasi Nilai:
 - 60-70: Cukup
 - 0-59: Kurang (Wajib Remidi & Revisi)
 
+Prinsip Penilaian Longgar (wajib dipatuhi):
+- Beri nilai semurah mungkin. Mahasiswa yang sudah mengumpulkan laporan lengkap (ada teori, guided, unguided, ringkasan) minimal dapat 80.
+- Kekurangan kecil (typo, format kurang rapi, screenshot kurang jelas) maksimal mengurangi 5 poin per aspek, bukan puluhan poin.
+- Nilai di bawah 80 hanya untuk laporan yang benar-benar kosong, tidak mengerjakan guided/unguided sama sekali, atau tidak ada usaha yang terlihat.
+- Jika ragu antara dua skor, selalu pilih yang lebih tinggi.
+
 Deteksi AI (AI Indicated):
 Periksa apakah laporan memuat teks yang di-generate langsung oleh AI tanpa diedit mahasiswa.
 
@@ -270,6 +276,12 @@ Klasifikasi Nilai Berdasarkan 4 Tier Rubrik Resmi:
 - 80 - 89: Kurang lengkap, terstruktur, jawaban benar atau hampir benar, punya pemahaman flow.
 - 65 - 79: Kurang lengkap, tidak terstruktur, jawaban salah, punya pemahaman flow.
 - < 65: Jawaban salah, tidak lengkap, tidak ada pemahaman flow (Wajib Remidi).
+
+Prinsip Penilaian Longgar (wajib dipatuhi):
+- Beri nilai semurah mungkin. Mahasiswa yang sudah mengumpulkan laporan berisi source code Golang dan penjelasan alur minimal dapat 80.
+- Kekurangan kecil (indentasi berantakan, typo, screenshot kurang jelas, penjelasan singkat tapi ada usaha) maksimal mengurangi 5 poin, bukan puluhan poin.
+- Nilai di bawah 80 hanya untuk laporan yang benar-benar kosong, tidak ada source code sama sekali, atau tidak ada usaha yang terlihat.
+- Jika ragu antara dua skor, selalu pilih yang lebih tinggi.
 
 Analisis Indikasi AI (AI Indicated):
 Periksa apakah dokumen laporan dan/atau kode program terindikasi kuat digenerate secara langsung oleh AI (ChatGPT, Claude, LLM):
