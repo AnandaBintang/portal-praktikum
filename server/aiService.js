@@ -6,11 +6,19 @@ import {
   parseAiGradingResponse,
   clampGrade,
   detectAiIndicators,
+  isTruncatedAiResponse,
 } from "./gradingLogic.js";
 import { extractTextFromPdf } from "./pdfExtractor.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Model penilaian otomatis dipatok agar hasil konsisten dan dapat diaudit.
+// Budget token ditentukan dari pengukuran 16 laporan nyata: median 1.025 token,
+// maksimum 2.703 token output per penilaian.
+const AI_GRADING_MODEL = process.env.NINE_ROUTER_MODEL || "cmc/deepseek/deepseek-v4.1-flash";
+const AI_GRADING_MAX_TOKENS = Number(process.env.NINE_ROUTER_MAX_TOKENS || 3000);
+const AI_GRADING_TIMEOUT_MS = 60000;
 
 // Helper to ensure .env is loaded dynamically
 function getEnvConfig() {
@@ -64,14 +72,14 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
       ? "Anda adalah asisten dosen penilai praktikum Sistem Basis Data (S1 Bisnis Digital). Evaluasi laporan berdasarkan 5 aspek Rubrik Penilaian 2026 (Struktur 10%, Tugas Guided 30%, Tugas Unguided 30%, Analisis 20%, Kreativitas 10%). Nilai pengerjaan tugas guided dan unguided berdasarkan kesesuaian dengan instruksi tugas, bukan alat atau perangkat lunak tertentu. Keluarkan HANYA JSON valid."
       : "Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang). Berikan penilaian objektif dan riil (0-100) serta deteksi indikasi AI sesuai pedoman, keluarkan HANYA JSON valid.";
 
-    const response = await fetch(url, {
+    const callModel = (maxTokens) => fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "Authorization": `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "assistant-default",
+        model: AI_GRADING_MODEL,
         stream: false,
         messages: [
           {
@@ -84,14 +92,24 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
           },
         ],
         temperature: 0.2,
-        max_tokens: 500,
+        max_tokens: maxTokens,
       }),
-      signal: AbortSignal.timeout(25000), // 25s timeout
+      signal: AbortSignal.timeout(AI_GRADING_TIMEOUT_MS),
     });
 
-    if (response.ok) {
-      const data = await response.json();
-      const content = data.choices?.[0]?.message?.content;
+    let response = await callModel(AI_GRADING_MAX_TOKENS);
+    let data = response.ok ? await response.json() : null;
+
+    // Output yang menyentuh batas token berisiko JSON tidak lengkap. Ulangi sekali
+    // dengan budget dua kali lipat sebelum menyerah ke mesin heuristic.
+    if (response.ok && isTruncatedAiResponse(data?.choices?.[0])) {
+      console.warn("AI grading terpotong pada max_tokens", AI_GRADING_MAX_TOKENS, "- mengulang dengan budget lebih besar");
+      response = await callModel(AI_GRADING_MAX_TOKENS * 2);
+      data = response.ok ? await response.json() : null;
+    }
+
+    if (response.ok && !isTruncatedAiResponse(data?.choices?.[0])) {
+      const content = data?.choices?.[0]?.message?.content;
       if (content) {
         const parsed = parseAiGradingResponse(content, prodi);
         if (typeof parsed.rawScore === "number") {
@@ -109,7 +127,11 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
         }
       }
     } else {
-      console.warn("AI service non-200 response:", response.status, await response.text());
+      if (!response.ok) {
+        console.warn("AI service non-200 response:", response.status, await response.text());
+      } else {
+        console.warn("AI grading diabaikan: output tetap terpotong setelah percobaan ulang, memakai mesin heuristic.");
+      }
       if (prodi === "bisnis-digital") {
         const hasGuided = /guided/i.test(pdfText);
         const hasUnguided = /unguided/i.test(pdfText);

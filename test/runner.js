@@ -12,6 +12,7 @@ import {
   validateQuizBonusInput,
   validateGroupMembers,
   isAllowedSubmissionFile,
+  isTruncatedAiResponse,
 } from "../server/gradingLogic.js";
 import {
   authenticateUser,
@@ -424,6 +425,15 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
 
   // Tugas personal tapi kirim anggota
   assert.strictEqual(validateGroupMembers({ ...base, isGroupTask: false }, students).ok, false);
+}
+
+// Respons model yang menyentuh batas max_tokens tidak boleh dipakai sebagai nilai akhir.
+{
+  assert.strictEqual(isTruncatedAiResponse({ finish_reason: "length" }), true);
+  assert.strictEqual(isTruncatedAiResponse({ finish_reason: "stop" }), false);
+  assert.strictEqual(isTruncatedAiResponse({ finish_reason: null }), false);
+  assert.strictEqual(isTruncatedAiResponse(null), false);
+  assert.strictEqual(isTruncatedAiResponse(undefined), false);
 }
 
 console.log("All unit tests passed successfully!");

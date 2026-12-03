@@ -9,6 +9,15 @@ export function isAllowedSubmissionFile(file) {
     (name.endsWith(".zip") && ["application/zip", "application/x-zip-compressed", "application/octet-stream"].includes(mime));
 }
 
+/**
+ * Deteksi respons model yang terpotong karena menyentuh batas max_tokens.
+ * Respons seperti ini tidak boleh dipakai sebagai nilai akhir karena JSON
+ * penilaian bisa tidak lengkap.
+ */
+export function isTruncatedAiResponse(choice) {
+  return choice?.finish_reason === "length";
+}
+
 export function calculateLatePenalty(submittedAtISO, deadlineISO) {
   const subDate = new Date(submittedAtISO);
   const deadDate = new Date(deadlineISO);
