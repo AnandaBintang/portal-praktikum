@@ -325,10 +325,10 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* 2. Tugas Guided */}
               <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-800">2. Tugas Guided (XAMPP)</span>
+                  <span className="font-semibold text-slate-800">2. Tugas Guided</span>
                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">30%</span>
                 </div>
-                <p className="text-[10px] text-slate-500">Apache & MySQL running, screenshot panel & phpMyAdmin.</p>
+                <p className="text-[10px] text-slate-500">Penyelesaian langkah guided sesuai instruksi tugas.</p>
                 <div className="flex items-center gap-2 pt-1">
                   <input
                     type="range"
@@ -352,10 +352,10 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* 3. Tugas Unguided */}
               <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5 shadow-2xs">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-800">3. Tugas Unguided (Draw.io)</span>
+                  <span className="font-semibold text-slate-800">3. Tugas Unguided</span>
                   <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">30%</span>
                 </div>
-                <p className="text-[10px] text-slate-500">Skema ERD, entitas, atribut PK & FK, relasi antartabel.</p>
+                <p className="text-[10px] text-slate-500">Hasil penyelesaian tugas unguided sesuai instruksi.</p>
                 <div className="flex items-center gap-2 pt-1">
                   <input
                     type="range"

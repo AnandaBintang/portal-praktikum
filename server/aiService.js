@@ -61,7 +61,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
 
   try {
     const systemPrompt = prodi === "bisnis-digital"
-      ? "Anda adalah asisten dosen penilai praktikum Sistem Basis Data (S1 Bisnis Digital). Evaluasi laporan berdasarkan 5 aspek Rubrik Penilaian 2026 (Struktur 10%, Guided XAMPP 30%, Unguided Draw.io 30%, Analisis 20%, Kreativitas 10%), keluarkan HANYA JSON valid."
+      ? "Anda adalah asisten dosen penilai praktikum Sistem Basis Data (S1 Bisnis Digital). Evaluasi laporan berdasarkan 5 aspek Rubrik Penilaian 2026 (Struktur 10%, Tugas Guided 30%, Tugas Unguided 30%, Analisis 20%, Kreativitas 10%). Nilai pengerjaan tugas guided dan unguided berdasarkan kesesuaian dengan instruksi tugas, bukan alat atau perangkat lunak tertentu. Keluarkan HANYA JSON valid."
       : "Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang). Berikan penilaian objektif dan riil (0-100) serta deteksi indikasi AI sesuai pedoman, keluarkan HANYA JSON valid.";
 
     const response = await fetch(url, {
@@ -111,15 +111,15 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
     } else {
       console.warn("AI service non-200 response:", response.status, await response.text());
       if (prodi === "bisnis-digital") {
-        const hasXampp = /xampp|apache|mysql|phpmyadmin/i.test(pdfText);
-        const hasErd = /draw\.?io|erd|entity|diagram|tabel|relasi/i.test(pdfText);
-        let s = 80, g = hasXampp ? 85 : 55, u = hasErd ? 85 : 55, a = 75, k = 70;
-        if (pdfText.length > 2000 && hasXampp && hasErd) {
+        const hasGuided = /guided/i.test(pdfText);
+        const hasUnguided = /unguided/i.test(pdfText);
+        let s = 80, g = hasGuided ? 85 : 55, u = hasUnguided ? 85 : 55, a = 75, k = 70;
+        if (pdfText.length > 2000 && hasGuided && hasUnguided) {
           s = 90; g = 90; u = 90; a = 85; k = 80;
         }
         rubricScores = { strukturLaporan: s, tugasGuided: g, tugasUnguided: u, analisisPemahaman: a, kreativitasInisiatif: k };
         rawScore = Math.round((s * 0.10 + g * 0.30 + u * 0.30 + a * 0.20 + k * 0.10) * 10) / 10;
-        feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasXampp ? "XAMPP lengkap" : "XAMPP belum lengkap"}), tugas unguided (${hasErd ? "Draw.io ERD terlampir" : "Draw.io belum lengkap"}).`;
+        feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasGuided ? "terdokumentasi" : "belum terdokumentasi"}), tugas unguided (${hasUnguided ? "terdokumentasi" : "belum terdokumentasi"}).`;
       } else {
         if (pdfText.length > 2500 && pdfText.includes("package main")) {
           rawScore = 90;
@@ -140,15 +140,15 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
   } catch (err) {
     console.error("Auto-grading AI error:", err.message);
     if (prodi === "bisnis-digital") {
-      const hasXampp = /xampp|apache|mysql|phpmyadmin/i.test(pdfText);
-      const hasErd = /draw\.?io|erd|entity|diagram|tabel|relasi/i.test(pdfText);
-      let s = 80, g = hasXampp ? 85 : 55, u = hasErd ? 85 : 55, a = 75, k = 70;
-      if (pdfText.length > 2000 && hasXampp && hasErd) {
+      const hasGuided = /guided/i.test(pdfText);
+      const hasUnguided = /unguided/i.test(pdfText);
+      let s = 80, g = hasGuided ? 85 : 55, u = hasUnguided ? 85 : 55, a = 75, k = 70;
+      if (pdfText.length > 2000 && hasGuided && hasUnguided) {
         s = 90; g = 90; u = 90; a = 85; k = 80;
       }
       rubricScores = { strukturLaporan: s, tugasGuided: g, tugasUnguided: u, analisisPemahaman: a, kreativitasInisiatif: k };
       rawScore = Math.round((s * 0.10 + g * 0.30 + u * 0.30 + a * 0.20 + k * 0.10) * 10) / 10;
-      feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasXampp ? "XAMPP lengkap" : "XAMPP belum lengkap"}), tugas unguided (${hasErd ? "Draw.io ERD terlampir" : "Draw.io belum lengkap"}).`;
+      feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasGuided ? "terdokumentasi" : "belum terdokumentasi"}), tugas unguided (${hasUnguided ? "terdokumentasi" : "belum terdokumentasi"}).`;
     } else {
       if (pdfText.length > 2500 && pdfText.includes("package main")) {
         rawScore = 90;

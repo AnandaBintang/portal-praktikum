@@ -201,15 +201,15 @@ Pedoman Penilaian Berdasarkan Panduan Rubrik Penilaian Laporan Praktikum 2026:
    - 71-85: Struktur baik dengan sedikit kesalahan format atau penulisan.
    - 60-70: Ada beberapa kesalahan format atau struktur kurang jelas.
    - 0-59: Kurang baik, format banyak tidak sesuai, banyak kesalahan penulisan.
-2. Penyelesaian Tugas Guided (Bobot 30%) - Instalasi XAMPP:
-   - 86-100: Instalasi modul Apache & MySQL sukses running, screenshot control panel dan phpMyAdmin sangat lengkap dan jelas.
-   - 71-85: Tugas guided selesai baik, modul berjalan lancar dengan sedikit kekurangan dokumentasi.
-   - 60-70: Ada kendala modul tidak aktif atau screenshot kurang lengkap.
+2. Penyelesaian Tugas Guided (Bobot 30%):
+   - 86-100: Seluruh langkah tugas guided dikerjakan dan berhasil sesuai instruksi, dokumentasi (screenshot/output) lengkap dan jelas.
+   - 71-85: Tugas guided selesai baik, hasil berjalan lancar dengan sedikit kekurangan dokumentasi.
+   - 60-70: Ada kendala pada hasil tugas guided atau dokumentasi kurang lengkap.
    - 0-59: Tidak selesai atau kesalahan fatal.
-3. Penyelesaian Tugas Unguided (Bobot 30%) - Perancangan Database Draw.io:
-   - 86-100: Skema ERD Draw.io sangat tepat, entitas, atribut PK & FK, serta kardinalitas relasi antartabel lengkap dan konsisten.
-   - 71-85: Sebagian besar perancangan ERD selesai baik dengan sedikit kesalahan minor relasi/atribut.
-   - 60-70: Selesai namun terdapat kesalahan besar pada normalisasi/relasi atau tidak lengkap.
+3. Penyelesaian Tugas Unguided (Bobot 30%):
+   - 86-100: Penyelesaian tugas unguided sangat tepat sesuai instruksi, seluruh komponen wajib (skema/rancangan/kode/analisis) lengkap dan konsisten.
+   - 71-85: Sebagian besar tugas unguided selesai baik dengan sedikit kesalahan minor.
+   - 60-70: Selesai namun terdapat kesalahan besar atau tidak lengkap.
    - 0-59: Sebagian besar tidak diselesaikan dengan benar atau tidak selesai sama sekali.
 4. Analisis dan Pemahaman Konsep (Bobot 20%):
    - 86-100: Analisis sangat tepat dan menunjukkan pemahaman mendalam konsep basis data.
