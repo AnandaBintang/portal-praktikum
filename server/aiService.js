@@ -14,15 +14,18 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Model penilaian otomatis dipatok agar hasil konsisten dan dapat diaudit.
-// Budget token ditentukan dari pengukuran 16 laporan nyata: median 1.025 token,
-// maksimum 2.703 token output per penilaian.
+// Budget token diambil dari pengukuran 21 laporan nyata pada model ini:
+// penilaian laporan median 1.025 token, p90 2.355 token, maksimum 2.703 token.
+// Batas 4.000 memberi ruang atas variasi antar pemanggilan, karena laporan yang
+// sama dapat memakai 539 sampai 2.355 token output pada percobaan berbeda.
 const AI_MODEL = process.env.NINE_ROUTER_MODEL || "cmc/deepseek/deepseek-v4.1-flash";
-const AI_GRADING_MAX_TOKENS = Number(process.env.NINE_ROUTER_MAX_TOKENS || 3000);
+const AI_GRADING_MAX_TOKENS = Number(process.env.NINE_ROUTER_MAX_TOKENS || 4000);
 const AI_GRADING_TIMEOUT_MS = 60000;
 
-// Generator judul dan deskripsi tugas memakai laporan soal yang jauh lebih pendek:
-// pengukuran 3 lembar soal memberi 694 sampai 1.138 token output.
-const AI_DETAIL_MAX_TOKENS = Number(process.env.NINE_ROUTER_DETAIL_MAX_TOKENS || 1500);
+// Generator judul dan deskripsi tugas hanya mengeluarkan satu objek JSON pendek:
+// pengukuran 3 lembar soal memberi 694 sampai 1.138 token output, batas 2.000
+// menyisakan ruang untuk lembar soal yang lebih padat.
+const AI_DETAIL_MAX_TOKENS = Number(process.env.NINE_ROUTER_DETAIL_MAX_TOKENS || 2000);
 const AI_DETAIL_TIMEOUT_MS = 60000;
 
 // Helper to ensure .env is loaded dynamically
