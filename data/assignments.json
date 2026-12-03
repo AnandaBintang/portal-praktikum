@@ -15,17 +15,17 @@
   },
   {
     "id": "week-01-bd-01-02",
-    "week": 4,
-    "title": "Week 5: Instalasi XAMPP & Rancang Database (Draw.io)",
+    "week": 1,
+    "title": "Week 1: Pengenalan Tools",
     "course": "Basis Data",
     "prodi": "bisnis-digital",
     "targetClasses": [
       "05-01",
       "05-02"
     ],
-    "description": "Tugas Praktikum Week 1:\r\n1. Tugas Guided (Bobot 30%): Instalasi XAMPP\r\nLakukan instalasi XAMPP pada perangkat masing-masing, pastikan modul Apache dan MySQL dapat berjalan (running) dengan baik. Sertakan tangkapan layar (screenshot) panel kontrol XAMPP yang aktif beserta tampilan dashboard phpMyAdmin di browser.\r\n\r\n2. Tugas Unguided (Bobot 30%): Perancangan Database dengan Draw.io\r\nRancang skema basis data (Entity Relationship Diagram / ERD) menggunakan Draw.io sesuai studi kasus yang diberikan. Cantumkan entitas, atribut (beserta tipe data, primary key, dan foreign key), serta relasi antarentitas secara jelas dan terstruktur.\r\n\r\nFormat Pengumpulan:\r\nUnggah berkas laporan praktikum berformat PDF yang memuat cover, struktur laporan rapi, hasil tugas guided (XAMPP), hasil tugas unguided (Draw.io), serta analisis pembahasan konsep sesuai Panduan Rubrik Penilaian 2026.",
-    "deadline": "2026-10-05T16:59:00.000Z",
-    "attachmentUrl": "",
+    "description": "Tugas Guided: Mahasiswa memberikan penjelasan instalasi\r\nXAMPP, Cara masuk PHP My Admin dan Instalasi Draw.io\r\nmenggunakan kalimat sendiri sesuai dengan apa yang sudah\r\ndilakukan saat praktikum.\r\nTugas Unguided: Mahasiswa diminta untuk melakukan praktik\r\npembuatan ERD sesuai dengan studi kasus Create Table dari\r\ntutorial Asisten Praktikum.",
+    "deadline": "2026-10-26T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1792482788307_oms60.pdf",
     "createdAt": "2026-09-29T08:15:00.000Z"
   },
   {
@@ -58,8 +58,8 @@
   },
   {
     "id": "week-05",
-    "week": 5,
-    "title": "Week 5: Kardinalitas Relasi dan Entity Relationship Diagram (ERD)",
+    "week": 2,
+    "title": "Week 2: Kardinalitas Relasi dan Entity Relationship Diagram (ERD)",
     "course": "Basis Data",
     "prodi": "bisnis-digital",
     "targetClasses": [
@@ -72,22 +72,22 @@
   },
   {
     "id": "week-06",
-    "week": 5,
-    "title": "Week 5: Entity Relationship Diagram (ERD)",
+    "week": 2,
+    "title": "Week 2: Entity Relationship Diagram (ERD)",
     "course": "Basis Data",
     "prodi": "bisnis-digital",
     "targetClasses": [
       "05-02"
     ],
     "description": "A. GUIDED\r\n1. Buat contoh riil himpunan relasi biner pemetaan kardinalitas (One to One, One to Many, Many to One, Many to Many) dengan cakupan kasus seperti kampus, rumah sakit, perpustakaan, atau minimarket.\r\n2. Buatlah ERD dengan ketentuan:\r\n   a. 2 entitas dan 8 atribut\r\n   b. 3 entitas dan 12 atribut.\r\n\r\nB. UNGUIDED\r\n1. Buatlah ER Diagram untuk studi kasus toko buku dengan ketentuan:\r\n   - Data buku (judul, pengarang, harga, stok, kategori) dan supplier (nama, no_telp, alamat), di mana 1 buku hanya disuplai oleh 1 supplier dan 1 supplier dapat menyuplai banyak buku.\r\n   - Pencatatan data transaksi pembelian dan penjualan buku (no_faktur, tgl_transaksi, jml_jual, jml_beli).\r\n   - Pencatatan setiap transaksi oleh data pegawai (nama, alamat, no_telp).",
-    "deadline": "2026-10-12T16:59:00.000Z",
+    "deadline": "2026-10-26T16:59:00.000Z",
     "attachmentUrl": "/uploads/questions/soal_1791277581523_ub8pw.png",
     "createdAt": "2026-10-06T09:06:21.524Z"
   },
   {
     "id": "week-07",
-    "week": 5,
-    "title": "Week 5: Entity Relationship Diagram (ERD) dan Kardinalitas Relasi",
+    "week": 2,
+    "title": "Week 2: Entity Relationship Diagram (ERD) dan Kardinalitas Relasi",
     "course": "Basis Data",
     "prodi": "bisnis-digital",
     "targetClasses": [
@@ -97,5 +97,374 @@
     "deadline": "2026-10-13T16:59:00.000Z",
     "attachmentUrl": "/uploads/questions/soal_1791277633557_0a02r.png",
     "createdAt": "2026-10-06T09:07:13.557Z"
+  },
+  {
+    "id": "week-08",
+    "week": 4,
+    "title": "Week 4: Ekspresi dan Operasi Aritmatika",
+    "course": "Algoritma Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "1. Menghitung Biaya Perjalanan: Program menerima 3 masukan bilangan riil berupa jarak tempuh (km), efisiensi konsumsi bahan bakar (km/liter), dan harga per liter bahan bakar. Program menghitung total liter bahan bakar (Jarak / Konsumsi) serta total biaya perjalanan (Liter * Harga) dan menampilkan hasilnya.\r\n\r\n2. Menghitung Skor Game: Program menerima 3 masukan bilangan bulat berupa jumlah musuh yang dikalahkan, jumlah koin yang didapat, dan bonus waktu. Program menghitung serta menampilkan total skor berdasarkan formula: (Musuh * 100) + (Koin * 25) + Bonus.",
+    "deadline": "2026-10-15T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1791455129774_fwfkr.png",
+    "createdAt": "2026-10-08T10:24:05.220Z"
+  },
+  {
+    "id": "week-09",
+    "week": 3,
+    "title": "Week 3 : Skema Relasi dan Agregasi",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "GUIDED:\r\n1. Konversi ERD yang diberikan ke dalam bentuk skema relasi.\r\n2. Perancangan ERD berdasarkan tabel skema relasi yang disediakan.\r\n3. Pembuatan ERD dari skema relasi tabel akademik (Mahasiswa, Mata Kuliah, Dosen, Nilai).\r\n\r\nUNGUIDED:\r\n1. Pemodelan ERD inventaris dan distribusi obat TelkoMedika (Warehouse, Obat, Supplier).\r\n2. Pemodelan ERD platform e-commerce MarketMall (Vendor, Produk, Pesanan, Pelanggan).\r\n3. Pemodelan ERD sistem manajemen perkuliahan universitas (Mahasiswa, Mata Kuliah, Dosen, Departemen).",
+    "deadline": "2026-10-26T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1791941211804_y21wj.pdf",
+    "createdAt": "2026-10-14T01:26:51.804Z"
+  },
+  {
+    "id": "week-10",
+    "week": 3,
+    "title": "Week 3: Perancangan Entity Relationship Diagram (ERD)",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-01",
+      "05-05"
+    ],
+    "description": "1. Studi Kasus TelkoMedika: Buat ERD untuk sistem gudang penyimpanan dan distribusi obat yang dikirim oleh supplier serta penjualan jenis-jenis obat (vitamin dan antibiotik).\r\n2. Studi Kasus MarketMall: Buat ERD yang merepresentasikan relasi antara entitas Vendor, Produk, Pesanan, dan Pelanggan pada sistem perbelanjaan online.\r\n3. Studi Kasus Sistem Manajemen Universitas: Buat ERD yang mencakup relasi antara entitas Mahasiswa, Mata Kuliah, Dosen, dan Departemen.",
+    "deadline": "2026-10-21T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1791962464294_s8fmc.png",
+    "createdAt": "2026-10-14T07:21:04.312Z"
+  },
+  {
+    "id": "week-11",
+    "week": 4,
+    "title": "Week 4: Normalisasi Data (UNF hingga 3NF)",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-01"
+    ],
+    "description": "1. Pencarian Studi Kasus (Eksplorasi): Cari 1 foto/gambar transaksi bisnis nyata (faktur, struk, atau invoice) yang memiliki identitas transaksi serta rincian minimal 3 item barang/layanan lengkap dengan harga dan kuantitas. Lampirkan gambar ke laporan.\r\n2. Pembuatan Tabel Mentah (UNF): Salin seluruh informasi dari faktur ke dalam format satu tabel besar Unnormalized Form apa adanya.\r\n3. Transformasi ke Bentuk Normal Pertama (1NF): Ubah tabel UNF ke bentuk 1NF dengan memastikan nilai bersifat atomik dan tidak ada atribut bernilai ganda (multivalue).\r\n4. Dekomposisi ke 2NF dan 3NF: Lakukan pemecahan tabel secara bertahap menuju 2NF (menghilangkan ketergantungan parsial) dan 3NF (menghilangkan ketergantungan transitif).\r\n\r\nKetentuan Tambahan:\r\n- Kerjakan menggunakan Spreadsheet (Excel/Google Sheets).\r\n- Beri nama tabel pada setiap hasil pecahan tahapan.\r\n- Berikan garis bawah (underline) pada atribut Primary Key di setiap tabel hasil akhir.",
+    "deadline": "2026-10-26T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1792384294190_05xem.png",
+    "createdAt": "2026-10-19T04:31:34.198Z"
+  },
+  {
+    "id": "week-12",
+    "week": 4,
+    "title": "Week 4: Normalisasi Basis Data (UNF hingga 3NF)",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-05"
+    ],
+    "description": "1. Pencarian Studi Kasus (Eksplorasi): Cari 1 gambar/foto faktur, struk, atau invoice nyata dari internet yang memuat Identitas Transaksi dan minimal 3 rincian item berbeda (dengan Qty dan Harga). Lampirkan gambar pada laporan.\r\n2. Pembuatan Tabel Mentah (UNF): Salin data transaksi ke dalam 1 tabel besar apa adanya (mengizinkan sel kosong/multivalue).\r\n3. Transformasi ke 1NF: Konversi tabel UNF menjadi 1NF dengan memastikan data bernilai atomik (tidak ada atribut multivalue) dan setiap baris terisi penuh.\r\n4. Dekomposisi ke 2NF dan 3NF: Lakukan pemecahan tabel secara bertahap untuk menghilangkan ketergantungan parsial (2NF) dan ketergantungan transitif (3NF). Beri nama tabel hasil pecahan dan garis bawah (underline) pada atribut Primary Key di setiap tabel akhir.",
+    "deadline": "2026-10-27T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1792465649712_o0sqj.png",
+    "createdAt": "2026-10-20T03:07:29.717Z"
+  },
+  {
+    "id": "week-13",
+    "week": 4,
+    "title": "Week 4: Normalisasi Basis Data Bisnis",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "1. Guided 1 (Normalisasi Faktur Penjualan Barang): Transformasi data ke dalam bentuk 1NF dengan memastikan atomisitas data dan menentukan Primary Key; konversi ke 2NF dengan memetakan Functional Dependency serta menghilangkan Partial Dependency; konversi ke 3NF dengan mengeliminasi Transitive Dependency beserta penentuan skema relasi PK dan FK.\r\n2. Guided 2 (Normalisasi Laporan Dompet Digital PayNesia): Pembersihan data mentah (UNF) dengan multi-checkout yang memiliki repeating groups, lalu lakukan dekomposisi tabel secara bertahap hingga memenuhi standar 3NF.",
+    "deadline": "2026-10-26T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1792482981664_y7duw.pdf",
+    "createdAt": "2026-10-20T07:41:24.722Z"
+  },
+  {
+    "id": "week-14",
+    "week": 5,
+    "title": "Week 5: Palindrom Angka dan Deret Fibonacci",
+    "course": "Algoritma Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "1. Pengecekan Angka Palindrom: Buat program untuk memeriksa apakah sebuah bilangan bulat n bernilai sama jika dibaca dari depan maupun belakang, menghasilkan output boolean (True/False).\r\n2. Deret Fibonacci Populasi Kelinci: Buat program untuk menghitung simulasi populasi kelinci selama n bulan, menampilkan deret angka dari bulan ke-1 hingga ke-n menggunakan pola deret Fibonacci (dimulai dari 0 dan 1).",
+    "deadline": "2026-11-13T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1792771315264_mpi15.png",
+    "createdAt": "2026-10-23T16:01:55.268Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-15",
+    "week": 6,
+    "title": "Week 6: Perulangan dan Pola Bilangan",
+    "course": "Algoritma Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "1. Nomor Rumah Ganjil: Buat program yang menerima satu bilangan bulat n (jumlah rumah di sisi kiri) dan menampilkan deret n bilangan ganjil pertama mulai dari angka 1 baris demi baris.\r\n2. Susunan Kardus Gudang: Buat program yang menerima satu bilangan bulat n (jumlah kardus baris teratas) dan menampilkan pola piramida terbalik berisi angka 1 hingga jumlah kardus pada baris tersebut (dipisahkan spasi), berkurang satu per baris hingga baris terakhir bernilai 1.",
+    "deadline": "2026-11-13T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1792771368254_fzi7f.png",
+    "createdAt": "2026-10-23T16:02:48.259Z"
+  },
+  {
+    "id": "week-16",
+    "week": 5,
+    "title": "Week 5 : Mini Project ERD & Normalisasi",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-01"
+    ],
+    "description": "1. Desain Konseptual (ERD): Membuat Entity Relationship Diagram (ERD) menggunakan Notasi Chen di draw.io berdasarkan aturan bisnis studi kasus yang dipilih, mencakup penentuan entitas (kuat dan lemah), atribut, relasi, serta derajat kardinalitas.\r\n2. Desain Logis (Normalisasi Basis Data): Melakukan normalisasi data secara bertahap dari data mentah (UNF) menjadi 1NF, 2NF, hingga 3NF di Microsoft Excel dengan sheet terpisah serta menandai Primary Key dengan garis bawah.\r\n3. Pengemasan & Pengumpulan: Mengumpulkan hasil pengerjaan dalam arsip ZIP (NIM_kelompok_StudiKasus[nomor].zip) yang berisi file visual ERD (PNG/JPG/draw.io) dan file spreadsheet normalisasi Excel.",
+    "deadline": "2026-11-02T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1792993289657_05yrx.pdf",
+    "createdAt": "2026-10-26T05:41:29.659Z",
+    "isGroupTask": true
+  },
+  {
+    "id": "week-17",
+    "week": 5,
+    "title": "Week 5: Mini Project Study Case",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-05"
+    ],
+    "description": "Mini Project 4 Study Case",
+    "deadline": "2026-11-03T16:59:00.000Z",
+    "attachmentUrl": "",
+    "createdAt": "2026-10-27T02:11:21.059Z",
+    "isGroupTask": true
+  },
+  {
+    "id": "week-18",
+    "week": 5,
+    "title": "Week 5: Pemodelan ERD Notasi Chen dan Normalisasi Basis Data",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "1. Desain Konseptual (ERD): Buatlah diagram Entity-Relationship Diagram (ERD) menggunakan notasi Chen berdasarkan aturan bisnis studi kasus yang dipilih, mencakup entitas, atribut, primary key, kardinalitas relasi, serta penandaan entitas lemah (weak entity) yang relevan.\r\n2. Desain Logis (Normalisasi Basis Data): Lakukan proses normalisasi bertahap dari data mentah tabel riwayat transaksi (UNF) ke dalam bentuk 1NF, 2NF, dan 3NF pada lembar kerja Microsoft Excel (sheet terpisah) dengan mengidentifikasi serta menggarisbawahi Primary Key pada setiap tabel yang terbentuk.",
+    "deadline": "2026-11-09T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1793198924592_pk0v4.pdf",
+    "createdAt": "2026-10-28T14:48:44.595Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-19",
+    "week": 6,
+    "title": "Week 6: Implementasi DDL, DML, Data Constraints, dan TCL",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-01"
+    ],
+    "description": "Tugas Mandiri Week 6: Kerjakan soal sesuai dengan berkas lampiran praktikum yang tertera.",
+    "deadline": "2026-11-16T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1794800059748_g3hug.png",
+    "createdAt": "2026-11-09T04:19:12.851Z",
+    "isGroupTask": true
+  },
+  {
+    "id": "week-20",
+    "week": 6,
+    "title": "Week 6: Tugas Mandiri Praktikum",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "Tugas Mandiri Week 6: Kerjakan soal sesuai dengan berkas lampiran praktikum yang tertera.",
+    "deadline": "2026-11-23T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1794877643583_yqh4f.pdf",
+    "createdAt": "2026-11-17T01:07:23.585Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-21",
+    "week": 7,
+    "title": "Week 7: Perancangan Basis Data Relasional dan Query Data Bisnis Cafe Senja",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "1. DDL (Data Definition Language): Buat skema tabel 'pelanggan', 'pembelian_bahan_baku', dan 'penjualan' beserta tipe data, primary key, dan foreign key yang saling berelasi.\r\n2. DML (Data Manipulation Language): Masukkan seluruh data awal transaksi dan inventaris Cafe Senja ke dalam ketiga tabel tersebut.\r\n3. TCL (Transaction Control Language): Simulasikan mekanisme integritas data transaksi menggunakan perintah START TRANSACTION, SAVEPOINT, dan ROLLBACK/COMMIT.\r\n4. Query Pemfilteran Data: Buat query untuk menampilkan atribut transaksi penjualan (id_penjualan, id_pelanggan, total_bayar, tanggal_transaksi) sesuai kriteria analisis bisnis yang ditentukan.",
+    "deadline": "2026-11-23T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1794877682647_0sacv.pdf",
+    "createdAt": "2026-11-17T01:08:02.648Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-22",
+    "week": 7,
+    "title": "Tugas Terbimbing IF ELSE",
+    "course": "Algoritma Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "Kerjakan soal 1-3 dari repo ini : https://github.com/AnandaBintang/modul-praktikum-alpro-1-telyu/tree/main/modul-10-else-if",
+    "deadline": "2026-11-20T05:00:00.000Z",
+    "attachmentUrl": "",
+    "createdAt": "2026-11-19T15:36:02.308Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-23",
+    "week": 9,
+    "title": "Week 9: Identifikasi Jenis Segitiga (IF ELSE)",
+    "course": "Algoritma Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "Tugas Mandiri 1: Buat program Go untuk memvalidasi dan mengidentifikasi jenis segitiga berdasarkan tiga panjang sisi (A, B, C) menggunakan struktur percabangan if, else if, dan else.\r\n\r\nKetentuan:\r\n1. Program menerima input tiga panjang sisi (A, B, dan C) bernilai lebih besar dari 0.\r\n2. Validasi syarat pembentukan segitiga: jumlah panjang sembarang dua sisi harus lebih besar dari sisi ketiga.\r\n3. Identifikasi kategori segitiga:\r\n   - Segitiga sama sisi: ketiga sisi memiliki panjang yang sama.\r\n   - Segitiga sama kaki: dua sisi memiliki panjang yang sama.\r\n   - Segitiga siku-siku: memenuhi teorema Pythagoras.\r\n   - Segitiga sembarang: ketiga sisi berbeda panjang dan bukan segitiga siku-siku.\r\n4. Tampilkan pesan kesalahan jika input tidak memenuhi syarat pembentukan segitiga.",
+    "deadline": "2026-11-27T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1795168456202_3t90f.png",
+    "createdAt": "2026-11-20T09:54:16.204Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-24",
+    "week": 10,
+    "title": "Week 10: Perulangan dan Percabangan - Tarif Tiket Museum",
+    "course": "Algoritma Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "Buatlah program Go (Golang) untuk menentukan tarif tiket pengunjung museum dan menghitung total pendapatan dengan ketentuan:\r\n1. Menerima input jumlah pengunjung yang akan dihitung.\r\n2. Menggunakan for loop untuk meminta input usia tiap pengunjung secara berulang sesuai jumlah pengunjung.\r\n3. Menggunakan percabangan if, else if, dan else untuk menentukan tarif berdasarkan usia:\r\n   - 0–4 tahun: Gratis\r\n   - 5–17 tahun: Rp10.000\r\n   - 18–59 tahun: Rp20.000\r\n   - 60 tahun ke atas: Rp15.000\r\n4. Menampilkan tarif tiket masing-masing pengunjung.\r\n5. Menghitung dan menampilkan total biaya seluruh tiket.",
+    "deadline": "2026-11-27T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1795168645588_tlanh.png",
+    "createdAt": "2026-11-20T09:57:25.589Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-25",
+    "week": 6,
+    "title": "Week 6: Operasi DDL dan DML",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-05"
+    ],
+    "description": "1. Import database toko_online.sql (tidak perlu membuat database dari awal).\r\n2. Susun laporan berisi query hasil operasi DDL dan DML yang dijalankan.\r\n3. Sertakan bukti/tampilan data sebelum dan sesudah setiap query dijalankan.",
+    "deadline": "2026-11-30T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1795444462394_rv261.jpeg",
+    "createdAt": "2026-11-23T14:34:22.395Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-26",
+    "week": 11,
+    "title": "Week 11: Struktur Kontrol Percabangan Switch-Case",
+    "course": "Algoritma Pemrograman 1",
+    "prodi": "informatika",
+    "targetClasses": [
+      "IF-50-REG-04"
+    ],
+    "description": "1. Kasus 1: Perhitungan Biaya Pengiriman Paket - Implementasikan satu blok switch-case dalam func main() untuk menghitung biaya kirim berdasarkan input kode zona (string) dan berat paket (int). Aturan mencakup validasi berat paket (<= 0 kg), tarif flat/tambahan per kg untuk zona JKT/BDG/SBY dan DPS/MKS/MDN, serta penanganan error default untuk zona tidak valid.\r\n\r\n2. Kasus 2: Rekomendasi Perlengkapan Berdasarkan Kondisi Cuaca - Implementasikan satu blok switch-case dalam func main() untuk menentukan rekomendasi perlengkapan berdasarkan kondisi cuaca (string) dan persentase peluang hujan (int, 0-100%). Menangani kondisi cerah, berawan/mendung, hujan dengan ambang persentase tertentu, serta output default untuk kondisi/kombinasi di luar aturan.",
+    "deadline": "2026-12-03T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1795688471557_xjxbn.pdf",
+    "createdAt": "2026-11-26T10:21:11.557Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-27",
+    "week": 8,
+    "title": "Week 8: Relasi Database & Query JOIN (Perpustakaan)",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-05"
+    ],
+    "description": "1. Pastikan kembali kolom di dalam database menjadi seperti berikut, lalu berikan screenshot tabelnya:\r\n   - Tabel mahasiswa: id_mahasiswa (PK), nama_mahasiswa, alamat, no_telp, id_matakuliah (FK)\r\n   - Tabel matakuliah: id_matakuliah (PK), nama_matkul, id_dosen (FK)\r\n   - Tabel dosen: id_dosen (PK), nama_dosen, email\r\n2. Relasikan database dari nomor 1 sehingga setiap tabel menjadi saling berelasi. Screenshot tabel relasi dari fitur XAMPP (Designer)!\r\n3. Buatlah sebuah database perpustakaan sederhana dengan tabel anggota, meminjam, dan buku dengan syarat setiap tabel saling berelasi dan tambahkan datanya! Contoh:\r\n   - anggota: id_anggota (int, PK), nm_anggota (varchar 32), alamat (text), tgl_anggota (date), status_anggota (varchar 1)\r\n   - buku: kd_buku (int, PK), judul_buku (varchar 32), pengarang (varchar 32), jenis_buku (varchar 32), penerbit (varchar 32)\r\n   - meminjam: id_pinjam (int, PK), tgl_pinjam (date), jumlah_pinjam (int), tgl_kembali (date), id_anggota (int, FK), kd_buku (varchar 5, FK), kembali (int)\r\n   (*NB: Alamat diganti kota saja)\r\n4. Tampilkanlah nama anggota - buku yang dipinjam - tanggal pinjam, dengan menerapkan materi Join dari database perpustakaan di atas!\r\n5. Carilah sebuah data pada database perpustakaan yang dimana tabel anggota pada atribut Kota diawali dengan huruf S!\r\n6. Tampilkan daftar anggota yang tidak pernah meminjam buku.\r\n7. Temukan buku yang paling sering dipinjam.\r\n8. Tampilkan anggota yang pernah meminjam buku dengan jenis \"Novel\".\r\n9. Hitung total buku yang telah dipinjam berdasarkan kota anggota.",
+    "deadline": "2026-12-08T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1796124437871_03yaq.png",
+    "createdAt": "2026-12-01T11:27:17.875Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-28",
+    "week": 8,
+    "title": "Week 8: Pengelohan Hak Akses Pengguna (DCL) dan Kontrol Transaksi Data",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "Kerjakan soal sesuai dengan berkas lampiran praktikum yang tertera.",
+    "deadline": "2026-12-14T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1796178510979_1pfq0.pdf",
+    "createdAt": "2026-12-02T02:28:30.980Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-29",
+    "week": 9,
+    "title": "Week 9: Transaksi Konkuren, Locking, dan Penanganan Deadlock",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-02"
+    ],
+    "description": "Tugas Mandiri Week 9: Kerjakan soal sesuai dengan berkas lampiran praktikum yang tertera.",
+    "deadline": "2026-12-14T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1796178656203_k1ozx.pdf",
+    "createdAt": "2026-12-02T02:30:56.206Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-30",
+    "week": 7,
+    "title": "Week 7:  DDL, DML",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-01"
+    ],
+    "description": "Tugas Mandiri Week 7: Kerjakan soal sesuai dengan berkas lampiran praktikum yang tertera.",
+    "deadline": "2026-12-11T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1796199554979_864vi.pdf",
+    "createdAt": "2026-12-02T08:19:18.446Z",
+    "isGroupTask": true
+  },
+  {
+    "id": "week-31",
+    "week": 9,
+    "title": "Week 9: Simulasi Transaksi , Locking, dan Penanganan Deadlock",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-01"
+    ],
+    "description": "Tugas Mandiri Week 9: Kerjakan soal sesuai dengan berkas lampiran praktikum yang tertera.",
+    "deadline": "2026-12-14T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1796205646573_dbfuc.pdf",
+    "createdAt": "2026-12-02T10:00:52.930Z",
+    "isGroupTask": false
+  },
+  {
+    "id": "week-32",
+    "week": 9,
+    "title": "Week 9: Tugas Mandiri Praktikum",
+    "course": "Basis Data",
+    "prodi": "bisnis-digital",
+    "targetClasses": [
+      "05-05"
+    ],
+    "description": "Tugas Mandiri Week 9: Kerjakan soal sesuai dengan berkas lampiran praktikum yang tertera.\r\nfile sql bisa didownload melalui discord",
+    "deadline": "2026-12-06T16:59:00.000Z",
+    "attachmentUrl": "/uploads/questions/soal_1796305807541_7kew7.png",
+    "createdAt": "2026-12-03T13:50:07.542Z",
+    "isGroupTask": true
   }
 ]
