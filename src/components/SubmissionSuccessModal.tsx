@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckCircle, Clock, FilePdf, X } from "@phosphor-icons/react";
+import { CheckCircle, Clock, FileArchive, FilePdf, X } from "@phosphor-icons/react";
 
 interface SubmissionSuccessModalProps {
   isOpen: boolean;
@@ -14,6 +14,7 @@ interface SubmissionSuccessModalProps {
     isLate: boolean;
     daysLate: number;
     isResubmission?: boolean;
+    memberCount?: number;
   } | null;
 }
 
@@ -57,7 +58,9 @@ export const SubmissionSuccessModal: React.FC<SubmissionSuccessModalProps> = ({
               {data.isResubmission ? "Laporan Berhasil Diperbarui" : "Laporan Berhasil Dikumpulkan"}
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              {data.isResubmission
+              {data.memberCount && data.memberCount > 1
+                ? `Laporan kelompok tercatat untuk ${data.memberCount} anggota.`
+                : data.isResubmission
                 ? "Berkas laporan sebelumnya telah berhasil digantikan dengan berkas baru."
                 : "Tanggapan Anda telah dicatat dalam sistem praktikum."}
             </p>
@@ -99,7 +102,7 @@ export const SubmissionSuccessModal: React.FC<SubmissionSuccessModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 pt-1 text-slate-700">
-            <FilePdf size={18} className="text-rose-600 shrink-0" weight="fill" />
+            {data.fileName.toLowerCase().endsWith(".zip") ? <FileArchive size={18} className="text-amber-700 shrink-0" weight="fill" /> : <FilePdf size={18} className="text-rose-600 shrink-0" weight="fill" />}
             <span className="truncate flex-1 font-mono text-[11px]">{data.fileName}</span>
             <span className="text-slate-400 font-mono text-[10px]">{data.fileSize}</span>
           </div>

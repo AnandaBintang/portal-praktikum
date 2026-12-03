@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { X, BookOpen, UploadSimple, FloppyDisk } from "@phosphor-icons/react";
+import { X, BookOpen, UploadSimple, FloppyDisk, Users } from "@phosphor-icons/react";
 
 export interface AssignmentItem {
   id: string;
@@ -14,6 +14,7 @@ export interface AssignmentItem {
   totalSubmitted?: number;
   totalGraded?: number;
   totalStudents?: number;
+  isGroupTask?: boolean;
 }
 
 interface AssignmentModalProps {
@@ -44,6 +45,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
   const [isAnalyzingFile, setIsAnalyzingFile] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [isGroupTask, setIsGroupTask] = useState(false);
 
   const classesList = availableClasses && availableClasses.length > 0
     ? availableClasses
@@ -60,6 +62,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
           ? assignment.targetClasses
           : classesList
       );
+      setIsGroupTask(Boolean(assignment.isGroupTask));
       try {
         const d = new Date(assignment.deadline);
         const pad = (n: number) => String(n).padStart(2, "0");
@@ -74,6 +77,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       setDescription("");
       setSelectedProdi(currentProdi);
       setSelectedTargetClasses(classesList);
+      setIsGroupTask(false);
       const nextWeek = new Date();
       nextWeek.setDate(nextWeek.getDate() + 7);
       const pad = (n: number) => String(n).padStart(2, "0");
@@ -148,6 +152,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
       formData.append("targetClasses", JSON.stringify(selectedTargetClasses));
       formData.append("description", description);
       formData.append("deadline", new Date(deadline).toISOString());
+      formData.append("isGroupTask", String(isGroupTask));
       if (file) {
         formData.append("attachment", file);
       }
@@ -305,6 +310,25 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               Pengumpulan melebihi batas waktu akan otomatis dikenakan penalti -5 poin per hari.
             </p>
           </div>
+
+          {/* Mode Pengumpulan: Individu / Kelompok */}
+          <label className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer hover:border-slate-300 transition-colors select-none">
+            <input
+              type="checkbox"
+              checked={isGroupTask}
+              onChange={(e) => setIsGroupTask(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-[#8a0b26] focus:ring-[#8a0b26] cursor-pointer"
+            />
+            <span className="flex items-start gap-2">
+              <Users size={18} weight="bold" className="text-[#8a0b26] shrink-0 mt-0.5" />
+              <span>
+                <span className="block text-xs font-bold text-slate-900">Tugas Kelompok</span>
+                <span className="block text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                  Satu perwakilan upload untuk min 2 anggota sekelas. Satu nilai berlaku untuk semua anggota.
+                </span>
+              </span>
+            </span>
+          </label>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">

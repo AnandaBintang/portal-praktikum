@@ -94,6 +94,7 @@ async function run() {
       if (r.description !== (a.description || "")) fail(`assignment description ${a.id}`);
       if (ndt(r.deadline) !== ndt(a.deadline)) fail(`assignment deadline ${a.id}`);
       if (r.attachment_url !== (a.attachmentUrl || "")) fail(`assignment attachment ${a.id}`);
+      if (Number(r.is_group_task) !== (a.isGroupTask ? 1 : 0)) fail(`assignment isGroupTask ${a.id}`);
     }
     console.log(`OK assignments detail: ${js.length}`);
   }
@@ -147,6 +148,11 @@ async function run() {
       if (ndt(r.previous_submitted_at) !== ndt(s.previousSubmittedAt)) fail(`sub ${s.id} prevSubmittedAt`);
       eq(r.previous_file_name, s.previousFileName || "", "prevFileName");
       if (Number(r.resubmission_count) !== Number(s.resubmissionCount || 0)) fail(`sub ${s.id} resubCount`);
+      eq(r.group_id, s.groupId || null, "groupId");
+      const gmDb = r.group_members ? stable(typeof r.group_members === "string" ? JSON.parse(r.group_members) : r.group_members) : null;
+      const gmJs = s.groupMembers ? stable(s.groupMembers) : null;
+      if (gmDb !== gmJs) fail(`sub ${s.id} groupMembers`);
+      if (Number(r.is_group_leader) !== (s.isGroupLeader ? 1 : 0)) fail(`sub ${s.id} isGroupLeader`);
       checked++;
     }
     // orphan check: submission di mysql tapi tidak di json

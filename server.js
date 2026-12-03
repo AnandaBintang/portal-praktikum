@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
 import { fileURLToPath } from "node:url";
-import { calculateLatePenalty, applyQuizBonus, validateQuizBonusInput } from "./server/gradingLogic.js";
+import { calculateLatePenalty, applyQuizBonus, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import {
@@ -86,11 +86,8 @@ const uploadSubmission = multer({
   storage: submissionStorage,
   limits: { fileSize: 25 * 1024 * 1024 }, // 25MB limit
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype === "application/pdf" || file.originalname.toLowerCase().endsWith(".pdf")) {
-      cb(null, true);
-    } else {
-      cb(new Error("Format berkas harus berupa dokumen PDF!"));
-    }
+    if (isAllowedSubmissionFile(file)) cb(null, true);
+    else cb(new Error("Format berkas harus berupa PDF atau ZIP!"));
   },
 });
 
@@ -405,7 +402,7 @@ app.post("/api/assignments/generate-details", uploadQuestion.single("attachment"
 });
 
 app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, res) => {
-  const { title, course, description, deadline, week, prodi, targetClasses } = req.body;
+  const { title, course, description, deadline, week, prodi, targetClasses, isGroupTask } = req.body;
 
   if (!deadline) {
     return res.status(400).json({ success: false, message: "Batas waktu deadline wajib diisi!" });
@@ -465,6 +462,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
     deadline: new Date(deadline).toISOString(),
     attachmentUrl,
     createdAt: new Date().toISOString(),
+    isGroupTask: isGroupTask === true || isGroupTask === "true",
   };
 
   assignments.push(newAssignment);
@@ -481,7 +479,7 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
     return res.status(404).json({ success: false, message: "Tugas tidak ditemukan!" });
   }
 
-  const { title, course, description, deadline, week, prodi, targetClasses } = req.body;
+  const { title, course, description, deadline, week, prodi, targetClasses, isGroupTask } = req.body;
   const current = assignments[index];
   const weekNum = week ? parseInt(week, 10) : current.week;
 
@@ -528,6 +526,9 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
     deadline: deadline ? new Date(deadline).toISOString() : current.deadline,
     week: weekNum,
     attachmentUrl,
+    isGroupTask: isGroupTask !== undefined
+      ? (isGroupTask === true || isGroupTask === "true")
+      : (current.isGroupTask || false),
   };
 
   writeJson("assignments.json", assignments);
@@ -661,12 +662,12 @@ app.get("/api/submissions", (req, res) => {
 // Student Submission Endpoint (Public)
 app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res) => {
   try {
-    const { assignmentId, studentNim } = req.body;
+    const { assignmentId, studentNim, groupMemberNims } = req.body;
 
     if (!assignmentId || !studentNim || !req.file) {
       return res.status(400).json({
         success: false,
-        message: "Assignment, identitas Mahasiswa, dan berkas PDF wajib disertakan!",
+        message: "Tugas, identitas mahasiswa, dan berkas PDF atau ZIP wajib disertakan!",
       });
     }
 
@@ -682,6 +683,35 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       return res.status(404).json({ success: false, message: "Mahasiswa tidak terdaftar!" });
     }
 
+    // Parse anggota kelompok (JSON string array NIM tambahan di luar perwakilan)
+    let memberNims = [];
+    if (groupMemberNims) {
+      try {
+        const parsed = typeof groupMemberNims === "string" ? JSON.parse(groupMemberNims) : groupMemberNims;
+        memberNims = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        memberNims = [];
+      }
+    }
+
+    // Tugas personal tapi dikirim anggota -> tolak
+    if (!asg.isGroupTask && memberNims.length > 0) {
+      return res.status(400).json({ success: false, message: "Tugas ini bukan tugas kelompok." });
+    }
+
+    // Tugas kelompok wajib ada anggota
+    let groupMembers = null; // array NIM final (ketua duluan)
+    if (asg.isGroupTask) {
+      const check = validateGroupMembers(
+        { assignmentId, leaderNim: student.nim, memberNims, isGroupTask: true },
+        students
+      );
+      if (!check.ok) {
+        return res.status(400).json({ success: false, message: check.message });
+      }
+      groupMembers = check.members;
+    }
+
     const submittedAt = new Date().toISOString();
     const penalty = calculateLatePenalty(submittedAt, asg.deadline);
 
@@ -692,93 +722,125 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     const uploadedFilePath = path.join(SUBMISSIONS_DIR, req.file.filename);
     const publicFilePath = `/uploads/submissions/${req.file.filename}`;
 
-    // Extract text from PDF in background / immediately
+    // Extract report text only from PDFs; ZIP source archives are reviewed manually.
     let pdfText = "";
-    try {
-      pdfText = await extractTextFromPdf(uploadedFilePath);
-    } catch (e) {
-      console.error("Text extract failed:", e.message);
+    if (req.file.originalname.toLowerCase().endsWith(".pdf")) {
+      try {
+        pdfText = await extractTextFromPdf(uploadedFilePath);
+      } catch (e) {
+        console.error("Text extract failed:", e.message);
+      }
     }
 
-    // Trigger AI Auto-grading evaluation
-    const gradeResult = await gradeSubmissionWithAi(
-      asg,
-      student,
-      pdfText || "Laporan praktikum format PDF.",
-      penalty.penaltyPoints
-    );
+    // Trigger AI evaluation only for readable PDF reports.
+    const gradeResult = req.file.originalname.toLowerCase().endsWith(".pdf")
+      ? await gradeSubmissionWithAi(
+          asg,
+          student,
+          pdfText || "Laporan praktikum format PDF.",
+          penalty.penaltyPoints
+        )
+      : { rawScore: 0, finalScore: 0, feedback: "Arsip ZIP diterima. Pemeriksaan kode dilakukan manual." };
 
-    // Check if student already submitted this assignment: overwrite or update
-    const existingIndex = submissions.findIndex(
-      (s) => s.assignmentId === assignmentId && s.studentNim === studentNim
-    );
+    // GroupId: pakai yang lama jika ketua resubmit grup yang sama
+    let groupId = null;
+    let groupSnapshot = null;
+    if (groupMembers) {
+      const leaderPrev = submissions.find(
+        (s) => s.assignmentId === assignmentId && s.studentNim === student.nim && s.groupId
+      );
+      groupId = leaderPrev?.groupId || `grp-${Date.now()}`;
+      groupSnapshot = groupMembers.map((nim) => {
+        const std = students.find((s) => s.nim === nim);
+        return { nim, name: std ? std.name : nim };
+      });
+    }
 
-    const isResubmission = existingIndex !== -1;
-    let previousSubmissionInfo = null;
+    const targets = groupMembers
+      ? groupMembers.map((nim) => students.find((s) => s.nim === nim)).filter(Boolean)
+      : [student];
 
-    if (isResubmission) {
-      const prev = submissions[existingIndex];
-      previousSubmissionInfo = {
-        previousSubmittedAt: prev.submittedAt,
-        previousFileName: prev.fileName,
+    const touchedIds = [];
+    let anyResubmission = false;
+
+    for (const member of targets) {
+      // Check if member already submitted this assignment: overwrite or update
+      const existingIndex = submissions.findIndex(
+        (s) => s.assignmentId === assignmentId && s.studentNim === member.nim
+      );
+
+      const isResubmission = existingIndex !== -1;
+      if (isResubmission) anyResubmission = true;
+      let previousSubmissionInfo = null;
+
+      if (isResubmission) {
+        const prev = submissions[existingIndex];
+        previousSubmissionInfo = {
+          previousSubmittedAt: prev.submittedAt,
+          previousFileName: prev.fileName,
+        };
+      }
+
+      const submissionData = {
+        id: isResubmission ? submissions[existingIndex].id : (member.nim === student.nim ? subId : `sub-${Date.now()}-${member.nim}`),
+        assignmentId,
+        prodi: req.body.prodi || "informatika",
+        studentNim: member.nim,
+        studentName: member.name,
+        studentClass: member.class,
+        submittedAt,
+        fileName: req.file.originalname,
+        filePath: publicFilePath,
+        fileSize: fileSizeFormatted,
+        isLate: penalty.isLate,
+        daysLate: penalty.daysLate,
+        penaltyPoints: penalty.penaltyPoints,
+        rawScore: gradeResult.rawScore,
+        draftScore: req.file.originalname.toLowerCase().endsWith(".pdf") ? gradeResult.finalScore : null,
+        rubricScores: gradeResult.rubricScores || undefined,
+        finalScore: null,
+        isValidated: false,
+        feedback: gradeResult.feedback,
+        isAiIndicated: Boolean(gradeResult.isAiIndicated),
+        aiIndicatedReason: gradeResult.aiIndicatedReason || "",
+        status: "PENDING_REVIEW",
+        gradedAt: null,
+        gradedBy: "Draf Rekomendasi Sistem",
+        extractedSnippet: (pdfText || "").slice(0, 500),
+        isResubmission,
+        resubmittedAt: isResubmission ? submittedAt : undefined,
+        previousSubmittedAt: previousSubmissionInfo?.previousSubmittedAt,
+        previousFileName: previousSubmissionInfo?.previousFileName,
+        resubmissionCount: isResubmission
+          ? (submissions[existingIndex].resubmissionCount || 0) + 1
+          : 0,
+        groupId: groupId || undefined,
+        groupMembers: groupSnapshot || undefined,
+        isGroupLeader: groupId ? member.nim === student.nim : undefined,
       };
-    }
 
-    const submissionData = {
-      id: isResubmission ? submissions[existingIndex].id : subId,
-      assignmentId,
-      prodi: req.body.prodi || "informatika",
-      studentNim: student.nim,
-      studentName: student.name,
-      studentClass: student.class,
-      submittedAt,
-      fileName: req.file.originalname,
-      filePath: publicFilePath,
-      fileSize: fileSizeFormatted,
-      isLate: penalty.isLate,
-      daysLate: penalty.daysLate,
-      penaltyPoints: penalty.penaltyPoints,
-      rawScore: gradeResult.rawScore,
-      draftScore: gradeResult.finalScore,
-      rubricScores: gradeResult.rubricScores || undefined,
-      finalScore: null,
-      isValidated: false,
-      feedback: gradeResult.feedback,
-      isAiIndicated: Boolean(gradeResult.isAiIndicated),
-      aiIndicatedReason: gradeResult.aiIndicatedReason || "",
-      status: "PENDING_REVIEW",
-      gradedAt: null,
-      gradedBy: "Draf Rekomendasi Sistem",
-      extractedSnippet: (pdfText || "").slice(0, 500),
-      isResubmission,
-      resubmittedAt: isResubmission ? submittedAt : undefined,
-      previousSubmittedAt: previousSubmissionInfo?.previousSubmittedAt,
-      previousFileName: previousSubmissionInfo?.previousFileName,
-      resubmissionCount: isResubmission
-        ? (submissions[existingIndex].resubmissionCount || 0) + 1
-        : 0,
-    };
-
-    if (isResubmission) {
-      submissions[existingIndex] = { ...submissions[existingIndex], ...submissionData };
-    } else {
-      submissions.push(submissionData);
+      if (isResubmission) {
+        submissions[existingIndex] = { ...submissions[existingIndex], ...submissionData };
+        touchedIds.push(submissions[existingIndex].id);
+      } else {
+        submissions.push(submissionData);
+        touchedIds.push(submissionData.id);
+      }
     }
 
     // Jika bonus quiz sudah dicatat sebelum mahasiswa upload,
-    // terapkan bonus ke submission yang baru masuk.
-    const savedIdx = isResubmission
-      ? existingIndex
-      : submissions.findIndex((s) => s.id === submissionData.id);
-    if (savedIdx !== -1) {
+    // terapkan bonus ke submission yang baru masuk (per anggota).
+    for (const tid of touchedIds) {
+      const savedIdx = submissions.findIndex((s) => s.id === tid);
+      if (savedIdx === -1) continue;
       const quizRecords = readJson("quiz-bonus.json", []);
-      const rank = findQuizRank(quizRecords, assignmentId, student.class, student.nim);
+      const rank = findQuizRank(quizRecords, assignmentId, submissions[savedIdx].studentClass, submissions[savedIdx].studentNim);
       if (rank >= 1) {
         // Nilai dasar = draf sistem dari penilaian berkas yang baru diupload.
         // withQuizBonusApplied menghitung dari finalScore, jadi set dulu
         // finalScore sementara ke draf agar bonus dihitung dari draf baru.
         const rec = quizRecords.find(
-          (r) => r.assignmentId === assignmentId && r.studentClass === student.class
+          (r) => r.assignmentId === assignmentId && r.studentClass === submissions[savedIdx].studentClass
         );
         const bonusBy = rec?.createdBy || submissions[savedIdx].quizBonusBy || "Pengajar";
         const draftBase = submissions[savedIdx].draftScore ?? gradeResult.finalScore ?? 0;
@@ -803,18 +865,22 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     // Respond to student cleanly WITHOUT exposing autograding score
     res.json({
       success: true,
-      isResubmission,
-      message: isResubmission
+      isResubmission: anyResubmission,
+      groupId: groupId || undefined,
+      memberCount: targets.length,
+      message: groupId
+        ? `Laporan kelompok berhasil dikumpulkan untuk ${targets.length} anggota.`
+        : anyResubmission
         ? "Pengumpulan ulang berhasil! Berkas laporan Anda sebelumnya telah diperbarui."
         : "Laporan praktikum berhasil dikumpulkan dan tersimpan aman di sistem.",
       submission: {
-        id: submissionData.id,
+        id: subId,
         submittedAt,
         fileName: req.file.originalname,
         fileSize: fileSizeFormatted,
         isLate: penalty.isLate,
         daysLate: penalty.daysLate,
-        isResubmission,
+        isResubmission: anyResubmission,
       },
     });
   } catch (err) {
@@ -866,8 +932,42 @@ app.put("/api/submissions/:id/grade", (req, res) => {
     );
   }
 
+  // Propagasi nilai grup: semua anggota dengan groupId sama dapat nilai identik,
+  // lalu bonus quiz diterapkan ulang per anggota (rank tiap NIM bisa beda).
+  let groupPropagated = 0;
+  if (target.groupId) {
+    const base = submissions[index];
+    for (let i = 0; i < submissions.length; i++) {
+      const s = submissions[i];
+      if (s.id === base.id) continue;
+      if (s.assignmentId !== base.assignmentId || s.groupId !== base.groupId) continue;
+      submissions[i] = {
+        ...s,
+        finalScore: base.finalScore,
+        isValidated: true,
+        rubricScores: base.rubricScores,
+        feedback: base.feedback,
+        isAiIndicated: base.isAiIndicated,
+        aiIndicatedReason: base.aiIndicatedReason,
+        gradedBy: base.gradedBy,
+        gradedAt: base.gradedAt,
+        status: "VALIDATED",
+        groupMembers: base.groupMembers,
+      };
+      const r2 = findQuizRank(quizRecords, s.assignmentId, s.studentClass, s.studentNim);
+      if (r2 > 0) {
+        submissions[i] = withQuizBonusApplied(
+          { ...submissions[i], finalScore: base.finalScore, feedback: submissions[i].feedback },
+          r2,
+          submissions[i].quizBonusBy || grader
+        );
+      }
+      groupPropagated++;
+    }
+  }
+
   writeJson("submissions.json", submissions);
-  res.json({ success: true, data: submissions[index] });
+  res.json({ success: true, data: submissions[index], groupPropagated });
 });
 
 // ── REKAP CSV EXPORT ──

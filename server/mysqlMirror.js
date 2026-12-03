@@ -32,15 +32,17 @@ async function mirrorAssignments(rows) {
   const pool = getPool();
   for (const a of rows) {
     await pool.execute(
-      `INSERT INTO assignments (id, week, title, course, prodi, target_classes, description, deadline, attachment_url, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO assignments (id, week, title, course, prodi, target_classes, description, deadline, attachment_url, created_at, is_group_task)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)
        ON DUPLICATE KEY UPDATE week=VALUES(week), title=VALUES(title), course=VALUES(course),
          prodi=VALUES(prodi), target_classes=VALUES(target_classes), description=VALUES(description),
-         deadline=VALUES(deadline), attachment_url=VALUES(attachment_url), created_at=VALUES(created_at)`,
+         deadline=VALUES(deadline), attachment_url=VALUES(attachment_url), created_at=VALUES(created_at),
+         is_group_task=VALUES(is_group_task)`,
       [
         str(a.id), Number(a.week) || 1, str(a.title), str(a.course),
         str(a.prodi || "informatika"), jstr(a.targetClasses), str(a.description),
         dt(a.deadline), str(a.attachmentUrl || ""), dt(a.createdAt),
+        a.isGroupTask ? 1 : 0,
       ]
     );
   }
@@ -71,8 +73,9 @@ async function mirrorSubmissions(rows) {
          raw_score, draft_score, final_score, rubric_scores, feedback, is_ai_indicated,
          ai_indicated_reason, status, graded_at, graded_by, extracted_snippet, is_validated,
          is_resubmission, resubmitted_at, previous_submitted_at, previous_file_name,
-         resubmission_count, quiz_rank, quiz_bonus, quiz_bonus_by, quiz_bonus_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         resubmission_count, quiz_rank, quiz_bonus, quiz_bonus_by, quiz_bonus_at,
+         group_id, group_members, is_group_leader)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON DUPLICATE KEY UPDATE assignment_id=VALUES(assignment_id), student_nim=VALUES(student_nim),
          student_name=VALUES(student_name), student_class=VALUES(student_class), prodi=VALUES(prodi),
          submitted_at=VALUES(submitted_at), file_name=VALUES(file_name), file_path=VALUES(file_path),
@@ -85,7 +88,8 @@ async function mirrorSubmissions(rows) {
          is_resubmission=VALUES(is_resubmission), resubmitted_at=VALUES(resubmitted_at),
          previous_submitted_at=VALUES(previous_submitted_at), previous_file_name=VALUES(previous_file_name),
          resubmission_count=VALUES(resubmission_count), quiz_rank=VALUES(quiz_rank),
-         quiz_bonus=VALUES(quiz_bonus), quiz_bonus_by=VALUES(quiz_bonus_by), quiz_bonus_at=VALUES(quiz_bonus_at)`,
+         quiz_bonus=VALUES(quiz_bonus), quiz_bonus_by=VALUES(quiz_bonus_by), quiz_bonus_at=VALUES(quiz_bonus_at),
+         group_id=VALUES(group_id), group_members=VALUES(group_members), is_group_leader=VALUES(is_group_leader)`,
       [
         str(s.id), str(s.assignmentId), str(s.studentNim), str(s.studentName),
         str(s.studentClass), str(s.prodi || "informatika"), dt(s.submittedAt),
@@ -99,6 +103,7 @@ async function mirrorSubmissions(rows) {
         Number(s.resubmissionCount) || 0,
         s.quizRank ?? null, s.quizBonus ?? null,
         s.quizBonusBy ?? null, dt(s.quizBonusAt),
+        s.groupId ?? null, jstr(s.groupMembers), s.isGroupLeader ? 1 : 0,
       ]
     );
   }

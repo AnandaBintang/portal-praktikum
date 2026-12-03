@@ -2,6 +2,13 @@
  * Business logic for grading calculations, penalties, and AI prompt building.
  */
 
+export function isAllowedSubmissionFile(file) {
+  const name = String(file?.originalname || "").toLowerCase();
+  const mime = String(file?.mimetype || "").toLowerCase();
+  return (name.endsWith(".pdf") && ["application/pdf", "application/octet-stream"].includes(mime)) ||
+    (name.endsWith(".zip") && ["application/zip", "application/x-zip-compressed", "application/octet-stream"].includes(mime));
+}
+
 export function calculateLatePenalty(submittedAtISO, deadlineISO) {
   const subDate = new Date(submittedAtISO);
   const deadDate = new Date(deadlineISO);
@@ -159,6 +166,45 @@ export function validateQuizBonusInput(input, students) {
   }
 
   return { ok: true };
+}
+
+/**
+ * Validasi anggota kelompok (min 2 orang total, satu kelas, tugas grup).
+ * leaderNim = perwakilan pengupload. memberNims = NIM tambahan di luar ketua.
+ * Ketua yang ikut terpilih di anggota dikeluarkan otomatis (bukan error).
+ */
+export function validateGroupMembers(input, students) {
+  const assignmentId = String(input?.assignmentId || "").trim();
+  const leaderNim = String(input?.leaderNim || "").trim();
+  if (!assignmentId) return { ok: false, message: "Tugas pekanan wajib dipilih." };
+  if (!leaderNim) return { ok: false, message: "Perwakilan kelompok wajib dipilih." };
+  if (!input?.isGroupTask) {
+    return { ok: false, message: "Tugas ini bukan tugas kelompok." };
+  }
+
+  const leader = (students || []).find((s) => String(s.nim).trim() === leaderNim);
+  if (!leader) return { ok: false, message: `NIM ${leaderNim} tidak terdaftar sebagai mahasiswa.` };
+  const leaderClass = String(leader.class).trim();
+
+  const seen = new Set([leaderNim]);
+  const members = [leaderNim];
+  for (const raw of input?.memberNims || []) {
+    const nim = String(raw || "").trim();
+    if (!nim || seen.has(nim)) continue;
+    const std = (students || []).find((s) => String(s.nim).trim() === nim);
+    if (!std) return { ok: false, message: `NIM ${nim} tidak terdaftar sebagai mahasiswa.` };
+    if (String(std.class).trim() !== leaderClass) {
+      return { ok: false, message: `NIM ${nim} bukan mahasiswa kelas ${leaderClass}.` };
+    }
+    seen.add(nim);
+    members.push(nim);
+  }
+
+  if (members.length < 2) {
+    return { ok: false, message: "Kelompok minimal 2 orang (ketua + 1 anggota)." };
+  }
+
+  return { ok: true, members };
 }
 
 /**

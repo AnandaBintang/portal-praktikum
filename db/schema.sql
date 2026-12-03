@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS assignments (
   deadline DATETIME NULL,
   attachment_url VARCHAR(500) NOT NULL DEFAULT '',
   created_at DATETIME NULL,
+  is_group_task TINYINT(1) NOT NULL DEFAULT 0,
   INDEX idx_assignments_prodi (prodi)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -57,10 +58,14 @@ CREATE TABLE IF NOT EXISTS submissions (
   quiz_bonus INT NULL,
   quiz_bonus_by VARCHAR(255) NULL,
   quiz_bonus_at DATETIME NULL,
+  group_id VARCHAR(64) NULL,
+  group_members JSON NULL,
+  is_group_leader TINYINT(1) NOT NULL DEFAULT 0,
   INDEX idx_sub_asg (assignment_id),
   INDEX idx_sub_nim (student_nim),
   INDEX idx_sub_asg_nim (assignment_id, student_nim),
   INDEX idx_sub_class (student_class),
+  INDEX idx_sub_group (group_id),
   CONSTRAINT fk_sub_asg FOREIGN KEY (assignment_id)
     REFERENCES assignments (id) ON UPDATE CASCADE,
   CONSTRAINT fk_sub_student FOREIGN KEY (student_nim)

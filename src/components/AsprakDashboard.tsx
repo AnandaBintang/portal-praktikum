@@ -5,6 +5,7 @@ import {
   Clock,
   WarningCircle,
   FilePdf,
+  FileArchive,
   Plus,
   Users,
   DownloadSimple,
@@ -136,7 +137,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   // Search & Status filters
   const [filterStatus, setFilterStatus] = useState<
-    "ALL" | "PENDING_REVIEW" | "VALIDATED" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED" | "QUIZ_BONUS"
+    "ALL" | "PENDING_REVIEW" | "VALIDATED" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED" | "QUIZ_BONUS" | "GROUP"
   >("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
@@ -165,6 +166,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       else if (filterStatus === "LATE") matchStatus = row.isLate;
       else if (filterStatus === "AI_INDICATED") matchStatus = Boolean(row.submission?.isAiIndicated);
       else if (filterStatus === "QUIZ_BONUS") matchStatus = Boolean(row.submission?.quizRank);
+      else if (filterStatus === "GROUP") matchStatus = Boolean(row.submission?.groupId);
 
       return matchQuery && matchStatus;
     });
@@ -178,6 +180,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const totalValidated = monitoringRows.filter((r) => r.submission?.isValidated).length;
   const totalPendingReview = monitoringRows.filter((r) => r.submission && !r.submission.isValidated).length;
   const totalAiIndicated = monitoringRows.filter((r) => r.submission?.isAiIndicated).length;
+  const totalGroup = monitoringRows.filter((r) => r.submission?.groupId).length;
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
 
   return (
@@ -483,6 +486,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               <option value="LATE">Terlambat ({totalLate})</option>
               <option value="AI_INDICATED">AI Indicated ({totalAiIndicated})</option>
               <option value="QUIZ_BONUS">Bonus Quiz ({totalQuizBonus})</option>
+              <option value="GROUP">Kelompok ({totalGroup})</option>
             </select>
           </div>
         </div>
@@ -573,6 +577,18 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                                 </span>
                               </span>
                             ) : null}
+
+                            {sub?.groupId ? (
+                              <span
+                                className="px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-300 text-[10px] font-mono font-bold flex items-center gap-1"
+                                title={`Kelompok: ${(sub.groupMembers || []).map((m: { nim: string; name: string }) => `${m.nim} ${m.name}`).join(", ")}`}
+                              >
+                                <Users size={11} weight="fill" />
+                                <span>
+                                  {sub.isGroupLeader ? "Ketua Kelompok" : "Anggota Kelompok"} ({(sub.groupMembers || []).length || "?"})
+                                </span>
+                              </span>
+                            ) : null}
                           </div>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-mono">
@@ -603,7 +619,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             className="inline-flex items-center gap-1 text-[#8a0b26] hover:underline font-mono text-[11px] truncate max-w-[140px]"
                             title={sub.fileName}
                           >
-                            <FilePdf size={15} className="text-rose-600 shrink-0" weight="fill" />
+                            {sub.fileName.toLowerCase().endsWith(".zip") ? <FileArchive size={15} className="text-amber-700 shrink-0" weight="fill" /> : <FilePdf size={15} className="text-rose-600 shrink-0" weight="fill" />}
                             <span className="truncate">{sub.fileName}</span>
                           </a>
                         ) : sub?.quizRank === 1 ? (

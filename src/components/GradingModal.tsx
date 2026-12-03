@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import {
   X,
   FilePdf,
+  FileArchive,
   FloppyDisk,
   ArrowSquareOut,
   User,
@@ -45,6 +46,9 @@ export interface SubmissionItem {
   quizBonus?: number;
   quizBonusBy?: string;
   quizBonusAt?: string;
+  groupId?: string;
+  groupMembers?: { nim: string; name: string }[];
+  isGroupLeader?: boolean;
 }
 
 interface GradingModalProps {
@@ -261,14 +265,14 @@ export const GradingModal: React.FC<GradingModalProps> = ({
           </div>
 
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-            <span className="text-[10px] text-slate-500 font-mono uppercase block">Berkas Laporan PDF</span>
+            <span className="text-[10px] text-slate-500 font-mono uppercase block">Berkas Pengumpulan</span>
             <a
               href={submission.filePath}
               target="_blank"
               rel="noreferrer"
               className="text-[#8a0b26] hover:underline flex items-center gap-1 truncate font-mono text-[11px]"
             >
-              <FilePdf size={14} className="shrink-0 text-rose-600" weight="fill" />
+              {submission.fileName.toLowerCase().endsWith(".zip") ? <FileArchive size={14} className="text-amber-700 shrink-0" weight="fill" /> : <FilePdf size={14} className="shrink-0 text-rose-600" weight="fill" />}
               <span className="truncate">{submission.fileName}</span>
               <ArrowSquareOut size={12} className="shrink-0" />
             </a>
@@ -641,6 +645,27 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 Tervalidasi otomatis oleh {submission.quizBonusBy || "Pengajar"}. Nilai tersimpan
                 akan dihitung ulang dengan bonus ini.
               </p>
+            </div>
+          ) : null}
+
+          {/* Group Banner */}
+          {submission.groupId && submission.groupMembers && submission.groupMembers.length > 0 ? (
+            <div className="p-3 rounded-xl bg-sky-50 border border-sky-300 text-sky-950 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full bg-sky-600 text-white font-mono font-bold text-[10px] tracking-wide">
+                  TUGAS KELOMPOK
+                </span>
+                <span className="font-semibold text-xs text-sky-900">
+                  Nilai yang disimpan berlaku untuk {submission.groupMembers.length} anggota
+                </span>
+              </div>
+              <div className="pl-1 space-y-0.5">
+                {submission.groupMembers.map((m) => (
+                  <p key={m.nim} className="text-[11px] text-sky-800 font-mono">
+                    {m.nim} - {m.name}{m.nim === submission.studentNim ? " (ketua, pengupload)" : ""}
+                  </p>
+                ))}
+              </div>
             </div>
           ) : null}
 

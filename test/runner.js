@@ -10,6 +10,8 @@ import {
   getInformatikaClassification,
   applyQuizBonus,
   validateQuizBonusInput,
+  validateGroupMembers,
+  isAllowedSubmissionFile,
 } from "../server/gradingLogic.js";
 import {
   authenticateUser,
@@ -20,6 +22,17 @@ import {
 } from "../server/authLogic.js";
 
 console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
+
+// Submission uploads accept PDF and ZIP, while rejecting unrelated or mismatched files.
+{
+  assert.strictEqual(isAllowedSubmissionFile({ originalname: "laporan.pdf", mimetype: "application/pdf" }), true);
+  assert.strictEqual(isAllowedSubmissionFile({ originalname: "kode.zip", mimetype: "application/zip" }), true);
+  assert.strictEqual(isAllowedSubmissionFile({ originalname: "kode.zip", mimetype: "application/octet-stream" }), true);
+  assert.strictEqual(isAllowedSubmissionFile({ originalname: "kode.pdf", mimetype: "application/zip" }), false);
+  assert.strictEqual(isAllowedSubmissionFile({ originalname: "kode.exe", mimetype: "application/octet-stream" }), false);
+  assert.strictEqual(isAllowedSubmissionFile(null), false);
+  assert.strictEqual(isAllowedSubmissionFile({ originalname: "laporan.pdf.exe", mimetype: "application/pdf" }), false);
+}
 
 // Test 1: On-time submission penalty is 0
 {
@@ -376,6 +389,41 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   // Rank boleh dikosongkan sebagian
   const partial = { ...base, rank3Nim: "" };
   assert.deepStrictEqual(validateQuizBonusInput(partial, students), { ok: true });
+}
+
+// Test 16: Group members validation (min 2 orang, sekelas, tugas grup)
+{
+  const students = [
+    { nim: "108112500013", name: "BRYKSON LUMBAN RAJA", class: "05-01" },
+    { nim: "108112500014", name: "ANGGOTA SATU", class: "05-01" },
+    { nim: "108112500015", name: "ANGGOTA DUA", class: "05-01" },
+    { nim: "108112500079", name: "LUAR KELAS", class: "05-02" },
+  ];
+  const base = {
+    assignmentId: "week-05",
+    leaderNim: "108112500013",
+    memberNims: ["108112500014", "108112500015"],
+    isGroupTask: true,
+  };
+  const ok = validateGroupMembers(base, students);
+  assert.strictEqual(ok.ok, true);
+  assert.deepStrictEqual(ok.members, ["108112500013", "108112500014", "108112500015"]);
+
+  // Ketua ikut terpilih di anggota -> dikeluarkan otomatis, tetap valid
+  const dupLeader = { ...base, memberNims: ["108112500013", "108112500014"] };
+  assert.deepStrictEqual(validateGroupMembers(dupLeader, students).members, ["108112500013", "108112500014"]);
+
+  // Kurang dari 2 orang
+  assert.strictEqual(validateGroupMembers({ ...base, memberNims: [] }, students).ok, false);
+
+  // NIM tidak terdaftar
+  assert.strictEqual(validateGroupMembers({ ...base, memberNims: ["999"] }, students).ok, false);
+
+  // Anggota beda kelas
+  assert.strictEqual(validateGroupMembers({ ...base, memberNims: ["108112500079"] }, students).ok, false);
+
+  // Tugas personal tapi kirim anggota
+  assert.strictEqual(validateGroupMembers({ ...base, isGroupTask: false }, students).ok, false);
 }
 
 console.log("All unit tests passed successfully!");

@@ -15,6 +15,7 @@ import {
   Trophy,
 } from "@phosphor-icons/react";
 import { StudentSelect, Student } from "./components/StudentSelect";
+import { GroupMemberSelect } from "./components/GroupMemberSelect";
 import { AssignmentSelect } from "./components/AssignmentSelect";
 import { SubmissionSuccessModal } from "./components/SubmissionSuccessModal";
 import { ResubmitConfirmModal } from "./components/ResubmitConfirmModal";
@@ -79,6 +80,7 @@ export default function App() {
     return "";
   });
   const [selectedNim, setSelectedNim] = useState<string>("");
+  const [selectedGroupNims, setSelectedGroupNims] = useState<string[]>([]);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -133,6 +135,7 @@ export default function App() {
         setSelectedClass("");
       }
       setSelectedNim("");
+      setSelectedGroupNims([]);
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -143,6 +146,7 @@ export default function App() {
     const cfg = PRODI_CONFIGS[prodi];
     setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
     setSelectedNim("");
+    setSelectedGroupNims([]);
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", `/${prodi}`);
     }
@@ -152,6 +156,7 @@ export default function App() {
     setCurrentProdi(null);
     setSelectedClass("");
     setSelectedNim("");
+    setSelectedGroupNims([]);
     if (typeof window !== "undefined") {
       window.history.pushState(null, "", "/");
     }
@@ -235,6 +240,9 @@ export default function App() {
         "studentClass",
         selectedClass || selectedStudent?.class || prodiConfig?.defaultClass || ""
       );
+      if (currentActiveAssignment?.isGroupTask && selectedGroupNims.length > 0) {
+        formData.append("groupMemberNims", JSON.stringify(selectedGroupNims));
+      }
 
       const res = await fetch("/api/submissions", {
         method: "POST",
@@ -254,11 +262,13 @@ export default function App() {
           isLate: data.submission.isLate,
           daysLate: data.submission.daysLate,
           isResubmission: Boolean(data.isResubmission),
+          memberCount: data.memberCount,
         });
 
         // Reset file and selection
         setPdfFile(null);
         setSelectedNim("");
+        setSelectedGroupNims([]);
         fetchData();
       } else {
         setSubmitError(data.message || "Gagal mengumpulkan laporan praktikum.");
@@ -278,7 +288,11 @@ export default function App() {
       return;
     }
     if (!selectedAssignmentId || !selectedNim || !pdfFile) {
-      setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas laporan PDF.");
+      setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas PDF atau ZIP.");
+      return;
+    }
+    if (currentActiveAssignment?.isGroupTask && selectedGroupNims.length < 1) {
+      setSubmitError("Tugas kelompok wajib memilih minimal 1 anggota selain perwakilan.");
       return;
     }
 
@@ -569,7 +583,7 @@ export default function App() {
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs text-xs text-slate-500 space-y-1">
               <p className="font-semibold text-slate-700">Petunjuk Pengumpulan Praktikum:</p>
               <p>
-                Pastikan Anda memilih program studi yang sesuai dengan kelas terdaftar Anda. File laporan praktikum wajib berformat PDF (.pdf) hasil ekspor dari template resmi Word (.docx) yang disediakan di dalam masing-masing formulir pengumpulan.
+                Pastikan Anda memilih program studi yang sesuai dengan kelas terdaftar Anda. Berkas pengumpulan harus mengikuti format yang diminta pada instruksi tugas; formulir menerima PDF atau ZIP (.zip).
               </p>
             </div>
           </div>
@@ -593,7 +607,7 @@ export default function App() {
                   Pengumpulan Praktikum {prodiConfig.courseName}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
-                  {prodiConfig.description} Silakan pilih tugas pekanan, lengkapi identitas Anda, dan lampirkan berkas laporan praktikum berformat PDF.
+                  {prodiConfig.description} Silakan pilih tugas pekanan, lengkapi identitas Anda, dan lampirkan berkas sesuai format instruksi (PDF atau ZIP).
                 </p>
               </div>
 
@@ -635,6 +649,7 @@ export default function App() {
                             setSelectedClass(cls);
                             if (selectedStudent && selectedStudent.class !== cls) {
                               setSelectedNim("");
+                              setSelectedGroupNims([]);
                             }
                           }}
                           className={`min-h-[48px] py-2.5 px-2 rounded-xl border text-center font-mono font-bold text-xs transition-all cursor-pointer ${
@@ -759,6 +774,7 @@ export default function App() {
                   selectedNim={selectedNim}
                   onSelect={(std) => {
                     setSelectedNim(std.nim);
+                    setSelectedGroupNims([]);
                     if (std.class && prodiConfig.classes.includes(std.class)) {
                       setSelectedClass(std.class);
                     }
@@ -766,6 +782,28 @@ export default function App() {
                   disabled={isSubmitting}
                 />
               </div>
+
+              {/* Group Members (hanya tugas kelompok) */}
+              {currentActiveAssignment?.isGroupTask && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
+                  <div>
+                    <label className="block text-sm font-bold text-slate-900">
+                      Anggota Kelompok <span className="text-[#8a0b26]">*</span>
+                    </label>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Centang min 1 anggota sekelas selain perwakilan. Satu upload berlaku untuk semua anggota.
+                    </p>
+                  </div>
+
+                  <GroupMemberSelect
+                    students={prodiStudents}
+                    leaderNim={selectedNim}
+                    selectedNims={selectedGroupNims}
+                    onChange={setSelectedGroupNims}
+                    disabled={isSubmitting}
+                  />
+                </div>
+              )}
 
               {/* Resubmission Warning Card */}
               {existingSubmission && (
@@ -902,24 +940,24 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
-                    Laporan Praktikum (Format PDF) <span className="text-[#8a0b26]">*</span>
+                    Berkas Pengumpulan (PDF atau ZIP) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Unggah 1 berkas PDF laporan praktikum hasil ekspor dari template resmi {prodiConfig.courseName} (Maks. 25 MB)
+                    Unggah 1 berkas PDF atau ZIP berisi source code sesuai instruksi tugas (Maks. 25 MB)
                   </p>
                 </div>
 
                 <div className="relative border-2 border-dashed border-slate-300 hover:border-[#8a0b26] rounded-xl p-5 text-center cursor-pointer transition-colors bg-slate-50/60">
                   <input
                     type="file"
-                    accept=".pdf"
+                    accept=".pdf,.zip,application/pdf,application/zip,application/x-zip-compressed"
                     required
                     disabled={isSubmitting}
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (file) {
-                        if (!file.name.toLowerCase().endsWith(".pdf")) {
-                          setSubmitError("Berkas wajib berformat PDF (.pdf)!");
+                        if (!/\.(pdf|zip)$/i.test(file.name)) {
+                          setSubmitError("Berkas wajib berformat PDF atau ZIP (.pdf/.zip)!");
                           setPdfFile(null);
                         } else {
                           setSubmitError("");
@@ -937,7 +975,7 @@ export default function App() {
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-slate-900 truncate">{pdfFile.name}</p>
                           <p className="text-[11px] font-mono text-slate-500">
-                            {Math.round(pdfFile.size / 1024)} KB - Berkas PDF siap dikirim
+                            {Math.round(pdfFile.size / 1024)} KB - Berkas siap dikirim
                           </p>
                         </div>
                       </div>
@@ -950,7 +988,7 @@ export default function App() {
                       <UploadSimple size={24} className="text-[#8a0b26]" />
                       <p className="font-semibold text-slate-800">Tambahkan File Laporan</p>
                       <p className="text-[11px] text-slate-400 font-mono">
-                        Pilih file PDF dari perangkat Anda (Maksimal 25 MB)
+                        Pilih file PDF atau ZIP dari perangkat Anda (Maksimal 25 MB)
                       </p>
                     </div>
                   )}
@@ -992,6 +1030,7 @@ export default function App() {
                   onClick={() => {
                     setSelectedAssignmentId("");
                     setSelectedNim("");
+                    setSelectedGroupNims([]);
                     setPdfFile(null);
                     setSubmitError("");
                     setIsTaskPreviewOpen(false);
