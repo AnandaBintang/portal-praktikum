@@ -16,9 +16,14 @@ const __dirname = path.dirname(__filename);
 // Model penilaian otomatis dipatok agar hasil konsisten dan dapat diaudit.
 // Budget token ditentukan dari pengukuran 16 laporan nyata: median 1.025 token,
 // maksimum 2.703 token output per penilaian.
-const AI_GRADING_MODEL = process.env.NINE_ROUTER_MODEL || "cmc/deepseek/deepseek-v4.1-flash";
+const AI_MODEL = process.env.NINE_ROUTER_MODEL || "cmc/deepseek/deepseek-v4.1-flash";
 const AI_GRADING_MAX_TOKENS = Number(process.env.NINE_ROUTER_MAX_TOKENS || 3000);
 const AI_GRADING_TIMEOUT_MS = 60000;
+
+// Generator judul dan deskripsi tugas memakai laporan soal yang jauh lebih pendek:
+// pengukuran 3 lembar soal memberi 694 sampai 1.138 token output.
+const AI_DETAIL_MAX_TOKENS = Number(process.env.NINE_ROUTER_DETAIL_MAX_TOKENS || 1500);
+const AI_DETAIL_TIMEOUT_MS = 60000;
 
 // Helper to ensure .env is loaded dynamically
 function getEnvConfig() {
@@ -79,7 +84,7 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
         "Authorization": `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: AI_GRADING_MODEL,
+        model: AI_MODEL,
         stream: false,
         messages: [
           {
@@ -248,21 +253,24 @@ export async function generateAssignmentDetailsFromFile(filePath, fileMime, week
         "Authorization": `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "assistant-default",
+        model: AI_MODEL,
         stream: false,
         messages: [
           { role: "system", content: systemInstruction },
           { role: "user", content: messageContent },
         ],
         temperature: 0.2,
-        max_tokens: 600,
+        max_tokens: AI_DETAIL_MAX_TOKENS,
       }),
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(AI_DETAIL_TIMEOUT_MS),
     });
 
     if (response.ok) {
       const data = await response.json();
-      const content = data.choices?.[0]?.message?.content || "";
+      if (isTruncatedAiResponse(data?.choices?.[0])) {
+        console.warn("AI auto-generate terpotong pada max_tokens", AI_DETAIL_MAX_TOKENS);
+      }
+      const content = isTruncatedAiResponse(data?.choices?.[0]) ? "" : (data.choices?.[0]?.message?.content || "");
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
