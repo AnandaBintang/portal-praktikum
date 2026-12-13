@@ -34,6 +34,25 @@ function isCheckPath(): boolean {
   return window.location.pathname.toLowerCase().startsWith("/cek");
 }
 
+function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: string[] }, current: ProdiType | null): ProdiType {
+  const allowed = user.prodi || [];
+  if (allowed.length === 1) return allowed[0] as ProdiType;
+  if (current && (allowed.includes(current) || user.assignedClasses?.includes("*"))) return current;
+  return allowed.includes("bisnis-digital") ? "bisnis-digital" : "informatika";
+}
+
+function getInitialPortal(): "mahasiswa" | "asprak" {
+  if (typeof window === "undefined") return "mahasiswa";
+  try {
+    return new URLSearchParams(window.location.search).get("view") === "dashboard" &&
+      Boolean(localStorage.getItem("asprak_auth_user"))
+      ? "asprak"
+      : "mahasiswa";
+  } catch {
+    return "mahasiswa";
+  }
+}
+
 function getProdiFromPath(): ProdiType | null {
   if (typeof window !== "undefined") {
     const path = window.location.pathname.toLowerCase();
@@ -50,7 +69,7 @@ function getProdiFromPath(): ProdiType | null {
 export default function App() {
   const [currentProdi, setCurrentProdi] = useState<ProdiType | null>(getProdiFromPath);
   const prodiConfig = currentProdi ? PRODI_CONFIGS[currentProdi] : null;
-  const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">("mahasiswa");
+  const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">(getInitialPortal());
 
   // Auth State
   const [asprakUser, setAsprakUser] = useState<{
@@ -131,42 +150,40 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
-
     const handlePopState = () => {
       const p = getProdiFromPath();
       setCurrentProdi(p);
-      if (p) {
-        const cfg = PRODI_CONFIGS[p];
-        setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
-      } else {
-        setSelectedClass("");
-      }
+      const view = new URLSearchParams(window.location.search).get("view");
+      setActivePortal(view === "dashboard" && Boolean(asprakUser) ? "asprak" : "mahasiswa");
+      setSelectedClass(p ? (PRODI_CONFIGS[p].classes.length === 1 ? PRODI_CONFIGS[p].classes[0] : "") : "");
       setSelectedNim("");
       setSelectedGroupNims([]);
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
+  }, [asprakUser]);
 
   const handleSelectProdi = (prodi: ProdiType) => {
-    setCurrentProdi(prodi);
     const cfg = PRODI_CONFIGS[prodi];
     setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
     setSelectedNim("");
     setSelectedGroupNims([]);
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", `/${prodi}`);
-    }
+    navigate(prodi);
+  };
+
+  const navigate = (prodi: ProdiType | null, view: "mahasiswa" | "asprak" = "mahasiswa", replace = false) => {
+    setCurrentProdi(prodi);
+    setActivePortal(view);
+    const path = prodi ? `/${prodi}${view === "asprak" ? "?view=dashboard" : ""}` : "/";
+    if (replace) window.history.replaceState({}, "", path);
+    else window.history.pushState({}, "", path);
   };
 
   const handleNavigateHome = () => {
-    setCurrentProdi(null);
     setSelectedClass("");
     setSelectedNim("");
     setSelectedGroupNims([]);
-    if (typeof window !== "undefined") {
-      window.history.pushState(null, "", "/");
-    }
+    navigate(null);
   };
 
   const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
@@ -248,14 +265,13 @@ export default function App() {
   // Peringkat quiz mahasiswa terpilih untuk tugas + kelas aktif
   const studentQuizRank = useMemo(() => {
     if (!selectedAssignmentId || !selectedNim) return 0;
-    const activeClass = selectedClass || selectedStudent?.class || "";
-    const rec = quizBonus.find(
-      (r) => r.assignmentId === selectedAssignmentId && (!activeClass || r.studentClass === activeClass)
+    // Rank yang tersimpan pada submission adalah cerminan ranking aktif setelah reconcile;
+    // record lama tidak boleh membuat mahasiswa yang sudah dicabut tetap dianggap rank.
+    const submission = submissions.find(
+      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
     );
-    if (!rec) return 0;
-    if (rec.rank1Nim === selectedNim) return 1;
-    if (rec.rank2Nim === selectedNim) return 2;
-    if (rec.rank3Nim === selectedNim) return 3;
+    if (submission?.quizRank) return Number(submission.quizRank);
+    return 0;
     return 0;
   }, [quizBonus, selectedAssignmentId, selectedNim, selectedClass, selectedStudent]);
 
@@ -385,7 +401,7 @@ export default function App() {
     localStorage.removeItem("asprak_auth_token");
     localStorage.removeItem("asprak_auth_user");
     setAsprakUser(null);
-    setActivePortal("mahasiswa");
+    navigate(currentProdi, "mahasiswa");
   };
 
   const handleLoginSuccess = (user: {
@@ -413,12 +429,7 @@ export default function App() {
       targetProdi = userProdis[0] as ProdiType;
     }
 
-    setCurrentProdi(targetProdi);
-
-    const targetPath = `/${targetProdi}`;
-    if (typeof window !== "undefined" && window.location.pathname !== targetPath) {
-      window.history.pushState({}, "", targetPath);
-    }
+    navigate(targetProdi, "asprak");
   };
 
   // Enforce prodi alignment when active in Asprak Dashboard
@@ -479,16 +490,9 @@ export default function App() {
               <button
                 onClick={() => {
                   if (activePortal === "mahasiswa") {
-                    if (asprakUser.prodi && asprakUser.prodi.length === 1) {
-                      const allowedProdi = asprakUser.prodi[0] as ProdiType;
-                      if (currentProdi !== allowedProdi) {
-                        setCurrentProdi(allowedProdi);
-                        window.history.pushState({}, "", `/${allowedProdi}`);
-                      }
-                    }
-                    setActivePortal("asprak");
+                    navigate(resolveDashboardProdi(asprakUser, currentProdi), "asprak");
                   } else {
-                    setActivePortal("mahasiswa");
+                    navigate(currentProdi, "mahasiswa");
                   }
                 }}
                 className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#8a0b26] border border-slate-200 transition-colors cursor-pointer"

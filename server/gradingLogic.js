@@ -175,6 +175,117 @@ export function applyQuizBonus(finalScore, rank) {
  * NIM boleh dikosongkan sebagian, tapi tidak boleh duplikat dan
  * harus milik kelas yang sama.
  */
+export function reconcileQuizBonusSubmissions(submissions, assignmentId, studentClass, ranks, record, students = [], now = new Date().toISOString()) {
+  const ranked = new Map(
+    [[ranks?.rank1Nim, 1], [ranks?.rank2Nim, 2], [ranks?.rank3Nim, 3]]
+      .filter(([nim]) => String(nim || "").trim())
+      .map(([nim, rank]) => [String(nim).trim(), rank])
+  );
+  const rows = [];
+  const handled = new Set();
+  for (const source of submissions || []) {
+    if (source.assignmentId !== assignmentId || source.studentClass !== studentClass) {
+      rows.push(source);
+      continue;
+    }
+    const nim = String(source.studentNim || "").trim();
+    const oldRank = Number(source.quizRank) || 0;
+    const auto = Boolean(source.quizAutoSubmission);
+    const nextRank = ranked.get(nim) || 0;
+    if (!oldRank && !auto && !nextRank) {
+      rows.push(source);
+      continue;
+    }
+    if (nextRank) handled.add(nim);
+    if (auto && !nextRank) continue;
+
+    const baseScore = Number(source.quizBaseScore ?? source.draftScore ?? source.rawScore ?? 0);
+    const restored = oldRank || auto
+      ? {
+          ...source,
+          finalScore: source.quizPreviousFinalScore ?? (source.isValidated ? (source.draftScore ?? null) : null),
+          isValidated: source.quizPreviousIsValidated ?? source.isValidated,
+          status: source.quizPreviousStatus ?? source.status,
+          gradedAt: source.quizPreviousGradedAt ?? source.gradedAt,
+          gradedBy: source.quizPreviousGradedBy ?? source.gradedBy,
+          feedback: source.quizPreviousFeedback ?? source.feedback,
+        }
+      : { ...source };
+    for (const key of ["quizRank", "quizBonus", "quizBonusBy", "quizBonusAt", "quizAutoSubmission", "quizBaseScore", "quizPreviousFinalScore", "quizPreviousIsValidated", "quizPreviousStatus", "quizPreviousGradedAt", "quizPreviousGradedBy", "quizPreviousFeedback"]) delete restored[key];
+    if (!nextRank) {
+      rows.push(restored);
+      continue;
+    }
+    const result = applyQuizBonus(baseScore, nextRank);
+    rows.push({
+      ...restored,
+      finalScore: result.score,
+      isValidated: true,
+      status: "VALIDATED",
+      gradedAt: now,
+      gradedBy: `${record?.createdBy || "Pengajar"} (Quiz Rank ${nextRank}${nextRank === 1 ? " - Bebas Laprak" : ` +${result.bonus}`})`,
+      feedback: nextRank === 1
+        ? "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100."
+        : `Peringkat ${nextRank} Quizizz mingguan: bonus +${result.bonus} dari nilai akhir (maks 100).`,
+      quizRank: nextRank,
+      quizBonus: result.bonus,
+      quizBonusBy: record?.createdBy || "Pengajar",
+      quizBonusAt: now,
+      quizBaseScore: baseScore,
+      quizPreviousFinalScore: restored.finalScore,
+      quizPreviousIsValidated: restored.isValidated,
+      quizPreviousStatus: restored.status,
+      quizPreviousGradedAt: restored.gradedAt,
+      quizPreviousGradedBy: restored.gradedBy,
+      quizPreviousFeedback: restored.feedback,
+    });
+  }
+
+  // Rank 1 dapat bebas laporan tanpa upload. Simpan record khusus yang bisa dicabut saat reassign.
+  const rank1Nim = [...ranked].find(([, rank]) => rank === 1)?.[0];
+  if (rank1Nim && !handled.has(rank1Nim)) {
+    const student = (students || []).find((s) => String(s.nim).trim() === rank1Nim);
+    if (student) rows.push({
+      id: `quiz-${assignmentId}-${studentClass}-${rank1Nim}`,
+      assignmentId,
+      studentClass,
+      studentNim: rank1Nim,
+      studentName: student.name,
+      prodi: record?.prodi,
+      submittedAt: now,
+      fileName: "",
+      filePath: "",
+      fileSize: "",
+      isLate: false,
+      daysLate: 0,
+      penaltyPoints: 0,
+      rawScore: 100,
+      draftScore: 100,
+      finalScore: 100,
+      isValidated: true,
+      status: "VALIDATED",
+      gradedAt: now,
+      gradedBy: `${record?.createdBy || "Pengajar"} (Quiz Rank 1 - Bebas Laprak)`,
+      feedback: "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.",
+      isAiIndicated: false,
+      aiIndicatedReason: "",
+      extractedSnippet: "",
+      isResubmission: false,
+      resubmissionCount: 0,
+      quizRank: 1,
+      quizBonus: 0,
+      quizBonusBy: record?.createdBy || "Pengajar",
+      quizBonusAt: now,
+      quizAutoSubmission: true,
+      quizBaseScore: 100,
+      quizPreviousFinalScore: null,
+      quizPreviousIsValidated: false,
+      quizPreviousStatus: null,
+    });
+  }
+  return rows;
+}
+
 export function validateQuizBonusInput(input, students) {
   const assignmentId = String(input?.assignmentId || "").trim();
   const studentClass = String(input?.studentClass || "").trim();

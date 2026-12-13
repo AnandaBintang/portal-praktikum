@@ -14,6 +14,7 @@ import {
   isAllowedSubmissionFile,
   isTruncatedAiResponse,
   clearLatePenalty,
+  reconcileQuizBonusSubmissions,
 } from "../server/gradingLogic.js";
 import {
   authenticateUser,
@@ -401,6 +402,22 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.deepStrictEqual(applyQuizBonus(98, 3), { score: 100, bonus: 5 });
   assert.deepStrictEqual(applyQuizBonus(80, null), { score: 80, bonus: 0 });
   assert.deepStrictEqual(applyQuizBonus(undefined, 2), { score: 10, bonus: 10 });
+}
+
+// Rank assignment changes remove stale effects, then apply the current ranking only.
+{
+  const rows = [
+    { id: "uploaded-a", assignmentId: "week-1", studentClass: "05-01", studentNim: "A", rawScore: 70, draftScore: 70, finalScore: 80, isValidated: true, status: "VALIDATED", quizRank: 2, quizBonus: 10, quizBonusBy: "Tutor", feedback: "Bonus quiz" },
+    { id: "uploaded-b", assignmentId: "week-1", studentClass: "05-01", studentNim: "B", rawScore: 60, draftScore: 60, finalScore: 60, isValidated: false, status: "PENDING_REVIEW" },
+    { id: "rank1-c", assignmentId: "week-1", studentClass: "05-01", studentNim: "C", rawScore: 100, draftScore: 100, finalScore: 100, isValidated: true, status: "VALIDATED", quizRank: 1, quizBonus: 0, quizBonusBy: "Tutor", quizAutoSubmission: true, feedback: "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100." },
+  ];
+  const updated = reconcileQuizBonusSubmissions(rows, "week-1", "05-01", { rank1Nim: "B", rank2Nim: "", rank3Nim: "" }, { id: "qb-1", createdBy: "Tutor" }, [{ nim: "C", name: "Cora", class: "05-01" }], "2026-01-01T00:00:00.000Z");
+  assert.strictEqual(updated.find((s) => s.studentNim === "A").quizRank, undefined, "Previous rank holder must lose stale quiz status");
+  assert.strictEqual(updated.find((s) => s.studentNim === "A").finalScore, 70, "Previous rank holder's final score returns to pre-bonus base");
+  assert.strictEqual(updated.find((s) => s.studentNim === "B").quizRank, 1, "New rank holder receives current rank");
+  assert.strictEqual(updated.find((s) => s.studentNim === "B").finalScore, 100);
+  assert.strictEqual(updated.some((s) => s.studentNim === "C"), false, "Old auto-generated rank-one attendance row is removed");
+  assert.strictEqual(updated.find((s) => s.studentNim === "A").isValidated, true, "Original validation state is restored");
 }
 
 // Test 15: Quiz bonus input validation

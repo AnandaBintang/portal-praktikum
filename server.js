@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
 import { fileURLToPath } from "node:url";
-import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
+import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import {
@@ -193,13 +193,22 @@ function findQuizRank(quizRecords, assignmentId, studentClass, studentNim) {
 // Terapkan efek bonus ke satu submission dan kembalikan submission baru.
 // Rank 2/3 dihitung dari nilai akhir yang diberikan (mentok 100).
 function withQuizBonusApplied(submission, rank, quizBy) {
-  const baseScore =
-    submission.finalScore !== null && submission.finalScore !== undefined
-      ? Number(submission.finalScore)
-      : (Number(submission.draftScore) || 0);
+  const alreadyRanked = Number(submission.quizRank) > 0;
+  const baseScore = Number(
+    submission.quizBaseScore ??
+    (alreadyRanked ? submission.draftScore ?? submission.rawScore : submission.finalScore ?? submission.draftScore ?? submission.rawScore) ??
+    0
+  );
   const { score, bonus } = applyQuizBonus(baseScore, rank);
   return {
     ...submission,
+    quizBaseScore: baseScore,
+    quizPreviousFinalScore: alreadyRanked ? submission.quizPreviousFinalScore : submission.finalScore ?? null,
+    quizPreviousIsValidated: alreadyRanked ? submission.quizPreviousIsValidated : Boolean(submission.isValidated),
+    quizPreviousStatus: alreadyRanked ? submission.quizPreviousStatus : submission.status,
+    quizPreviousGradedAt: alreadyRanked ? submission.quizPreviousGradedAt : submission.gradedAt,
+    quizPreviousGradedBy: alreadyRanked ? submission.quizPreviousGradedBy : submission.gradedBy,
+    quizPreviousFeedback: alreadyRanked ? submission.quizPreviousFeedback : submission.feedback,
     finalScore: score,
     isValidated: true,
     status: "VALIDATED",
@@ -267,74 +276,16 @@ app.post("/api/quiz-bonus", (req, res) => {
   else records.push(record);
   writeJson("quiz-bonus.json", records);
 
-  // Terapkan ke submissions, langsung tervalidasi resmi
-  const submissions = readJson("submissions.json", []);
-  const applied = { rank1: null, rank2: null, rank3: null };
-  const skipped = [];
-
-  const applyToNim = (nim, rank) => {
-    if (!nim) return;
-    const std = students.find((s) => s.nim === nim);
-    const subIdx = submissions.findIndex(
-      (s) => s.assignmentId === assignmentId && s.studentNim === nim
-    );
-    if (rank === 1) {
-      if (subIdx === -1) {
-        // Bebas laprak: boleh kosong tanpa upload, langsung 100
-        submissions.push({
-          id: `sub-${Date.now()}-${nim}`,
-          assignmentId,
-          prodi: asg.prodi || "informatika",
-          studentNim: std.nim,
-          studentName: std.name,
-          studentClass: std.class,
-          submittedAt: now,
-          fileName: "",
-          filePath: "",
-          fileSize: "",
-          isLate: false,
-          daysLate: 0,
-          penaltyPoints: 0,
-          rawScore: 100,
-          draftScore: 100,
-          finalScore: 100,
-          isValidated: true,
-          status: "VALIDATED",
-          gradedAt: now,
-          gradedBy: `${quizBy} (Quiz Rank 1 - Bebas Laprak)`,
-          feedback: "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.",
-          isAiIndicated: false,
-          aiIndicatedReason: "",
-          extractedSnippet: "",
-          isResubmission: false,
-          resubmissionCount: 0,
-          quizRank: 1,
-          quizBonus: 0,
-          quizBonusBy: quizBy,
-          quizBonusAt: now,
-        });
-      } else {
-        submissions[subIdx] = withQuizBonusApplied(submissions[subIdx], 1, quizBy);
-      }
-      applied.rank1 = nim;
-      return;
-    }
-    // Rank 2/3: hanya jika submission sudah ada
-    if (subIdx === -1) {
-      skipped.push(nim);
-      return;
-    }
-    submissions[subIdx] = withQuizBonusApplied(submissions[subIdx], rank, quizBy);
-    if (rank === 2) applied.rank2 = nim;
-    else applied.rank3 = nim;
-  };
-
-  applyToNim(record.rank1Nim, 1);
-  applyToNim(record.rank2Nim, 2);
-  applyToNim(record.rank3Nim, 3);
-
+  const submissions = reconcileQuizBonusSubmissions(
+    readJson("submissions.json", []), assignmentId, studentClass, record, record, students, now
+  );
   writeJson("submissions.json", submissions);
-  res.json({ success: true, data: record, applied, skipped });
+  res.json({
+    success: true,
+    data: record,
+    applied: { rank1: record.rank1Nim || null, rank2: record.rank2Nim || null, rank3: record.rank3Nim || null },
+    skipped: [record.rank2Nim, record.rank3Nim].filter((nim) => nim && !submissions.some((s) => s.assignmentId === assignmentId && s.studentNim === nim)),
+  });
 });
 
 // ── ASSIGNMENTS CRUD ──
