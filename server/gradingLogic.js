@@ -40,6 +40,30 @@ export function calculateLatePenalty(submittedAtISO, deadlineISO) {
 }
 
 /**
+ * Hapus penalti keterlambatan secara manual oleh pengajar.
+ * Draf nilai dihitung ulang dari rawScore tanpa potongan, sedangkan nilai final
+ * yang sudah divalidasi tidak boleh berubah diam-diam.
+ */
+export function clearLatePenalty(submission) {
+  if (!submission || typeof submission !== "object") return submission;
+
+  const rawScore = Number(submission.rawScore);
+  const hasRawScore = Number.isFinite(rawScore) && rawScore > 0;
+
+  return {
+    ...submission,
+    isLate: false,
+    daysLate: 0,
+    penaltyPoints: 0,
+    draftScore: submission.isValidated
+      ? submission.draftScore ?? null
+      : hasRawScore
+      ? clampGrade(rawScore, 0)
+      : submission.draftScore ?? null,
+  };
+}
+
+/**
  * Clamp final score after late penalty deduction.
  * If student submitted, threshold floor is 2 (2/100).
  * Maximum is 100.

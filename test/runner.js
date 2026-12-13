@@ -13,6 +13,7 @@ import {
   validateGroupMembers,
   isAllowedSubmissionFile,
   isTruncatedAiResponse,
+  clearLatePenalty,
 } from "../server/gradingLogic.js";
 import {
   authenticateUser,
@@ -73,6 +74,45 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   // Raw score 40 - 0 penalty = 40 (objective real score, no floor of 80 or 60)
   const realScore = clampGrade(40, 0);
   assert.strictEqual(realScore, 40, "Objective real score should not be artificially boosted to 80");
+}
+
+// Admin menghapus status terlambat: penalti nol dan draf nilai dihitung ulang.
+{
+  const late = {
+    id: "sub-x",
+    studentNim: "108072500001",
+    assignmentId: "week-1",
+    rawScore: 80,
+    draftScore: 65,
+    finalScore: null,
+    isValidated: false,
+    isLate: true,
+    daysLate: 3,
+    penaltyPoints: 15,
+  };
+  const fixed = clearLatePenalty(late);
+  assert.strictEqual(fixed.isLate, false);
+  assert.strictEqual(fixed.daysLate, 0);
+  assert.strictEqual(fixed.penaltyPoints, 0);
+  assert.strictEqual(fixed.draftScore, 80, "Draft score must be recomputed from raw score without penalty");
+  assert.strictEqual(fixed.finalScore, null, "Final score stays empty until validated");
+  assert.strictEqual(fixed.isValidated, false);
+
+  // Submission tervalidasi: nilai final tidak boleh berubah diam-diam.
+  const validated = clearLatePenalty({ ...late, isValidated: true, finalScore: 65, draftScore: 65 });
+  assert.strictEqual(validated.isLate, false);
+  assert.strictEqual(validated.finalScore, 65);
+  assert.strictEqual(validated.draftScore, 65);
+
+  // Arsip ZIP tidak punya rawScore, draf tetap kosong.
+  const zip = clearLatePenalty({ ...late, rawScore: 0, draftScore: null });
+  assert.strictEqual(zip.draftScore, null);
+  assert.strictEqual(zip.isLate, false);
+
+  // Idempoten: submission yang sudah tepat waktu tidak berubah nilainya.
+  const onTime = clearLatePenalty({ ...late, isLate: false, daysLate: 0, penaltyPoints: 0, draftScore: 80 });
+  assert.strictEqual(onTime.draftScore, 80);
+  assert.strictEqual(onTime.isLate, false);
 }
 
 // Test 4: Parse AI response JSON with objective score and AI indication

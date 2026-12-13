@@ -141,6 +141,37 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   >("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
+  const [onTimeSubId, setOnTimeSubId] = useState<string | null>(null);
+
+  // Hapus status terlambat atas izin pengajar; draf nilai dihitung ulang
+  // tanpa potongan waktu di server.
+  const handleMarkOnTime = async (sub: SubmissionItem) => {
+    const note = window.prompt(
+      `Tandai pengumpulan ${sub.studentName} (${sub.studentNim}) sebagai tepat waktu?\n` +
+        "Status terlambat dihapus dan draf nilai dihitung ulang tanpa potongan.\n\n" +
+        "Catatan pengajar (opsional):",
+      ""
+    );
+    if (note === null) return;
+
+    setOnTimeSubId(sub.id);
+    try {
+      const response = await fetch(`/api/submissions/${sub.id}/on-time`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ asprakName: currentUser?.name, note }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Gagal menandai tepat waktu.");
+      }
+      onRefresh();
+    } catch (err: any) {
+      window.alert(err.message || "Gagal menandai tepat waktu.");
+    } finally {
+      setOnTimeSubId(null);
+    }
+  };
 
   const activeQuizRecord = useMemo(() => {
     return quizBonus.find(
@@ -537,9 +568,16 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                                 <span>Terlambat ({sub?.daysLate}h)</span>
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold flex items-center gap-1">
+                              <span
+                                className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono font-bold flex items-center gap-1"
+                                title={
+                                  sub?.lateOverrideAt
+                                    ? `Ditandai tepat waktu oleh ${sub.lateOverrideBy || "pengajar"}: ${sub.lateOverrideNote || ""}`
+                                    : undefined
+                                }
+                              >
                                 <CheckCircle size={11} weight="bold" />
-                                <span>Tepat Waktu</span>
+                                <span>{sub?.lateOverrideAt ? "Tepat Waktu (Manual)" : "Tepat Waktu"}</span>
                               </span>
                             )}
 
@@ -711,6 +749,25 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                       {/* Action */}
                       <td className="py-3 px-4 text-right">
                         {sub ? (
+                          <div className="flex flex-col items-end gap-1.5">
+                          {sub.isLate && (
+                            <button
+                              onClick={() => handleMarkOnTime(sub)}
+                              disabled={onTimeSubId === sub.id}
+                              title="Hapus status terlambat dan hitung ulang draf nilai tanpa potongan"
+                              className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                            >
+                              {onTimeSubId === sub.id ? "Memproses..." : "Tandai Tepat Waktu"}
+                            </button>
+                          )}
+                          {sub.isLate && sub.resubmissionCount && sub.resubmissionCount > 0 && (
+                            <span
+                              className="px-2 py-1 rounded-lg text-[10px] font-mono text-slate-500 bg-slate-50 border border-slate-200"
+                              title="Sudah mengumpulkan ulang. Tinjau dan tandai manual lewat Edit Nilai."
+                            >
+                              Sudah kumpul ulang, tinjau dulu
+                            </span>
+                          )}
                           <button
                             onClick={() => onOpenGradingModal(sub)}
                             className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shadow-xs transition-colors cursor-pointer ${
@@ -721,6 +778,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                           >
                             {sub.isValidated ? "Edit Nilai" : "Review & Validasi"}
                           </button>
+                          </div>
                         ) : (
                           <span className="text-slate-400 text-[11px] font-mono">N/A</span>
                         )}

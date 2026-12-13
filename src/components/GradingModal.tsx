@@ -49,6 +49,10 @@ export interface SubmissionItem {
   groupId?: string;
   groupMembers?: { nim: string; name: string }[];
   isGroupLeader?: boolean;
+  resubmissionCount?: number;
+  lateOverrideBy?: string;
+  lateOverrideAt?: string;
+  lateOverrideNote?: string;
 }
 
 interface GradingModalProps {

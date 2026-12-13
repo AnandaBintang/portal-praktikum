@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
 import { fileURLToPath } from "node:url";
-import { calculateLatePenalty, applyQuizBonus, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
+import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import {
@@ -988,6 +988,32 @@ app.put("/api/submissions/:id/grade", (req, res) => {
 
   writeJson("submissions.json", submissions);
   res.json({ success: true, data: submissions[index], groupPropagated });
+});
+
+/**
+ * Hapus status terlambat secara manual oleh pengajar.
+ * Dipakai ketika mahasiswa terlanjur dianggap terlambat padahal pengajar
+ * mengizinkan pengumpulan ulang tanpa potongan waktu.
+ */
+app.post("/api/submissions/:id/on-time", (req, res) => {
+  const { asprakName, note } = req.body || {};
+  const submissions = readJson("submissions.json", []);
+  const index = submissions.findIndex((s) => s.id === req.params.id);
+
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
+  }
+
+  const cleared = clearLatePenalty(submissions[index]);
+  submissions[index] = {
+    ...cleared,
+    lateOverrideBy: asprakName || "Pengajar",
+    lateOverrideAt: new Date().toISOString(),
+    lateOverrideNote: note ? String(note).trim() : "Ditandai tepat waktu oleh pengajar.",
+  };
+
+  writeJson("submissions.json", submissions);
+  res.json({ success: true, data: submissions[index] });
 });
 
 // ── REKAP CSV EXPORT ──
