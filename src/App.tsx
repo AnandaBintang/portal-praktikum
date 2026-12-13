@@ -200,6 +200,33 @@ export default function App() {
     });
   }, [assignments, prodiConfig, currentProdi, selectedClass]);
 
+  // Deep link dari halaman cek tugas: ?tugas=<id>&nim=<nim>
+  useEffect(() => {
+    if (!currentProdi || isLoadingData) return;
+    const params = new URLSearchParams(window.location.search);
+    const nim = params.get("nim");
+    const tugas = params.get("tugas");
+    if (!nim && !tugas) return;
+
+    if (nim) {
+      const student = students.find((s) => s.nim === nim);
+      if (student) {
+        setSelectedNim(student.nim);
+        if (student.class && student.class !== selectedClass) {
+          setSelectedClass(student.class);
+        }
+      }
+    }
+
+    if (tugas && tugas !== selectedAssignmentId && availableAssignments.some((a) => a.id === tugas)) {
+      setSelectedAssignmentId(tugas);
+      setIsTaskPreviewOpen(false);
+      window.setTimeout(() => {
+        document.getElementById("form-pengumpulan")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
+    }
+  }, [currentProdi, isLoadingData, students, availableAssignments, selectedAssignmentId, selectedClass]);
+
   // Reset selected assignment if it is no longer in available assignments
   useEffect(() => {
     if (selectedAssignmentId && !availableAssignments.some((a) => a.id === selectedAssignmentId)) {
@@ -655,7 +682,7 @@ export default function App() {
               </div>
             )}
 
-            <form onSubmit={handleStudentSubmit} className="space-y-4">
+            <form id="form-pengumpulan" onSubmit={handleStudentSubmit} className="space-y-4 scroll-mt-24">
               {/* Question 1: Pilihan Kelas Praktikum (If multi-class prodi) */}
               {prodiConfig.classes.length > 1 && (
                 <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   CheckCircle,
   ClipboardText,
   Clock,
@@ -112,6 +113,17 @@ export function StudentCheckPage() {
 
   const prodiLabel = result?.student.prodi ? PRODI_CONFIGS[result.student.prodi]?.name : null;
 
+  // Tautan langsung ke form pengumpulan prodi yang bersangkutan, dengan tugas
+  // dan NIM sudah terpilih supaya mahasiswa tidak memilih ulang.
+  const formLink = (item: CheckItem) => {
+    const prodi = result?.student.prodi;
+    if (!result || !prodi) return null;
+    const slug = PRODI_CONFIGS[prodi]?.slug;
+    if (!slug) return null;
+    const params = new URLSearchParams({ tugas: item.assignmentId, nim: result.student.nim });
+    return `/${slug}?${params.toString()}`;
+  };
+
   return (
     <div className="min-h-screen bg-[#f1f5f9] text-[#0f172a]">
       <header className="border-b border-slate-200 bg-white">
@@ -194,8 +206,8 @@ export function StudentCheckPage() {
                 const Icon = meta.icon;
                 return (
                   <article key={item.assignmentId} className="rounded-2xl border border-slate-200 bg-white p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
                         <p className="text-xs font-mono uppercase tracking-wider text-slate-400">
                           {item.week !== null ? `Week ${item.week}` : item.assignmentId}
                           {item.isGroupTask ? " \u00b7 Tugas kelompok" : ""}
@@ -215,14 +227,16 @@ export function StudentCheckPage() {
                         <p className="text-lg font-bold text-slate-900">{item.score}</p>
                         {item.feedback && <p className="mt-1 text-xs leading-relaxed text-slate-600">{item.feedback}</p>}
                         <p className="mt-1 text-[11px] text-slate-400">
-                          Dikumpul {formatDateTime(item.submittedAt)} &middot; divalidasi {formatDateTime(item.gradedAt)}
+                          Dikumpul {formatDateTime(item.submittedAt)}
+                          {item.daysLate > 0 ? ` (terlambat ${item.daysLate} hari)` : ""} &middot; divalidasi {formatDateTime(item.gradedAt)}
                         </p>
                       </div>
                     )}
 
                     {item.status === "pending" && (
                       <p className="mt-3 text-xs text-slate-600">
-                        Sudah dikumpul {formatDateTime(item.submittedAt)}. Nilai akan tampil setelah divalidasi asisten.
+                        Sudah dikumpul {formatDateTime(item.submittedAt)}
+                        {item.daysLate > 0 ? ` (terlambat ${item.daysLate} hari)` : ""}. Nilai akan tampil setelah divalidasi asisten.
                       </p>
                     )}
 
@@ -235,8 +249,20 @@ export function StudentCheckPage() {
                     {item.status === "late" && (
                       <p className="mt-3 text-xs text-rose-700">
                         Belum dikumpulkan dan sudah melewati deadline
-                        {item.daysLate > 0 ? ` ${item.daysLate} hari` : ""}. Hubungi asisten praktikum.
+                        {item.daysLate > 0 ? ` ${item.daysLate} hari` : ""}. Masih bisa dikumpulkan dengan konsekuensi pengurangan nilai.
                       </p>
+                    )}
+
+                    {formLink(item) && (
+                      <a
+                        href={formLink(item)!}
+                        className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-[#fecdd3] bg-[#fdf2f4] px-3 py-2 text-xs font-semibold text-[#8a0b26] transition-colors hover:border-[#8a0b26] hover:bg-white"
+                      >
+                        {item.status === "open" || item.status === "late"
+                          ? "Kumpulkan sekarang"
+                          : "Buka form pengumpulan"}
+                        <ArrowRight size={14} weight="bold" />
+                      </a>
                     )}
                   </article>
                 );
