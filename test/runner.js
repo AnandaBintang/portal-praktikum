@@ -21,6 +21,7 @@ import {
   filterAssignmentsForStudent,
   filterAssignmentsForUser,
 } from "../server/authLogic.js";
+import { buildStudentCheck } from "../server/studentCheck.js";
 
 console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
 
@@ -434,6 +435,58 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.strictEqual(isTruncatedAiResponse({ finish_reason: null }), false);
   assert.strictEqual(isTruncatedAiResponse(null), false);
   assert.strictEqual(isTruncatedAiResponse(undefined), false);
+}
+
+
+// --- Cek tugas mahasiswa: status per tugas dan ringkasannya ---
+
+{
+  const students = [
+    { nim: "108072600098", name: "ABHIZAR IBNU PRAJATAMA", class: "IF-50-REG-04" },
+    { nim: "108112500014", name: "MAHASISWA BD", class: "05-01" },
+  ];
+  const now = new Date("2026-12-10T00:00:00.000Z");
+  const assignments = [
+    { id: "week-1", title: "Week 1", prodi: "informatika", week: 1, deadline: "2026-12-01T00:00:00.000Z", targetClasses: ["IF-50-REG-04"] },
+    { id: "week-2", title: "Week 2", prodi: "informatika", week: 2, deadline: "2026-12-02T00:00:00.000Z", targetClasses: ["IF-50-REG-04"] },
+    { id: "week-3", title: "Week 3", prodi: "informatika", week: 3, deadline: "2026-12-20T00:00:00.000Z", targetClasses: ["IF-50-REG-04"] },
+    { id: "week-4", title: "Week 4", prodi: "informatika", week: 4, deadline: "2026-12-03T00:00:00.000Z", targetClasses: ["IF-50-REG-04"] },
+    { id: "week-5", title: "Week 5", prodi: "bisnis-digital", week: 5, deadline: "2026-12-04T00:00:00.000Z", targetClasses: ["05-01"] },
+    { id: "week-6", title: "Week 6", prodi: "informatika", week: 6, deadline: "2026-12-05T00:00:00.000Z", targetClasses: ["IF-50-REG-04"], isGroupTask: true },
+  ];
+  const submissions = [
+    { id: "s1", assignmentId: "week-1", studentNim: "108072600098", status: "VALIDATED", isValidated: true, finalScore: 88, feedback: "bagus" },
+    { id: "s2", assignmentId: "week-2", studentNim: "108072600098", status: "PENDING_REVIEW", isValidated: false, draftScore: 75, finalScore: null },
+    { id: "s3", assignmentId: "week-6", studentNim: "108072600099", status: "VALIDATED", isValidated: true, finalScore: 90,
+      groupMembers: [{ nim: "108072600099", name: "KETUA" }, { nim: "108072600098", name: "ABHIZAR IBNU PRAJATAMA" }] },
+  ];
+
+  const result = buildStudentCheck({ students, assignments, submissions, nim: "108072600098", now });
+  assert.strictEqual(result.found, true);
+  assert.strictEqual(result.student.class, "IF-50-REG-04");
+  assert.strictEqual(result.student.prodi, "informatika");
+
+  const byId = Object.fromEntries(result.items.map((i) => [i.assignmentId, i]));
+  assert.strictEqual(result.items.length, 5, "hanya tugas kelasnya yang dihitung");
+  assert.strictEqual(byId["week-1"].status, "graded");
+  assert.strictEqual(byId["week-1"].score, 88);
+  assert.strictEqual(byId["week-2"].status, "pending");
+  assert.strictEqual(byId["week-2"].score, null, "nilai draf tidak boleh bocor");
+  assert.strictEqual(byId["week-3"].status, "open");
+  assert.strictEqual(byId["week-4"].status, "late");
+  assert.strictEqual(byId["week-6"].status, "graded", "anggota kelompok dihitung sudah mengumpul");
+  assert.strictEqual(byId["week-6"].score, 90);
+
+  assert.strictEqual(result.summary.total, 5);
+  assert.strictEqual(result.summary.graded, 2);
+  assert.strictEqual(result.summary.pending, 1);
+  assert.strictEqual(result.summary.open, 1);
+  assert.strictEqual(result.summary.late, 1);
+  assert.strictEqual(result.summary.notSubmitted, 2);
+  assert.strictEqual(result.summary.average, 89, "rata-rata hanya dari nilai tervalidasi");
+
+  const missing = buildStudentCheck({ students, assignments, submissions, nim: "000", now });
+  assert.strictEqual(missing.found, false);
 }
 
 console.log("All unit tests passed successfully!");

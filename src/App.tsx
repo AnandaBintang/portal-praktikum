@@ -25,7 +25,14 @@ import { GradingModal, SubmissionItem, RubricScores } from "./components/Grading
 import { ManageStudentsModal } from "./components/ManageStudentsModal";
 import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
 import { QuizBonusRecord } from "./components/QuizBonusModal";
+import { StudentCheckPage } from "./components/StudentCheckPage";
 import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
+
+// Halaman cek tugas berdiri sendiri: tidak memakai state portal maupun prodi.
+function isCheckPath(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.location.pathname.toLowerCase().startsWith("/cek");
+}
 
 function getProdiFromPath(): ProdiType | null {
   if (typeof window !== "undefined") {
@@ -401,6 +408,10 @@ export default function App() {
     }
   }, [activePortal, asprakUser, currentProdi]);
 
+  if (isCheckPath()) {
+    return <StudentCheckPage />;
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f1f5f9] text-slate-900 font-sans antialiased selection:bg-[#8a0b26] selection:text-white">
       {/* ── Minimalist Top Nav ── */}
@@ -578,6 +589,25 @@ export default function App() {
                 </div>
               </button>
             </div>
+
+            {/* Cek tugas dan nilai */}
+            <a
+              href="/cek"
+              className="flex items-center justify-between gap-3 bg-white border border-slate-200 hover:border-[#8a0b26] rounded-2xl p-5 transition-colors group shadow-xs"
+            >
+              <div>
+                <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#8a0b26]">Riwayat Praktikum</p>
+                <p className="mt-1 text-sm font-semibold text-slate-900 group-hover:text-[#8a0b26] transition-colors">
+                  Cek tugas yang belum dikumpul dan nilai
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Masukkan NIM, lihat status tiap pekan beserta nilai yang sudah divalidasi asisten.
+                </p>
+              </div>
+              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+                <ArrowSquareOut size={18} weight="bold" />
+              </div>
+            </a>
 
             {/* Information Note Card */}
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs text-xs text-slate-500 space-y-1">

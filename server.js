@@ -12,6 +12,7 @@ import {
   filterAssignmentsForStudent,
 } from "./server/authLogic.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
+import { buildStudentCheck } from "./server/studentCheck.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -546,6 +547,25 @@ app.delete("/api/assignments/:id", (req, res) => {
 
   writeJson("assignments.json", assignments);
   res.json({ success: true, message: "Tugas berhasil dihapus!" });
+});
+
+// ── CEK TUGAS MAHASISWA ──
+// Dipakai halaman /cek: satu NIM, hasilnya tugas kelasnya sendiri.
+app.get("/api/check", (req, res) => {
+  const nim = String(req.query.nim || "").trim();
+  if (!/^\d{6,20}$/.test(nim)) {
+    return res.status(400).json({ success: false, message: "NIM harus berupa 6 sampai 20 angka." });
+  }
+  const result = buildStudentCheck({
+    students: readJson("students.json", []),
+    assignments: readJson("assignments.json", []),
+    submissions: readJson("submissions.json", []),
+    nim,
+  });
+  if (!result.found) {
+    return res.status(404).json({ success: false, message: "NIM tidak terdaftar pada praktikum ini." });
+  }
+  res.json({ success: true, data: result });
 });
 
 // ── STUDENTS CRUD ──
