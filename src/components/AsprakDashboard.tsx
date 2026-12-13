@@ -760,7 +760,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                               {onTimeSubId === sub.id ? "Memproses..." : "Tandai Tepat Waktu"}
                             </button>
                           )}
-                          {sub.isLate && sub.resubmissionCount && sub.resubmissionCount > 0 && (
+                          {sub.isLate && (sub.resubmissionCount ?? 0) > 0 && (
                             <span
                               className="px-2 py-1 rounded-lg text-[10px] font-mono text-slate-500 bg-slate-50 border border-slate-200"
                               title="Sudah mengumpulkan ulang. Tinjau dan tandai manual lewat Edit Nilai."
