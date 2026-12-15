@@ -1,8 +1,11 @@
 /**
- * Mirror JSON -> MySQL (dual-write, best-effort).
- * Setiap writeJson ke file data juga di-mirror ke MySQL di background.
- * Gagal mirror TIDAK menggagalkan request (log saja). Baca tetap dari JSON
- * sampai migrasi penuh divalidasi.
+ * Mirror JSON -> MySQL (dual-write).
+ *
+ * Dipanggil dari writeJson. Mirror sekarang di-await oleh writeJson
+ * (lihat server.js) supaya respons request hanya dikirim setelah
+ * MySQL selesai menulis — bukan lagi fire-and-forget. Bila mirror
+ * gagal, error tetap dilempar ke pemanggil; writeJson yang gagal
+ * mirror tidak lagi diam-diam dianggap sukses.
  */
 import { getPool } from "./db.js";
 
@@ -17,8 +20,31 @@ const bool = (v) => (v ? 1 : 0);
 const str = (v) => (v === null || v === undefined ? "" : String(v));
 const jstr = (v) => (v === null || v === undefined ? null : JSON.stringify(v));
 
+async function deleteStaleIds(pool, table, keyCol, keepIds) {
+  const [rows] = await pool.query(`SELECT \`${keyCol}\` AS k FROM \`${table}\``);
+  const keep = new Set((keepIds || []).map((v) => String(v)));
+  const stale = rows.map((r) => String(r.k)).filter((k) => !keep.has(k));
+  for (const k of stale) {
+    await pool.execute(`DELETE FROM \`${table}\` WHERE \`${keyCol}\` = ?`, [k]);
+  }
+  return stale;
+}
+
 async function mirrorStudents(rows) {
   const pool = getPool();
+  // Student yatim hanya boleh hilang bila tidak lagi dirujuk submission;
+  // submission JSON adalah kebenaran untuk relasi itu pada tahap transisi.
+  const [dbRows] = await pool.query("SELECT nim FROM students");
+  const keepNims = new Set(rows.map((s) => String(s.nim)));
+  for (const r of dbRows) {
+    if (keepNims.has(String(r.nim))) continue;
+    const [[ref]] = await pool.query("SELECT COUNT(*) c FROM submissions WHERE student_nim = ?", [r.nim]);
+    if (Number(ref.c) > 0) {
+      console.warn(`MySQL mirror: student yatim ${r.nim} dibiarkan (masih dirujuk ${ref.c} submissions)`);
+      continue;
+    }
+    await pool.execute("DELETE FROM students WHERE nim = ?", [r.nim]);
+  }
   for (const s of rows) {
     await pool.execute(
       `INSERT INTO students (nim, name, class) VALUES (?,?,?)
@@ -30,6 +56,19 @@ async function mirrorStudents(rows) {
 
 async function mirrorAssignments(rows) {
   const pool = getPool();
+  // Assignment yatim hanya dihapus bila tidak lagi dirujuk submissions/quiz.
+  const [dbRows] = await pool.query("SELECT id FROM assignments");
+  const keepIds = new Set(rows.map((a) => String(a.id)));
+  for (const r of dbRows) {
+    if (keepIds.has(String(r.id))) continue;
+    const [[subRef]] = await pool.query("SELECT COUNT(*) c FROM submissions WHERE assignment_id = ?", [r.id]);
+    const [[quizRef]] = await pool.query("SELECT COUNT(*) c FROM quiz_bonus WHERE assignment_id = ?", [r.id]);
+    if (Number(subRef.c) > 0 || Number(quizRef.c) > 0) {
+      console.warn(`MySQL mirror: assignment yatim ${r.id} dibiarkan (submissions=${subRef.c}, quiz=${quizRef.c})`);
+      continue;
+    }
+    await pool.execute("DELETE FROM assignments WHERE id = ?", [r.id]);
+  }
   for (const a of rows) {
     await pool.execute(
       `INSERT INTO assignments (id, week, title, course, prodi, target_classes, description, deadline, attachment_url, created_at, is_group_task)
@@ -50,6 +89,7 @@ async function mirrorAssignments(rows) {
 
 async function mirrorUsers(rows) {
   const pool = getPool();
+  await deleteStaleIds(pool, "users", "username", rows.map((u) => u.username));
   for (const u of rows) {
     await pool.execute(
       `INSERT INTO users (id, username, password, name, role, prodi, assigned_classes)
@@ -66,6 +106,7 @@ async function mirrorUsers(rows) {
 
 async function mirrorSubmissions(rows) {
   const pool = getPool();
+  await deleteStaleIds(pool, "submissions", "id", rows.map((s) => s.id));
   for (const s of rows) {
     await pool.execute(
       `INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi,
@@ -127,6 +168,7 @@ async function mirrorSubmissions(rows) {
 
 async function mirrorQuizBonus(rows) {
   const pool = getPool();
+  await deleteStaleIds(pool, "quiz_bonus", "id", rows.map((r) => r.id));
   for (const r of rows) {
     await pool.execute(
       `INSERT INTO quiz_bonus (id, assignment_id, week, student_class, prodi,
@@ -145,26 +187,15 @@ async function mirrorQuizBonus(rows) {
 }
 
 /**
- * Dipanggil setelah writeJson sukses. Fire-and-forget: error hanya di-log.
- * submissions.json besar (382+ record) jadi mirror-nya dibatasi ke record yang
- * berubah? Tidak: upsert per-row idempotent, tapi full mirror tiap write mahal.
- * Kompromi: mirror full hanya untuk file kecil; untuk submissions mirror
- * incremental via record yang disentuh. Di sini writeJson tidak tahu record mana,
- * jadi mirror full tapi di-batch dalam transaksi implisit per-row.
- * ponytail: ganti ke mirror incremental (kirim changed rows) saat submissions > 2000.
+ * Dipanggil setelah writeJson sukses menulis file.
+ * Mengembalikan Promise yang selesai hanya setelah upsert MySQL selesai,
+ * sehingga pemanggil dapat menunggu konfirmasi tulis sebelum merespons.
  */
-export function mirrorToMysql(fileName, data) {
-  // Jangan blokir request. Jangan lempar error keluar.
-  queueMicrotask(async () => {
-    try {
-      if (!Array.isArray(data)) return;
-      if (fileName === "students.json") await mirrorStudents(data);
-      else if (fileName === "assignments.json") await mirrorAssignments(data);
-      else if (fileName === "users.json") await mirrorUsers(data);
-      else if (fileName === "quiz-bonus.json") await mirrorQuizBonus(data);
-      else if (fileName === "submissions.json") await mirrorSubmissions(data);
-    } catch (e) {
-      console.error(`MySQL mirror gagal (${fileName}):`, e.message);
-    }
-  });
+export async function mirrorToMysql(fileName, data) {
+  if (!Array.isArray(data)) return;
+  if (fileName === "students.json") await mirrorStudents(data);
+  else if (fileName === "assignments.json") await mirrorAssignments(data);
+  else if (fileName === "users.json") await mirrorUsers(data);
+  else if (fileName === "quiz-bonus.json") await mirrorQuizBonus(data);
+  else if (fileName === "submissions.json") await mirrorSubmissions(data);
 }

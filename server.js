@@ -109,11 +109,12 @@ function readJson(fileName, fallback = []) {
   }
 }
 
-function writeJson(fileName, data) {
+async function writeJson(fileName, data) {
   const filePath = path.join(DATA_DIR, fileName);
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
-  // Dual-write safety: mirror ke MySQL best-effort, JSON tetap sumber baca.
-  mirrorToMysql(fileName, data);
+  // Dual-write terkonfirmasi: respons hanya setelah MySQL selesai mirror.
+  // JSON tetap ditulis selama tahap transisi sebagai cermin/file backup.
+  await mirrorToMysql(fileName, data);
 }
 
 // Baca bertahap dari MySQL (sudah tervalidasi 1:1 dengan JSON).
@@ -281,7 +282,7 @@ app.get("/api/quiz-bonus", async (req, res) => {
   res.json({ success: true, data: records });
 });
 
-app.post("/api/quiz-bonus", (req, res) => {
+app.post("/api/quiz-bonus", async (req, res) => {
   const { assignmentId, studentClass, rank1Nim, rank2Nim, rank3Nim, asprakName } = req.body || {};
 
   const assignments = readJson("assignments.json", []);
@@ -322,12 +323,12 @@ app.post("/api/quiz-bonus", (req, res) => {
   };
   if (idx !== -1) records[idx] = record;
   else records.push(record);
-  writeJson("quiz-bonus.json", records);
+  await writeJson("quiz-bonus.json", records);
 
   const submissions = reconcileQuizBonusSubmissions(
     readJson("submissions.json", []), assignmentId, studentClass, record, record, students, now
   );
-  writeJson("submissions.json", submissions);
+  await writeJson("submissions.json", submissions);
   res.json({
     success: true,
     data: record,
@@ -466,7 +467,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
   };
 
   assignments.push(newAssignment);
-  writeJson("assignments.json", assignments);
+  await writeJson("assignments.json", assignments);
 
   res.json({ success: true, data: newAssignment });
 });
@@ -531,11 +532,11 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
       : (current.isGroupTask || false),
   };
 
-  writeJson("assignments.json", assignments);
+  await writeJson("assignments.json", assignments);
   res.json({ success: true, data: assignments[index] });
 });
 
-app.delete("/api/assignments/:id", (req, res) => {
+app.delete("/api/assignments/:id", async (req, res) => {
   let assignments = readJson("assignments.json", []);
   const initialLen = assignments.length;
   assignments = assignments.filter((a) => a.id !== req.params.id);
@@ -544,7 +545,7 @@ app.delete("/api/assignments/:id", (req, res) => {
     return res.status(404).json({ success: false, message: "Tugas tidak ditemukan!" });
   }
 
-  writeJson("assignments.json", assignments);
+  await writeJson("assignments.json", assignments);
   res.json({ success: true, message: "Tugas berhasil dihapus!" });
 });
 
@@ -573,7 +574,7 @@ app.get("/api/students", async (_req, res) => {
   res.json({ success: true, data: students });
 });
 
-app.post("/api/students", (req, res) => {
+app.post("/api/students", async (req, res) => {
   const { nim, name, studentClass } = req.body;
   if (!nim || !name) {
     return res.status(400).json({ success: false, message: "NIM dan Nama wajib diisi!" });
@@ -595,12 +596,12 @@ app.post("/api/students", (req, res) => {
   students.push(newStudent);
   // Sort alphabetically by name
   students.sort((a, b) => a.name.localeCompare(b.name));
-  writeJson("students.json", students);
+  await writeJson("students.json", students);
 
   res.json({ success: true, data: newStudent });
 });
 
-app.put("/api/students/:nim", (req, res) => {
+app.put("/api/students/:nim", async (req, res) => {
   const students = readJson("students.json", []);
   const index = students.findIndex((s) => s.nim === req.params.nim);
 
@@ -615,11 +616,11 @@ app.put("/api/students/:nim", (req, res) => {
     class: studentClass ? studentClass.trim() : students[index].class,
   };
 
-  writeJson("students.json", students);
+  await writeJson("students.json", students);
   res.json({ success: true, data: students[index] });
 });
 
-app.delete("/api/students/:nim", (req, res) => {
+app.delete("/api/students/:nim", async (req, res) => {
   let students = readJson("students.json", []);
   const initialLen = students.length;
   students = students.filter((s) => s.nim !== req.params.nim);
@@ -628,11 +629,11 @@ app.delete("/api/students/:nim", (req, res) => {
     return res.status(404).json({ success: false, message: "Mahasiswa tidak ditemukan!" });
   }
 
-  writeJson("students.json", students);
+  await writeJson("students.json", students);
   res.json({ success: true, message: "Mahasiswa berhasil dihapus!" });
 });
 
-app.post("/api/students/bulk", (req, res) => {
+app.post("/api/students/bulk", async (req, res) => {
   const { csvText, defaultClass } = req.body;
   if (!csvText) {
     return res.status(400).json({ success: false, message: "Data teks CSV tidak boleh kosong!" });
@@ -658,7 +659,7 @@ app.post("/api/students/bulk", (req, res) => {
   });
 
   students.sort((a, b) => a.name.localeCompare(b.name));
-  writeJson("students.json", students);
+  await writeJson("students.json", students);
 
   res.json({ success: true, addedCount, totalStudents: students.length });
 });
@@ -879,7 +880,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       }
     }
 
-    writeJson("submissions.json", submissions);
+    await writeJson("submissions.json", submissions);
 
     // Respond to student cleanly WITHOUT exposing autograding score
     res.json({
@@ -909,7 +910,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
 });
 
 // Asprak Override / Regrade & Validation Endpoint
-app.put("/api/submissions/:id/grade", (req, res) => {
+app.put("/api/submissions/:id/grade", async (req, res) => {
   const { finalScore, feedback, asprakName, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
   const submissions = readJson("submissions.json", []);
   const index = submissions.findIndex((s) => s.id === req.params.id);
@@ -985,7 +986,7 @@ app.put("/api/submissions/:id/grade", (req, res) => {
     }
   }
 
-  writeJson("submissions.json", submissions);
+  await writeJson("submissions.json", submissions);
   res.json({ success: true, data: submissions[index], groupPropagated });
 });
 
@@ -994,7 +995,7 @@ app.put("/api/submissions/:id/grade", (req, res) => {
  * Dipakai ketika mahasiswa terlanjur dianggap terlambat padahal pengajar
  * mengizinkan pengumpulan ulang tanpa potongan waktu.
  */
-app.post("/api/submissions/:id/on-time", (req, res) => {
+app.post("/api/submissions/:id/on-time", async (req, res) => {
   const { asprakName, note } = req.body || {};
   const submissions = readJson("submissions.json", []);
   const index = submissions.findIndex((s) => s.id === req.params.id);
@@ -1011,7 +1012,7 @@ app.post("/api/submissions/:id/on-time", (req, res) => {
     lateOverrideNote: note ? String(note).trim() : "Ditandai tepat waktu oleh pengajar.",
   };
 
-  writeJson("submissions.json", submissions);
+  await writeJson("submissions.json", submissions);
   res.json({ success: true, data: submissions[index] });
 });
 
