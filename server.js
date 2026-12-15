@@ -93,7 +93,13 @@ const uploadSubmission = multer({
   },
 });
 
-// Helper: JSON Persistence with safe read/write
+// Helper: JSON archive (bukan lagi sumber runtime).
+// Sejak migrasi penuh, MySQL adalah satu-satunya sumber baca/tulis portal.
+// File JSON di data/ hanya dipertahankan sebagai arsip/backup dan untuk
+// script migrasi/validasi. readJson dipakai loader hanya bila PENGGUNA
+// secara eksplisit mengaktifkan fallback darurat; default-nya tidak.
+const ALLOW_JSON_FALLBACK = process.env.PORTAL_ALLOW_JSON_FALLBACK === "1";
+
 function readJson(fileName, fallback = []) {
   const filePath = path.join(DATA_DIR, fileName);
   try {
@@ -112,18 +118,21 @@ function readJson(fileName, fallback = []) {
 async function writeJson(fileName, data) {
   const filePath = path.join(DATA_DIR, fileName);
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
-  // Dual-write terkonfirmasi: respons hanya setelah MySQL selesai mirror.
-  // JSON tetap ditulis selama tahap transisi sebagai cermin/file backup.
+  // MySQL adalah sumber kebenaran: respons hanya setelah mirror selesai.
+  // File JSON ditulis sebagai arsip cermin selama masa transisi.
   await mirrorToMysql(fileName, data);
 }
 
-// Baca bertahap dari MySQL (sudah tervalidasi 1:1 dengan JSON).
-// Fallback JSON hanya bila MySQL gagal, agar route tetap hidup saat DB down.
+// Baca dari MySQL sebagai satu-satunya sumber runtime.
+// Fallback JSON hanya bila PORTAL_ALLOW_JSON_FALLBACK=1 disetel eksplisit;
+// default-nya error MySQL dilempar agar kegagalan DB terlihat, bukan
+// menyembunyikan data basi dari file lama.
 async function loadStudentsForRead() {
   try {
     return await loadStudents();
   } catch (err) {
-    console.error("MySQL read students gagal, fallback JSON:", err.message);
+    if (!ALLOW_JSON_FALLBACK) throw err;
+    console.error("MySQL read students gagal, fallback JSON (darurat):", err.message);
     return readJson("students.json", []);
   }
 }
@@ -132,7 +141,8 @@ async function loadAssignmentsForRead() {
   try {
     return await loadAssignments();
   } catch (err) {
-    console.error("MySQL read assignments gagal, fallback JSON:", err.message);
+    if (!ALLOW_JSON_FALLBACK) throw err;
+    console.error("MySQL read assignments gagal, fallback JSON (darurat):", err.message);
     return readJson("assignments.json", []);
   }
 }
@@ -141,7 +151,8 @@ async function loadSubmissionsForRead() {
   try {
     return await loadSubmissions();
   } catch (err) {
-    console.error("MySQL read submissions gagal, fallback JSON:", err.message);
+    if (!ALLOW_JSON_FALLBACK) throw err;
+    console.error("MySQL read submissions gagal, fallback JSON (darurat):", err.message);
     return readJson("submissions.json", []);
   }
 }
@@ -150,7 +161,8 @@ async function loadUsersForRead() {
   try {
     return await loadUsers();
   } catch (err) {
-    console.error("MySQL read users gagal, fallback JSON:", err.message);
+    if (!ALLOW_JSON_FALLBACK) throw err;
+    console.error("MySQL read users gagal, fallback JSON (darurat):", err.message);
     return readJson("users.json", []);
   }
 }
@@ -159,7 +171,8 @@ async function loadQuizBonusForRead() {
   try {
     return await loadQuizBonus();
   } catch (err) {
-    console.error("MySQL read quiz-bonus gagal, fallback JSON:", err.message);
+    if (!ALLOW_JSON_FALLBACK) throw err;
+    console.error("MySQL read quiz-bonus gagal, fallback JSON (darurat):", err.message);
     return readJson("quiz-bonus.json", []);
   }
 }
