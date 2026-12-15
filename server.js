@@ -12,7 +12,7 @@ import {
   filterAssignmentsForStudent,
 } from "./server/authLogic.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
-import { loadAssignments, loadStudents, loadSubmissions } from "./server/mysqlRead.js";
+import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions, loadUsers } from "./server/mysqlRead.js";
 import { buildStudentCheck } from "./server/studentCheck.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -145,6 +145,24 @@ async function loadSubmissionsForRead() {
   }
 }
 
+async function loadUsersForRead() {
+  try {
+    return await loadUsers();
+  } catch (err) {
+    console.error("MySQL read users gagal, fallback JSON:", err.message);
+    return readJson("users.json", []);
+  }
+}
+
+async function loadQuizBonusForRead() {
+  try {
+    return await loadQuizBonus();
+  } catch (err) {
+    console.error("MySQL read quiz-bonus gagal, fallback JSON:", err.message);
+    return readJson("quiz-bonus.json", []);
+  }
+}
+
 // Health menyertakan status MySQL agar ketahuan kalau mirror putus
 app.get("/api/health", (_req, res) => {
   import("./server/db.js").then(({ dbPing }) =>
@@ -155,9 +173,9 @@ app.get("/api/health", (_req, res) => {
 });
 
 // ── AUTH ENDPOINTS ──
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", async (req, res) => {
   const { username, password } = req.body;
-  const users = readJson("users.json", []);
+  const users = await loadUsersForRead();
   const authResult = authenticateUser(users, username, password);
 
   if (authResult) {
@@ -255,9 +273,9 @@ function withQuizBonusApplied(submission, rank, quizBy) {
   };
 }
 
-app.get("/api/quiz-bonus", (req, res) => {
+app.get("/api/quiz-bonus", async (req, res) => {
   const { assignmentId, class: studentClass } = req.query;
-  let records = readJson("quiz-bonus.json", []);
+  let records = await loadQuizBonusForRead();
   if (assignmentId) records = records.filter((r) => r.assignmentId === assignmentId);
   if (studentClass) records = records.filter((r) => r.studentClass === studentClass);
   res.json({ success: true, data: records });
@@ -646,9 +664,9 @@ app.post("/api/students/bulk", (req, res) => {
 });
 
 // ── SUBMISSIONS & AUTO-GRADING ──
-app.get("/api/submissions", (req, res) => {
+app.get("/api/submissions", async (req, res) => {
   const { assignmentId, studentNim } = req.query;
-  let submissions = readJson("submissions.json", []);
+  let submissions = await loadSubmissionsForRead();
 
   if (assignmentId) {
     submissions = submissions.filter((s) => s.assignmentId === assignmentId);
@@ -998,11 +1016,11 @@ app.post("/api/submissions/:id/on-time", (req, res) => {
 });
 
 // ── REKAP CSV EXPORT ──
-app.get("/api/rekap/csv", (req, res) => {
+app.get("/api/rekap/csv", async (req, res) => {
   const { prodi, class: targetClass } = req.query;
-  let students = readJson("students.json", []);
-  let assignments = readJson("assignments.json", []);
-  const submissions = readJson("submissions.json", []);
+  let students = await loadStudentsForRead();
+  let assignments = await loadAssignmentsForRead();
+  const submissions = await loadSubmissionsForRead();
 
   if (prodi) {
     const prodiClasses = prodi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"];
