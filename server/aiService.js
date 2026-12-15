@@ -65,19 +65,16 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
   let aiIndicatedReason = heuristicAi.aiIndicatedReason;
 
   let rawScore = 75;
-  let rubricScores = prodi === "bisnis-digital" ? {
-    strukturLaporan: 75,
-    tugasGuided: 75,
-    tugasUnguided: 75,
-    analisisPemahaman: 75,
-    kreativitasInisiatif: 75,
-  } : undefined;
+  // Penilaian Bisnis Digital sekarang holistik seperti Informatika: satu
+  // rawScore dari model, tanpa rincian aspek. rubricScores hanya terisi
+  // bila model lama masih mengirimnya dan parser menerimanya.
+  let rubricScores = undefined;
   let feedback = "Laporan praktikum berhasil dievaluasi otomatis.";
   let gradedBy = "Draf Rekomendasi Sistem";
 
   try {
     const systemPrompt = prodi === "bisnis-digital"
-      ? "Anda adalah asisten dosen penilai praktikum Sistem Basis Data (S1 Bisnis Digital). Evaluasi laporan berdasarkan 5 aspek Rubrik Penilaian 2026 (Struktur 10%, Tugas Guided 30%, Tugas Unguided 30%, Analisis 20%, Kreativitas 10%). Nilai pengerjaan tugas guided dan unguided berdasarkan kesesuaian dengan instruksi tugas, bukan alat atau perangkat lunak tertentu. Keluarkan HANYA JSON valid."
+      ? "Anda adalah asisten dosen penilai praktikum Sistem Basis Data (S1 Bisnis Digital). Baca isi laporan dan bandingkan langsung dengan soal tugas: nilai kelengkapan isi, kesesuaian dengan soal, bukti pengerjaan, analisis, dan kerapian, lalu beri satu skor holistik. Jangan menilai berdasarkan label atau perangkat lunak tertentu. Keluarkan HANYA JSON valid."
       : "Anda adalah asisten dosen penilai praktikum Algoritma dan Pemrograman 1 (Golang). Berikan penilaian objektif dan riil (0-100) serta deteksi indikasi AI sesuai pedoman, keluarkan HANYA JSON valid.";
 
     const callModel = (maxTokens) => fetch(url, {
@@ -141,15 +138,22 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
         console.warn("AI grading diabaikan: output tetap terpotong setelah percobaan ulang, memakai mesin heuristic.");
       }
       if (prodi === "bisnis-digital") {
-        const hasGuided = /guided/i.test(pdfText);
-        const hasUnguided = /unguided/i.test(pdfText);
-        let s = 80, g = hasGuided ? 85 : 55, u = hasUnguided ? 85 : 55, a = 75, k = 70;
-        if (pdfText.length > 2000 && hasGuided && hasUnguided) {
-          s = 90; g = 90; u = 90; a = 85; k = 80;
+        // Fallback holistik (tanpa aspek guided/unguided): bukti pengerjaan
+        // yang terlihat di teks menentukan skor kasar.
+        const hasEvidence = /create\s+table|join|select\s+/i.test(pdfText);
+        if (pdfText.length > 2000 && hasEvidence) {
+          rawScore = 88;
+          feedback = "Evaluasi otomatis fallback: laporan panjang berisi bukti pengerjaan (skema/query) yang terlihat.";
+        } else if (pdfText.length > 1000 && hasEvidence) {
+          rawScore = 80;
+          feedback = "Evaluasi otomatis fallback: ada bukti pengerjaan, namun isi laporan masih cukup singkat.";
+        } else if (pdfText.length > 500) {
+          rawScore = 65;
+          feedback = "Evaluasi otomatis fallback: laporan ada, namun bukti pengerjaan dan analisis masih sangat minim.";
+        } else {
+          rawScore = 40;
+          feedback = "Evaluasi otomatis fallback: isi laporan sangat singkat, belum memenuhi spesifikasi tugas.";
         }
-        rubricScores = { strukturLaporan: s, tugasGuided: g, tugasUnguided: u, analisisPemahaman: a, kreativitasInisiatif: k };
-        rawScore = Math.round((s * 0.10 + g * 0.30 + u * 0.30 + a * 0.20 + k * 0.10) * 10) / 10;
-        feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasGuided ? "terdokumentasi" : "belum terdokumentasi"}), tugas unguided (${hasUnguided ? "terdokumentasi" : "belum terdokumentasi"}).`;
       } else {
         if (pdfText.length > 2500 && pdfText.includes("package main")) {
           rawScore = 90;
@@ -170,15 +174,20 @@ export async function gradeSubmissionWithAi(assignment, student, pdfText, penalt
   } catch (err) {
     console.error("Auto-grading AI error:", err.message);
     if (prodi === "bisnis-digital") {
-      const hasGuided = /guided/i.test(pdfText);
-      const hasUnguided = /unguided/i.test(pdfText);
-      let s = 80, g = hasGuided ? 85 : 55, u = hasUnguided ? 85 : 55, a = 75, k = 70;
-      if (pdfText.length > 2000 && hasGuided && hasUnguided) {
-        s = 90; g = 90; u = 90; a = 85; k = 80;
+      const hasEvidence = /create\s+table|join|select\s+/i.test(pdfText);
+      if (pdfText.length > 2000 && hasEvidence) {
+        rawScore = 88;
+        feedback = "Evaluasi otomatis fallback: laporan panjang berisi bukti pengerjaan (skema/query) yang terlihat.";
+      } else if (pdfText.length > 1000 && hasEvidence) {
+        rawScore = 80;
+        feedback = "Evaluasi otomatis fallback: ada bukti pengerjaan, namun isi laporan masih cukup singkat.";
+      } else if (pdfText.length > 500) {
+        rawScore = 65;
+        feedback = "Evaluasi otomatis fallback: laporan ada, namun bukti pengerjaan dan analisis masih sangat minim.";
+      } else {
+        rawScore = 40;
+        feedback = "Evaluasi otomatis fallback: isi laporan sangat singkat, belum memenuhi spesifikasi tugas.";
       }
-      rubricScores = { strukturLaporan: s, tugasGuided: g, tugasUnguided: u, analisisPemahaman: a, kreativitasInisiatif: k };
-      rawScore = Math.round((s * 0.10 + g * 0.30 + u * 0.30 + a * 0.20 + k * 0.10) * 10) / 10;
-      feedback = `Evaluasi laporan Sistem Basis Data (Rubrik 2026): Tugas guided (${hasGuided ? "terdokumentasi" : "belum terdokumentasi"}), tugas unguided (${hasUnguided ? "terdokumentasi" : "belum terdokumentasi"}).`;
     } else {
       if (pdfText.length > 2500 && pdfText.includes("package main")) {
         rawScore = 90;

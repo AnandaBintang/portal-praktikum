@@ -317,6 +317,39 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.strictEqual(res.isAiIndicated, false);
 }
 
+// Test 11b: Prompt Bisnis Digital sekarang holistik (tanpa guided/unguided),
+// dan respons satu rawScore ter-parse apa adanya.
+{
+  const prompt = buildGradingPrompt(
+    { title: "Week 1", description: "Buat skema relasi perpustakaan lengkap." },
+    { nim: "9900000001", name: "Mahasiswa Uji" },
+    "isi laporan uji",
+    "bisnis-digital"
+  );
+  assert.strictEqual(prompt.includes("Tugas Guided"), false, "Prompt BD tidak boleh lagi memakai aspek guided");
+  assert.strictEqual(prompt.includes("Tugas Unguided"), false, "Prompt BD tidak boleh lagi memakai aspek unguided");
+  assert.strictEqual(prompt.includes("rubricScores"), false, "Prompt BD holistik tidak boleh meminta rubricScores");
+  assert.ok(prompt.includes("86"), "Prompt harus memuat target label Sangat Baik 86-100");
+  assert.ok(prompt.includes("minimal dapat 80") === false, "Prinsip longgar lama (minimal 80) harus digantikan");
+  assert.ok(/Sangat Baik/.test(prompt), "Prompt harus menyebut label Sangat Baik");
+
+  const promptIf = buildGradingPrompt(
+    { title: "Week 1", description: "Buat program Golang." },
+    { nim: "9900000002", name: "Mahasiswa Uji" },
+    "isi laporan uji",
+    "informatika"
+  );
+  assert.ok(promptIf.includes("86"), "Prompt Informatika harus memuat target 86-100");
+  assert.strictEqual(promptIf.includes("minimal dapat 80"), false, "Prinsip Informatika lama harus digantikan");
+
+  const res = parseAiGradingResponse(
+    JSON.stringify({ rawScore: 88, feedback: "Laporan tuntas dan sesuai soal.", isAiIndicated: false, aiIndicatedReason: "" }),
+    "bisnis-digital"
+  );
+  assert.strictEqual(res.rawScore, 88, "Respons holistik BD harus memakai rawScore model apa adanya");
+  assert.strictEqual(res.rubricScores, undefined, "Respons holistik tidak membawa rubricScores");
+}
+
 // Test 12: Production users.json RBAC integrity
 {
   const fs = await import("node:fs");

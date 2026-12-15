@@ -385,32 +385,13 @@ Tugas Mahasiswa: "${assignment.title}"
 Spesifikasi Tugas:
 ${assignment.description}
 
-Pedoman Penilaian Berdasarkan Panduan Rubrik Penilaian Laporan Praktikum 2026:
-1. Struktur Laporan (Bobot 10%): Kerapian penyusunan laporan, format yang jelas, dan minim kesalahan penulisan/typo.
-   - 86-100: Sangat terstruktur, mengikuti format sempurna, tanpa kesalahan penulisan.
-   - 71-85: Struktur baik dengan sedikit kesalahan format atau penulisan.
-   - 60-70: Ada beberapa kesalahan format atau struktur kurang jelas.
-   - 0-59: Kurang baik, format banyak tidak sesuai, banyak kesalahan penulisan.
-2. Penyelesaian Tugas Guided (Bobot 30%):
-   - 86-100: Seluruh langkah tugas guided dikerjakan dan berhasil sesuai instruksi, dokumentasi (screenshot/output) lengkap dan jelas.
-   - 71-85: Tugas guided selesai baik, hasil berjalan lancar dengan sedikit kekurangan dokumentasi.
-   - 60-70: Ada kendala pada hasil tugas guided atau dokumentasi kurang lengkap.
-   - 0-59: Tidak selesai atau kesalahan fatal.
-3. Penyelesaian Tugas Unguided (Bobot 30%):
-   - 86-100: Penyelesaian tugas unguided sangat tepat sesuai instruksi, seluruh komponen wajib (skema/rancangan/kode/analisis) lengkap dan konsisten.
-   - 71-85: Sebagian besar tugas unguided selesai baik dengan sedikit kesalahan minor.
-   - 60-70: Selesai namun terdapat kesalahan besar atau tidak lengkap.
-   - 0-59: Sebagian besar tidak diselesaikan dengan benar atau tidak selesai sama sekali.
-4. Analisis dan Pemahaman Konsep (Bobot 20%):
-   - 86-100: Analisis sangat tepat dan menunjukkan pemahaman mendalam konsep basis data.
-   - 71-85: Pemahaman konsep baik, namun analisis kurang mendalam atau ada kesalahan kecil.
-   - 60-70: Cukup, namun kurang detail atau kurang tepat.
-   - 0-59: Lemah dan pemahaman konsep terbatas.
-5. Kreativitas dan Inisiatif (Bobot 10%):
-   - 86-100: Menunjukkan kreativitas tinggi, solusi inovatif, atau fitur skema yang orisinal.
-   - 71-85: Kreativitas baik namun tidak sepenuhnya konsisten.
-   - 60-70: Terbatas, lebih banyak mengikuti instruksi dasar.
-   - 0-59: Minim kreativitas, hanya mengikuti instruksi dasar tanpa eksplorasi.
+Pedoman Penilaian Holistik (langsung dari isi laporan terhadap soal tugas):
+Baca isi laporan mahasiswa dan bandingkan dengan Spesifikasi Tugas di atas. Nilai satu skor akhir berdasarkan:
+1. Kelengkapan isi: apakah seluruh komponen yang diminta soal ada di laporan (teori, rancangan/skema, langkah pengerjaan, bukti/output, analisis, ringkasan).
+2. Kesesuaian dengan soal: apakah yang dikerjakan mahasiswa menjawab butir-butir Spesifikasi Tugas, bukan topik lain.
+3. Bukti pengerjaan: apakah ada bukti nyata mahasiswa mengerjakan (langkah, query/kode, screenshot/output, tabel hasil), bukan sekadar klaim selesai.
+4. Analisis dan pemahaman: apakah ada penjelasan alasan/urutan pengerjaan dan pemahaman konsepnya, bukan hanya menempel hasil.
+5. Kerapian penyajian: keterbacaan struktur laporan dan minimnya kesalahan penulisan.
 
 Klasifikasi Nilai:
 - 86-100: Sangat Baik
@@ -419,9 +400,9 @@ Klasifikasi Nilai:
 - 0-59: Kurang (Wajib Remidi & Revisi)
 
 Prinsip Penilaian Longgar (wajib dipatuhi):
-- Beri nilai semurah mungkin. Mahasiswa yang sudah mengumpulkan laporan lengkap (ada teori, guided, unguided, ringkasan) minimal dapat 80.
-- Kekurangan kecil (typo, format kurang rapi, screenshot kurang jelas) maksimal mengurangi 5 poin per aspek, bukan puluhan poin.
-- Nilai di bawah 80 hanya untuk laporan yang benar-benar kosong, tidak mengerjakan guided/unguided sama sekali, atau tidak ada usaha yang terlihat.
+- Beri nilai semurah mungkin. Mahasiswa yang sudah mengumpulkan laporan yang menuntaskan tugas (seluruh komponen soal dikerjakan dengan bukti pengerjaan yang terlihat) sangat dianjurkan mendapat 86-100 (Sangat Baik).
+- Kekurangan kecil (typo, format kurang rapi, screenshot kurang jelas) tidak boleh menjatuhkan laporan yang sudah tuntas ke bawah 86; pengurangan kecil seperlunya saja, bukan puluhan poin.
+- Nilai di bawah 86 hanya bila ada kekurangan nyata yang relevan: komponen soal tidak dikerjakan, bukti pengerjaan tidak ada, isi menyimpang dari soal, atau laporan benar-benar kosong/tidak ada usaha yang terlihat.
 - Jika ragu antara dua skor, selalu pilih yang lebih tinggi.
 
 Deteksi AI (AI Indicated):
@@ -434,14 +415,7 @@ ${pdfText.slice(0, 7000)}
 
 Keluarkan HANYA JSON murni tanpa markdown lain:
 {
-  "rubricScores": {
-    "strukturLaporan": <skor 0-100>,
-    "tugasGuided": <skor 0-100>,
-    "tugasUnguided": <skor 0-100>,
-    "analisisPemahaman": <skor 0-100>,
-    "kreativitasInisiatif": <skor 0-100>
-  },
-  "rawScore": <total nilai terhitung dari bobot>,
+  "rawScore": <total nilai holistik 0-100>,
   "feedback": "<catatan evaluasi singkat dan jelas>",
   "isAiIndicated": <true atau false>,
   "aiIndicatedReason": "<alasan ringkas jika terindikasi AI, atau kosong jika false>"
@@ -468,9 +442,9 @@ Klasifikasi Nilai Berdasarkan 4 Tier Rubrik Resmi:
 - < 65: Jawaban salah, tidak lengkap, tidak ada pemahaman flow (Wajib Remidi).
 
 Prinsip Penilaian Longgar (wajib dipatuhi):
-- Beri nilai semurah mungkin. Mahasiswa yang sudah mengumpulkan laporan berisi source code Golang dan penjelasan alur minimal dapat 80.
-- Kekurangan kecil (indentasi berantakan, typo, screenshot kurang jelas, penjelasan singkat tapi ada usaha) maksimal mengurangi 5 poin, bukan puluhan poin.
-- Nilai di bawah 80 hanya untuk laporan yang benar-benar kosong, tidak ada source code sama sekali, atau tidak ada usaha yang terlihat.
+- Beri nilai semurah mungkin. Mahasiswa yang sudah mengumpulkan laporan berisi source code Golang dan penjelasan alur yang menuntaskan soal sangat dianjurkan mendapat 86-100 (Sangat Baik).
+- Kekurangan kecil (indentasi berantakan, typo, screenshot kurang jelas, penjelasan singkat tapi ada usaha) tidak boleh menjatuhkan laporan yang sudah tuntas ke bawah 86; pengurangan kecil seperlunya saja, bukan puluhan poin.
+- Nilai di bawah 86 hanya bila ada kekurangan nyata yang relevan: tidak ada source code sama sekali, komponen soal tidak dikerjakan, atau benar-benar tidak ada usaha yang terlihat.
 - Jika ragu antara dua skor, selalu pilih yang lebih tinggi.
 
 Analisis Indikasi AI (AI Indicated):
