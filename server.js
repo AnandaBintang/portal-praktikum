@@ -12,6 +12,7 @@ import {
   filterAssignmentsForStudent,
 } from "./server/authLogic.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
+import { loadAssignments, loadStudents, loadSubmissions } from "./server/mysqlRead.js";
 import { buildStudentCheck } from "./server/studentCheck.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -113,6 +114,35 @@ function writeJson(fileName, data) {
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
   // Dual-write safety: mirror ke MySQL best-effort, JSON tetap sumber baca.
   mirrorToMysql(fileName, data);
+}
+
+// Baca bertahap dari MySQL (sudah tervalidasi 1:1 dengan JSON).
+// Fallback JSON hanya bila MySQL gagal, agar route tetap hidup saat DB down.
+async function loadStudentsForRead() {
+  try {
+    return await loadStudents();
+  } catch (err) {
+    console.error("MySQL read students gagal, fallback JSON:", err.message);
+    return readJson("students.json", []);
+  }
+}
+
+async function loadAssignmentsForRead() {
+  try {
+    return await loadAssignments();
+  } catch (err) {
+    console.error("MySQL read assignments gagal, fallback JSON:", err.message);
+    return readJson("assignments.json", []);
+  }
+}
+
+async function loadSubmissionsForRead() {
+  try {
+    return await loadSubmissions();
+  } catch (err) {
+    console.error("MySQL read submissions gagal, fallback JSON:", err.message);
+    return readJson("submissions.json", []);
+  }
 }
 
 // Health menyertakan status MySQL agar ketahuan kalau mirror putus
@@ -289,10 +319,10 @@ app.post("/api/quiz-bonus", (req, res) => {
 });
 
 // ── ASSIGNMENTS CRUD ──
-app.get("/api/assignments", (req, res) => {
-  let assignments = readJson("assignments.json", []);
-  const submissions = readJson("submissions.json", []);
-  const students = readJson("students.json", []);
+app.get("/api/assignments", async (req, res) => {
+  let assignments = await loadAssignmentsForRead();
+  const submissions = await loadSubmissionsForRead();
+  const students = await loadStudentsForRead();
 
   const { prodi, class: studentClass } = req.query;
   if (prodi || studentClass) {
@@ -324,8 +354,8 @@ app.get("/api/assignments", (req, res) => {
   res.json({ success: true, data: enriched });
 });
 
-app.get("/api/assignments/:id", (req, res) => {
-  const assignments = readJson("assignments.json", []);
+app.get("/api/assignments/:id", async (req, res) => {
+  const assignments = await loadAssignmentsForRead();
   const asg = assignments.find((a) => a.id === req.params.id);
   if (!asg) return res.status(404).json({ success: false, message: "Tugas tidak ditemukan" });
   res.json({ success: true, data: asg });
@@ -502,15 +532,15 @@ app.delete("/api/assignments/:id", (req, res) => {
 
 // ── CEK TUGAS MAHASISWA ──
 // Dipakai halaman /cek: satu NIM, hasilnya tugas kelasnya sendiri.
-app.get("/api/check", (req, res) => {
+app.get("/api/check", async (req, res) => {
   const nim = String(req.query.nim || "").trim();
   if (!/^\d{6,20}$/.test(nim)) {
     return res.status(400).json({ success: false, message: "NIM harus berupa 6 sampai 20 angka." });
   }
   const result = buildStudentCheck({
-    students: readJson("students.json", []),
-    assignments: readJson("assignments.json", []),
-    submissions: readJson("submissions.json", []),
+    students: await loadStudentsForRead(),
+    assignments: await loadAssignmentsForRead(),
+    submissions: await loadSubmissionsForRead(),
     nim,
   });
   if (!result.found) {
@@ -520,8 +550,8 @@ app.get("/api/check", (req, res) => {
 });
 
 // ── STUDENTS CRUD ──
-app.get("/api/students", (_req, res) => {
-  const students = readJson("students.json", []);
+app.get("/api/students", async (_req, res) => {
+  const students = await loadStudentsForRead();
   res.json({ success: true, data: students });
 });
 

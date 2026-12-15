@@ -96,8 +96,12 @@ async function run() {
            ai_indicated_reason, status, graded_at, graded_by, extracted_snippet, is_validated,
            is_resubmission, resubmitted_at, previous_submitted_at, previous_file_name,
            resubmission_count, quiz_rank, quiz_bonus, quiz_bonus_by, quiz_bonus_at,
+           quiz_base_score, quiz_previous_final_score, quiz_previous_is_validated,
+           quiz_previous_status, quiz_previous_graded_at, quiz_previous_graded_by,
+           quiz_previous_feedback, late_override_by, late_override_at, late_override_note,
+           regraded_at, regrade_model, regrade_rubric,
            group_id, group_members, is_group_leader)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON DUPLICATE KEY UPDATE assignment_id=VALUES(assignment_id), student_nim=VALUES(student_nim),
            student_name=VALUES(student_name), student_class=VALUES(student_class), prodi=VALUES(prodi),
            submitted_at=VALUES(submitted_at), file_name=VALUES(file_name), file_path=VALUES(file_path),
@@ -111,6 +115,12 @@ async function run() {
            previous_submitted_at=VALUES(previous_submitted_at), previous_file_name=VALUES(previous_file_name),
            resubmission_count=VALUES(resubmission_count), quiz_rank=VALUES(quiz_rank),
            quiz_bonus=VALUES(quiz_bonus), quiz_bonus_by=VALUES(quiz_bonus_by), quiz_bonus_at=VALUES(quiz_bonus_at),
+           quiz_base_score=VALUES(quiz_base_score), quiz_previous_final_score=VALUES(quiz_previous_final_score),
+           quiz_previous_is_validated=VALUES(quiz_previous_is_validated), quiz_previous_status=VALUES(quiz_previous_status),
+           quiz_previous_graded_at=VALUES(quiz_previous_graded_at), quiz_previous_graded_by=VALUES(quiz_previous_graded_by),
+           quiz_previous_feedback=VALUES(quiz_previous_feedback), late_override_by=VALUES(late_override_by),
+           late_override_at=VALUES(late_override_at), late_override_note=VALUES(late_override_note),
+           regraded_at=VALUES(regraded_at), regrade_model=VALUES(regrade_model), regrade_rubric=VALUES(regrade_rubric),
            group_id=VALUES(group_id), group_members=VALUES(group_members), is_group_leader=VALUES(is_group_leader)`,
         [
           str(s.id), str(s.assignmentId), str(s.studentNim), str(s.studentName),
@@ -125,6 +135,12 @@ async function run() {
           Number(s.resubmissionCount) || 0,
           s.quizRank ?? null, s.quizBonus ?? null,
           s.quizBonusBy ?? null, dt(s.quizBonusAt),
+          num(s.quizBaseScore), num(s.quizPreviousFinalScore),
+          s.quizPreviousIsValidated === undefined ? null : (s.quizPreviousIsValidated ? 1 : 0),
+          s.quizPreviousStatus ?? null, dt(s.quizPreviousGradedAt),
+          s.quizPreviousGradedBy ?? null, s.quizPreviousFeedback ?? null,
+          s.lateOverrideBy ?? null, dt(s.lateOverrideAt), s.lateOverrideNote ?? null,
+          dt(s.regradedAt), s.regradeModel ?? null, s.regradeRubric ?? null,
           s.groupId ?? null, jstr(s.groupMembers), s.isGroupLeader ? 1 : 0,
         ]
       );
