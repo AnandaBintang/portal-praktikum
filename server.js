@@ -285,13 +285,13 @@ app.get("/api/quiz-bonus", async (req, res) => {
 app.post("/api/quiz-bonus", async (req, res) => {
   const { assignmentId, studentClass, rank1Nim, rank2Nim, rank3Nim, asprakName } = req.body || {};
 
-  const assignments = readJson("assignments.json", []);
+  const assignments = await loadAssignmentsForRead();
   const asg = assignments.find((a) => a.id === assignmentId);
   if (!asg) {
     return res.status(404).json({ success: false, message: "Tugas pekanan tidak ditemukan!" });
   }
 
-  const students = readJson("students.json", []);
+  const students = await loadStudentsForRead();
   const check = validateQuizBonusInput(
     { assignmentId, studentClass, rank1Nim, rank2Nim, rank3Nim },
     students
@@ -304,7 +304,7 @@ app.post("/api/quiz-bonus", async (req, res) => {
   const now = new Date().toISOString();
   const quizBy = (asprakName || "Pengajar").trim() || "Pengajar";
 
-  let records = readJson("quiz-bonus.json", []);
+  let records = await loadQuizBonusForRead();
   const idx = records.findIndex(
     (r) => r.assignmentId === assignmentId && r.studentClass === studentClass
   );
@@ -326,7 +326,7 @@ app.post("/api/quiz-bonus", async (req, res) => {
   await writeJson("quiz-bonus.json", records);
 
   const submissions = reconcileQuizBonusSubmissions(
-    readJson("submissions.json", []), assignmentId, studentClass, record, record, students, now
+    await loadSubmissionsForRead(), assignmentId, studentClass, record, record, students, now
   );
   await writeJson("submissions.json", submissions);
   res.json({
@@ -449,7 +449,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
     }
   }
 
-  const assignments = readJson("assignments.json", []);
+  const assignments = await loadAssignmentsForRead();
   const newId = `week-${String(assignments.length + 1).padStart(2, "0")}`;
 
   const newAssignment = {
@@ -473,7 +473,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
 });
 
 app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req, res) => {
-  const assignments = readJson("assignments.json", []);
+  const assignments = await loadAssignmentsForRead();
   const index = assignments.findIndex((a) => a.id === req.params.id);
 
   if (index === -1) {
@@ -537,7 +537,7 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
 });
 
 app.delete("/api/assignments/:id", async (req, res) => {
-  let assignments = readJson("assignments.json", []);
+  let assignments = await loadAssignmentsForRead();
   const initialLen = assignments.length;
   assignments = assignments.filter((a) => a.id !== req.params.id);
 
@@ -580,7 +580,7 @@ app.post("/api/students", async (req, res) => {
     return res.status(400).json({ success: false, message: "NIM dan Nama wajib diisi!" });
   }
 
-  const students = readJson("students.json", []);
+  const students = await loadStudentsForRead();
   const cleanNim = nim.trim();
 
   if (students.some((s) => s.nim === cleanNim)) {
@@ -602,7 +602,7 @@ app.post("/api/students", async (req, res) => {
 });
 
 app.put("/api/students/:nim", async (req, res) => {
-  const students = readJson("students.json", []);
+  const students = await loadStudentsForRead();
   const index = students.findIndex((s) => s.nim === req.params.nim);
 
   if (index === -1) {
@@ -621,7 +621,7 @@ app.put("/api/students/:nim", async (req, res) => {
 });
 
 app.delete("/api/students/:nim", async (req, res) => {
-  let students = readJson("students.json", []);
+  let students = await loadStudentsForRead();
   const initialLen = students.length;
   students = students.filter((s) => s.nim !== req.params.nim);
 
@@ -640,7 +640,7 @@ app.post("/api/students/bulk", async (req, res) => {
   }
 
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  const students = readJson("students.json", []);
+  const students = await loadStudentsForRead();
   let addedCount = 0;
 
   lines.forEach((line) => {
@@ -691,13 +691,13 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       });
     }
 
-    const assignments = readJson("assignments.json", []);
+    const assignments = await loadAssignmentsForRead();
     const asg = assignments.find((a) => a.id === assignmentId);
     if (!asg) {
       return res.status(404).json({ success: false, message: "Tugas pekanan tidak ditemukan!" });
     }
 
-    const students = readJson("students.json", []);
+    const students = await loadStudentsForRead();
     const student = students.find((s) => s.nim === studentNim);
     if (!student) {
       return res.status(404).json({ success: false, message: "Mahasiswa tidak terdaftar!" });
@@ -736,7 +736,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     const penalty = calculateLatePenalty(submittedAt, asg.deadline);
 
     // Save initial submission record
-    const submissions = readJson("submissions.json", []);
+    const submissions = await loadSubmissionsForRead();
     const subId = `sub-${Date.now()}`;
     const fileSizeFormatted = `${Math.round(req.file.size / 1024)} KB`;
     const uploadedFilePath = path.join(SUBMISSIONS_DIR, req.file.filename);
@@ -850,10 +850,11 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
 
     // Jika bonus quiz sudah dicatat sebelum mahasiswa upload,
     // terapkan bonus ke submission yang baru masuk (per anggota).
+    const quizRecordsForUpload = await loadQuizBonusForRead();
     for (const tid of touchedIds) {
       const savedIdx = submissions.findIndex((s) => s.id === tid);
       if (savedIdx === -1) continue;
-      const quizRecords = readJson("quiz-bonus.json", []);
+      const quizRecords = quizRecordsForUpload;
       const rank = findQuizRank(quizRecords, assignmentId, submissions[savedIdx].studentClass, submissions[savedIdx].studentNim);
       if (rank >= 1) {
         // Nilai dasar = draf sistem dari penilaian berkas yang baru diupload.
@@ -912,7 +913,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
 // Asprak Override / Regrade & Validation Endpoint
 app.put("/api/submissions/:id/grade", async (req, res) => {
   const { finalScore, feedback, asprakName, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
-  const submissions = readJson("submissions.json", []);
+  const submissions = await loadSubmissionsForRead();
   const index = submissions.findIndex((s) => s.id === req.params.id);
 
   if (index === -1) {
@@ -942,7 +943,7 @@ app.put("/api/submissions/:id/grade", async (req, res) => {
   // Jika mahasiswa punya bonus quiz, terapkan ulang di atas nilai baru
   // agar regrade manual tidak menghapus bonus secara diam-diam.
   const target = submissions[index];
-  const quizRecords = readJson("quiz-bonus.json", []);
+  const quizRecords = await loadQuizBonusForRead();
   const rank = findQuizRank(quizRecords, target.assignmentId, target.studentClass, target.studentNim);
   if (rank > 0) {
     submissions[index] = withQuizBonusApplied(
@@ -997,7 +998,7 @@ app.put("/api/submissions/:id/grade", async (req, res) => {
  */
 app.post("/api/submissions/:id/on-time", async (req, res) => {
   const { asprakName, note } = req.body || {};
-  const submissions = readJson("submissions.json", []);
+  const submissions = await loadSubmissionsForRead();
   const index = submissions.findIndex((s) => s.id === req.params.id);
 
   if (index === -1) {
