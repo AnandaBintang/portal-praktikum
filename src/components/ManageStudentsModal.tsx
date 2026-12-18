@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from "react";
-import { X, Trash } from "@phosphor-icons/react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MagnifyingGlass, PencilSimple, Trash, X } from "@phosphor-icons/react";
 import { Student } from "./StudentSelect";
 
 interface ManageStudentsModalProps {
@@ -8,6 +8,7 @@ interface ManageStudentsModalProps {
   students: Student[];
   onRefresh: () => void;
   authorizedClasses?: string[];
+  initialClass?: string;
 }
 
 export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
@@ -16,31 +17,90 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   students,
   onRefresh,
   authorizedClasses,
+  initialClass,
 }) => {
   const [activeTab, setActiveTab] = useState<"list" | "add" | "bulk">("list");
+  const [activeClass, setActiveClass] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [newNim, setNewNim] = useState("");
   const [newName, setNewName] = useState("");
-
-  const defaultClass = useMemo(() => {
-    if (authorizedClasses && authorizedClasses.length > 0 && !authorizedClasses.includes("*")) {
-      return authorizedClasses[0];
-    }
-    return "IF-50-REG-04";
-  }, [authorizedClasses]);
-
-  const [newClass, setNewClass] = useState(defaultClass);
+  const [newClass, setNewClass] = useState("");
   const [bulkText, setBulkText] = useState("");
+  const [editingNim, setEditingNim] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editClass, setEditClass] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [msg, setMsg] = useState("");
+  const [msgType, setMsgType] = useState<"success" | "error">("success");
+  const wasOpenRef = useRef(false);
 
-  const filteredStudents = useMemo(() => {
+  const scopedStudents = useMemo(() => {
     if (!authorizedClasses || authorizedClasses.includes("*")) {
       return students;
     }
     return students.filter((s) => authorizedClasses.includes(s.class));
   }, [students, authorizedClasses]);
 
+  const classes = useMemo(() => {
+    const set = new Set<string>();
+    if (authorizedClasses && !authorizedClasses.includes("*")) {
+      authorizedClasses.forEach((cls) => set.add(cls));
+    }
+    scopedStudents.forEach((s) => set.add(s.class));
+    if (initialClass) set.add(initialClass);
+    return [...set].filter(Boolean).sort();
+  }, [authorizedClasses, scopedStudents, initialClass]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const preferred =
+        initialClass && classes.includes(initialClass)
+          ? initialClass
+          : classes[0] || "";
+      setActiveClass(preferred);
+      setSearchQuery("");
+      setActiveTab("list");
+      setMsg("");
+      setMsgType("success");
+      setEditingNim("");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialClass]);
+
+  const currentClass = classes.includes(activeClass)
+    ? activeClass
+    : initialClass && classes.includes(initialClass)
+    ? initialClass
+    : classes[0] || "";
+
+  useEffect(() => {
+    if (currentClass) setNewClass(currentClass);
+  }, [currentClass]);
+
+  const activeClassStudents = useMemo(() => {
+    return scopedStudents.filter((s) => s.class === currentClass);
+  }, [scopedStudents, currentClass]);
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return activeClassStudents;
+    return activeClassStudents.filter(
+      (s) =>
+        s.nim.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
+    );
+  }, [activeClassStudents, searchQuery]);
+
   if (!isOpen) return null;
+
+  const showMessage = (text: string, type: "success" | "error") => {
+    setMsg(text);
+    setMsgType(type);
+  };
 
   const handleAddSingle = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,20 +110,20 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
       const res = await fetch("/api/students", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nim: newNim, name: newName, studentClass: newClass }),
+        body: JSON.stringify({ nim: newNim, name: newName, studentClass: newClass || currentClass }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setMsg(`Mahasiswa ${newName} berhasil ditambahkan.`);
+        showMessage(`Mahasiswa ${newName} berhasil ditambahkan ke kelas ${data.data?.class || newClass}.`, "success");
         setNewNim("");
         setNewName("");
         onRefresh();
         setActiveTab("list");
       } else {
-        setMsg(data.message || "Gagal menambahkan mahasiswa.");
+        showMessage(data.message || "Gagal menambahkan mahasiswa.", "error");
       }
     } catch {
-      setMsg("Terjadi kesalahan jaringan.");
+      showMessage("Terjadi kesalahan jaringan.", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -77,19 +137,19 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
       const res = await fetch("/api/students/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csvText: bulkText, defaultClass: newClass }),
+        body: JSON.stringify({ csvText: bulkText, defaultClass: newClass || currentClass }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setMsg(`Berhasil mengimpor ${data.addedCount} mahasiswa baru.`);
+        showMessage(`Berhasil mengimpor ${data.addedCount} mahasiswa baru.`, "success");
         setBulkText("");
         onRefresh();
         setActiveTab("list");
       } else {
-        setMsg(data.message || "Gagal impor data.");
+        showMessage(data.message || "Gagal impor data.", "error");
       }
     } catch {
-      setMsg("Terjadi kesalahan koneksi.");
+      showMessage("Terjadi kesalahan koneksi.", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -97,19 +157,65 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
 
   const handleDelete = async (nim: string, name: string) => {
     if (!confirm(`Hapus mahasiswa ${name} (${nim}) dari daftar?`)) return;
+    setMsg("");
     try {
-      const res = await fetch(`/api/students/${nim}`, { method: "DELETE" });
-      if (res.ok) {
-        onRefresh();
+      const res = await fetch(`/api/students/${encodeURIComponent(nim)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        showMessage(data.message || "Gagal menghapus mahasiswa.", "error");
+        return;
       }
-    } catch (e) {
-      console.error(e);
+      showMessage(`Mahasiswa ${name} berhasil dihapus.`, "success");
+      if (editingNim === nim) setEditingNim("");
+      onRefresh();
+    } catch {
+      showMessage("Terjadi kesalahan koneksi.", "error");
+    }
+  };
+
+  const startEdit = (std: Student) => {
+    setEditingNim(std.nim);
+    setEditName(std.name);
+    setEditClass(std.class);
+    setMsg("");
+  };
+
+  const handleSaveEdit = async (nim: string) => {
+    if (!editName.trim()) {
+      showMessage("Nama mahasiswa wajib diisi.", "error");
+      return;
+    }
+    setIsSubmitting(true);
+    setMsg("");
+    try {
+      const res = await fetch(`/api/students/${encodeURIComponent(nim)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editName.trim(),
+          studentClass: (editClass || currentClass).trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        showMessage(`Data mahasiswa ${nim} berhasil diperbarui.`, "success");
+        setEditingNim("");
+        onRefresh();
+      } else {
+        showMessage(data.message || "Gagal memperbarui mahasiswa.", "error");
+      }
+    } catch {
+      showMessage("Terjadi kesalahan koneksi.", "error");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
-      <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative max-h-[90vh] flex flex-col text-slate-800">
+      <div className="w-full max-w-3xl bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5 relative max-h-[90vh] flex flex-col text-slate-800">
         <button
           onClick={onClose}
           className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
@@ -122,8 +228,49 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
             Kelola Master Data Mahasiswa
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Daftar peserta praktikum mahasiswa yang terdaftar dalam sistem portal.
+            Pilih kelas terlebih dahulu, lalu kelola mahasiswa di kelas tersebut.
           </p>
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500">
+            Kelas Praktikum
+          </p>
+          <div className="flex gap-2 flex-wrap">
+            {classes.length === 0 ? (
+              <span className="text-xs text-slate-400">Belum ada kelas.</span>
+            ) : (
+              classes.map((cls) => {
+                const isActive = currentClass === cls;
+                const count = scopedStudents.filter((s) => s.class === cls).length;
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    onClick={() => {
+                      setActiveClass(cls);
+                      setSearchQuery("");
+                      setEditingNim("");
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex items-center gap-2 ${
+                      isActive
+                        ? "bg-[#8a0b26] border-[#8a0b26] text-white"
+                        : "bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
+                    }`}
+                  >
+                    <span>{cls}</span>
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${
+                        isActive ? "bg-white/20 text-white" : "bg-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
 
         {/* Tab Buttons */}
@@ -161,33 +308,147 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
         </div>
 
         {msg && (
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs">
+          <div
+            className={`p-3 rounded-xl border text-xs ${
+              msgType === "success"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                : "bg-rose-50 border-rose-200 text-rose-700"
+            }`}
+          >
             {msg}
           </div>
         )}
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto pr-1">
           {activeTab === "list" && (
-            <div className="divide-y divide-slate-100">
-              {filteredStudents.map((std, i) => (
-                <div key={std.nim} className="py-2.5 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-slate-400 text-[11px] w-6">{i + 1}.</span>
-                    <div>
-                      <p className="font-semibold text-slate-800">{std.name}</p>
-                      <p className="text-[11px] font-mono text-slate-500">{std.nim} - {std.class}</p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => handleDelete(std.nim, std.name)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                    title="Hapus"
-                  >
-                    <Trash size={15} />
-                  </button>
+            <div className="space-y-3">
+              <div className="relative">
+                <MagnifyingGlass
+                  size={15}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Cari NIM atau nama di kelas ${currentClass || "-"}...`}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white"
+                />
+              </div>
+
+              {activeClassStudents.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  Belum ada mahasiswa di kelas {currentClass || "ini"}.
                 </div>
-              ))}
+              ) : filteredStudents.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  Tidak ada mahasiswa yang cocok dengan pencarian &ldquo;{searchQuery.trim()}&rdquo;.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {filteredStudents.map((std, i) => (
+                    <div key={std.nim} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      {editingNim === std.nim ? (
+                        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-mono text-slate-500 mb-1">
+                              NIM
+                            </label>
+                            <input
+                              type="text"
+                              value={std.nim}
+                              disabled
+                              className="w-full bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-500"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] font-mono text-slate-500 mb-1">
+                              NAMA LENGKAP
+                            </label>
+                            <input
+                              type="text"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#8a0b26]"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="block text-[10px] font-mono text-slate-500 mb-1">
+                              KELAS
+                            </label>
+                            <select
+                              value={editClass}
+                              onChange={(e) => setEditClass(e.target.value)}
+                              className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none focus:border-[#8a0b26]"
+                            >
+                              {[...new Set([...classes, editClass].filter(Boolean))].map((cls) => (
+                                <option key={cls} value={cls}>
+                                  {cls}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="font-mono text-slate-400 text-[11px] w-6 shrink-0">
+                            {i + 1}.
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-800 truncate">{std.name}</p>
+                            <p className="text-[11px] font-mono text-slate-500">
+                              {std.nim} - {std.class}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {editingNim === std.nim ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleSaveEdit(std.nim)}
+                              disabled={isSubmitting}
+                              className="px-3 py-1.5 rounded-lg bg-[#8a0b26] hover:bg-[#70091f] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {isSubmitting ? "Menyimpan..." : "Simpan"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingNim("")}
+                              disabled={isSubmitting}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEdit(std)}
+                              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                              title="Edit"
+                            >
+                              <PencilSimple size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(std.nim, std.name)}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Hapus"
+                            >
+                              <Trash size={15} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -207,14 +468,28 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] font-semibold text-slate-600 font-mono">KELAS *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="IF-50-REG-04"
-                    value={newClass}
-                    onChange={(e) => setNewClass(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono"
-                  />
+                  {classes.length > 0 ? (
+                    <select
+                      value={newClass || currentClass}
+                      onChange={(e) => setNewClass(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono"
+                    >
+                      {[...new Set([...classes, newClass].filter(Boolean))].map((cls) => (
+                        <option key={cls} value={cls}>
+                          {cls}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      placeholder="IF-50-REG-04"
+                      value={newClass}
+                      onChange={(e) => setNewClass(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -242,6 +517,12 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
 
           {activeTab === "bulk" && (
             <form onSubmit={handleBulkImport} className="space-y-4 py-2">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                Kelas default untuk baris tanpa kolom kelas:{" "}
+                <span className="font-mono font-bold text-slate-800">
+                  {newClass || currentClass || "-"}
+                </span>
+              </div>
               <div className="space-y-1">
                 <label className="text-[11px] font-semibold text-slate-600 font-mono">
                   PASTE DATA CSV ATAU TEKS (NIM, NAMA, KELAS)
@@ -251,7 +532,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                   required
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
-                  placeholder={`108072600125, Daffa Alfarizi, IF-50-REG-04\n108072600126, Elsa Maharani, IF-50-REG-04`}
+                  placeholder={`108072600125, Daffa Alfarizi, ${currentClass || "IF-50-REG-04"}\n108072600126, Elsa Maharani, ${currentClass || "IF-50-REG-04"}`}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono"
                 />
                 <p className="text-[10px] text-slate-500">

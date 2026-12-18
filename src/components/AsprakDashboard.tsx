@@ -37,7 +37,7 @@ interface AsprakDashboardProps {
   onOpenNewAssignment: () => void;
   onEditAssignment: (asg: AssignmentItem) => void;
   onDeleteAssignment: (id: string) => void;
-  onOpenManageStudents: () => void;
+  onOpenManageStudents: (selectedClass?: string) => void;
   onRefresh: () => void;
   currentProdi?: ProdiType;
   onNavigateHome?: () => void;
@@ -261,11 +261,11 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           </button>
 
           <button
-            onClick={onOpenManageStudents}
+            onClick={() => onOpenManageStudents(selectedClass)}
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <Users size={16} weight="bold" />
-            <span>Kelola Mahasiswa ({students.length})</span>
+            <span>Kelola Mahasiswa ({classStudents.length})</span>
           </button>
 
           <a

@@ -128,6 +128,7 @@ export default function App() {
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<AssignmentItem | null>(null);
   const [isManageStudentsOpen, setIsManageStudentsOpen] = useState(false);
+  const [manageStudentsInitialClass, setManageStudentsInitialClass] = useState("");
 
   // Fetch Core Data
   const fetchData = async () => {
@@ -1193,7 +1194,10 @@ export default function App() {
                   setIsAssignmentModalOpen(true);
                 }}
                 onDeleteAssignment={handleDeleteAssignment}
-                onOpenManageStudents={() => setIsManageStudentsOpen(true)}
+                onOpenManageStudents={(selectedClass) => {
+                  setManageStudentsInitialClass(selectedClass || "");
+                  setIsManageStudentsOpen(true);
+                }}
                 onRefresh={fetchData}
                 quizBonus={quizBonus}
               />
@@ -1246,9 +1250,15 @@ export default function App() {
         onClose={() => setIsManageStudentsOpen(false)}
         students={students}
         onRefresh={fetchData}
+        initialClass={manageStudentsInitialClass || prodiConfig?.classes[0]}
         authorizedClasses={
-          asprakUser && asprakUser.assignedClasses && !asprakUser.assignedClasses.includes("*")
-            ? asprakUser.assignedClasses
+          prodiConfig
+            ? asprakUser &&
+              asprakUser.assignedClasses &&
+              !asprakUser.assignedClasses.includes("*") &&
+              asprakUser.assignedClasses.some((cls) => prodiConfig.classes.includes(cls))
+              ? asprakUser.assignedClasses.filter((cls) => prodiConfig.classes.includes(cls))
+              : prodiConfig.classes
             : undefined
         }
       />
