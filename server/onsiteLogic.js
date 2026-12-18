@@ -16,6 +16,8 @@ export const EDITOR_LANGUAGES = [
   { id: "css", label: "CSS" },
 ];
 export const ALLOWED_LANGUAGES = new Set(EDITOR_LANGUAGES.map((l) => l.id));
+export const PROMPT_FORMATS = new Set(["rich", "markdown"]);
+export const ASSESSMENT_MODES = new Set(["onsite", "takehome"]);
 
 export const PRODI_CLASSES = {
   informatika: ["IF-50-REG-04"],
@@ -27,12 +29,43 @@ export const JOIN_CODE_LENGTH = 6;
 
 export const ASSESSMENT_STATUSES = new Set(["DRAFT", "LIVE", "CLOSED"]);
 export const ATTEMPT_STATUSES = new Set(["IN_PROGRESS", "SUBMITTED", "VALIDATED"]);
-export const INTEGRITY_EVENT_TYPES = new Set(["tab_hidden", "fullscreen_exit"]);
+export const CLIENT_INTEGRITY_EVENT_TYPES = new Set([
+  "tab_hidden",
+  "fullscreen_exit",
+  "code_paste",
+  "explanation_paste",
+  "code_rapid_insert",
+  "explanation_rapid_insert",
+]);
+export const SERVER_INTEGRITY_EVENT_TYPES = new Set(["explanation_style_flag"]);
+export const INTEGRITY_EVENT_TYPES = new Set([
+  ...CLIENT_INTEGRITY_EVENT_TYPES,
+  ...SERVER_INTEGRITY_EVENT_TYPES,
+]);
 
 export const MAX_CODE_LENGTH = 100000;
 export const MAX_EXPLANATION_LENGTH = 20000;
+export const MAX_RUN_STDIN_LENGTH = 20000;
 export const MAX_QUESTIONS = 50;
 export const MAX_INTEGRITY_EVENTS = 1000;
+export const MAX_INTEGRITY_SNIPPET = 300;
+
+export const OUTPUT_STATUSES = new Set([
+  "MATCH",
+  "MISMATCH",
+  "ERROR",
+  "TIMEOUT",
+  "UNSUPPORTED",
+]);
+// ponytail: hanya Go yang didukung autograde; tambah bahasa lain saat toolchain siap.
+export const SUPPORTED_CODE_LANGUAGES = new Set(["go"]);
+export const MAX_OUTPUT_TEXT_LENGTH = 50000;
+
+export const RAPID_INSERT_WINDOW_MS = 1000;
+export const RAPID_INSERT_MIN_CHARS = 120;
+export const RAPID_SINGLE_INSERT_MIN_CHARS = 80;
+export const SERVER_RAPID_WINDOW_MS = 4000;
+export const SERVER_RAPID_MIN_CHARS = 100;
 
 export function normalizeJoinCode(raw) {
   return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -92,9 +125,22 @@ export function validateAssessmentInput(input = {}) {
   const parsedClasses = parseTargetClasses(input.targetClasses, prodi);
   if (!parsedClasses.ok) return parsedClasses;
 
+  const mode = String(input.mode || "onsite").trim().toLowerCase();
+  if (!ASSESSMENT_MODES.has(mode)) {
+    return { ok: false, message: "Mode asesmen tidak valid." };
+  }
+
   const durationRaw = Number(input.durationMinutes);
   if (!Number.isInteger(durationRaw) || durationRaw < 1 || durationRaw > 600) {
     return { ok: false, message: "Durasi asesmen harus bilangan bulat 1 sampai 600 menit." };
+  }
+
+  let deadlineAt = null;
+  if (mode === "takehome") {
+    deadlineAt = toIsoOrNull(input.deadlineAt ?? input.endsAt);
+    if (!deadlineAt) {
+      return { ok: false, message: "Deadline asesmen take-home wajib diisi." };
+    }
   }
 
   if (!Array.isArray(input.questions) || input.questions.length === 0) {
@@ -108,7 +154,15 @@ export function validateAssessmentInput(input = {}) {
   for (let i = 0; i < input.questions.length; i += 1) {
     const q = input.questions[i] || {};
     const prompt = String(q.prompt || "").trim();
-    if (!prompt) {
+    const promptFormat = String(q.promptFormat || "markdown").trim().toLowerCase();
+    if (!PROMPT_FORMATS.has(promptFormat)) {
+      return { ok: false, message: `Format teks soal nomor ${i + 1} tidak didukung.` };
+    }
+    const promptPlain =
+      promptFormat === "rich"
+        ? prompt.replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").trim()
+        : prompt;
+    if (!promptPlain) {
       return { ok: false, message: `Teks soal nomor ${i + 1} wajib diisi.` };
     }
     if (prompt.length > 20000) {
@@ -137,6 +191,7 @@ export function validateAssessmentInput(input = {}) {
     questions.push({
       position: i + 1,
       prompt,
+      promptFormat,
       language,
       starterCode,
       points,
@@ -149,11 +204,34 @@ export function validateAssessmentInput(input = {}) {
       title,
       instructions,
       prodi,
+      mode,
       targetClasses: parsedClasses.targetClasses,
       durationMinutes: durationRaw,
+      ...(mode === "takehome" ? { deadlineAt } : {}),
       questions,
     },
   };
+}
+
+export function validateAssessmentMetadataInput(input = {}) {
+  const title = String(input.title || "").trim();
+  if (!title) return { ok: false, message: "Judul asesmen wajib diisi." };
+  if (title.length > 300) return { ok: false, message: "Judul asesmen maksimal 300 karakter." };
+
+  const instructions = String(input.instructions ?? "");
+  if (instructions.length > 20000) {
+    return { ok: false, message: "Instruksi asesmen maksimal 20.000 karakter." };
+  }
+
+  const data = { title, instructions };
+  if (input.deadlineAt !== undefined && input.deadlineAt !== null && input.deadlineAt !== "") {
+    const deadlineAt = toIsoOrNull(input.deadlineAt);
+    if (!deadlineAt) {
+      return { ok: false, message: "Deadline asesmen tidak valid." };
+    }
+    data.deadlineAt = deadlineAt;
+  }
+  return { ok: true, data };
 }
 
 export function canManageClasses(user, prodi, targetClasses) {
@@ -231,9 +309,36 @@ export function remainingSeconds(endsAt, now = new Date()) {
   return Math.max(0, Math.floor((toMs(endsAt) - toMs(now)) / 1000));
 }
 
-export function effectiveSubmittedAt(assessment, now = new Date()) {
-  if (assessment?.endsAt && toMs(now) >= toMs(assessment.endsAt)) {
-    return new Date(toMs(assessment.endsAt)).toISOString();
+/**
+ * Batas akhir satu Percobaan. Onsite memakai batas global asesmen; take-home
+ * memakai durasi per Percobaan yang dipotong oleh Deadline asesmen.
+ */
+export function attemptEndsAt(assessment, attempt) {
+  if (!assessment?.endsAt) return null;
+  if (assessment.mode !== "takehome") return assessment.endsAt;
+  if (!attempt?.startedAt) return assessment.endsAt;
+  if (!(Number(assessment.durationMinutes) > 0)) return assessment.endsAt;
+  const personalEnd = computeEndsAt(attempt.startedAt, assessment.durationMinutes);
+  return toMs(personalEnd) < toMs(assessment.endsAt) ? personalEnd : assessment.endsAt;
+}
+
+export function isAttemptActive(assessment, attempt, now = new Date()) {
+  if (!assessment || assessment.status !== "LIVE") return false;
+  if (!attempt || attempt.status !== "IN_PROGRESS") return false;
+  if (assessment.mode === "takehome") {
+    if (!attempt.startedAt) return false;
+    const t = toMs(now);
+    const start = toMs(attempt.startedAt);
+    const end = toMs(attemptEndsAt(assessment, attempt));
+    return t >= start && t < end;
+  }
+  return isAssessmentActive(assessment, now);
+}
+
+export function effectiveSubmittedAt(assessment, now = new Date(), attempt = null) {
+  const end = attempt ? attemptEndsAt(assessment, attempt) : assessment?.endsAt;
+  if (end && toMs(now) >= toMs(end)) {
+    return new Date(toMs(end)).toISOString();
   }
   return new Date(toMs(now)).toISOString();
 }
@@ -304,9 +409,66 @@ export function validateReviewScores(questions, answerScores) {
   return { ok: true };
 }
 
-export function makeIntegrityEvent(type, at = new Date()) {
+export function makeIntegrityEvent(type, at = new Date(), extra = {}) {
   if (!INTEGRITY_EVENT_TYPES.has(type)) return null;
-  return { type, at: new Date(toMs(at)).toISOString() };
+  return { ...extra, type, at: new Date(toMs(at)).toISOString() };
+}
+
+function normalizeIntegrityDetail(payload = {}) {
+  const detail = {};
+  const questionId =
+    typeof payload.questionId === "string" ? payload.questionId.trim() : "";
+  if (questionId && questionId.length <= 80) {
+    detail.questionId = questionId;
+  }
+  const lineStart = Number(payload.lineStart);
+  const lineEnd = Number(payload.lineEnd);
+  if (Number.isInteger(lineStart) && lineStart >= 1 && lineStart <= 1000000) {
+    detail.lineStart = lineStart;
+    if (Number.isInteger(lineEnd) && lineEnd >= lineStart && lineEnd <= 1000000) {
+      detail.lineEnd = lineEnd;
+    }
+  }
+  if (typeof payload.snippet === "string") {
+    const cleaned = payload.snippet
+      .replace(/\r\n?/g, "\n")
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+      .slice(0, MAX_INTEGRITY_SNIPPET);
+    if (cleaned.trim()) detail.snippet = cleaned;
+  }
+  return detail;
+}
+
+export function makeClientIntegrityEvent(payload = {}, at = new Date()) {
+  const type = payload?.type;
+  if (!CLIENT_INTEGRITY_EVENT_TYPES.has(type)) return null;
+  if (type === "tab_hidden" || type === "fullscreen_exit") {
+    return makeIntegrityEvent(type, at);
+  }
+  if (type === "code_paste" || type === "explanation_paste") {
+    const field = type === "code_paste" ? "code" : "explanation";
+    const max = field === "code" ? MAX_CODE_LENGTH : MAX_EXPLANATION_LENGTH;
+    const chars = Number(payload.chars);
+    if (!Number.isInteger(chars) || chars < 1 || chars > max) return null;
+    return makeIntegrityEvent(type, at, {
+      field,
+      chars,
+      ...normalizeIntegrityDetail(payload),
+    });
+  }
+  const field = type === "code_rapid_insert" ? "code" : "explanation";
+  const max = field === "code" ? MAX_CODE_LENGTH : MAX_EXPLANATION_LENGTH;
+  const addedChars = Number(payload.addedChars);
+  const windowMs = Number(payload.windowMs);
+  if (!Number.isInteger(addedChars) || addedChars < 1 || addedChars > max) return null;
+  if (!Number.isInteger(windowMs) || windowMs < 1 || windowMs > 60000) return null;
+  return makeIntegrityEvent(type, at, {
+    field,
+    addedChars,
+    windowMs,
+    source: "client",
+    ...normalizeIntegrityDetail(payload),
+  });
 }
 
 export function appendIntegrityEvent(events, event) {
@@ -314,4 +476,203 @@ export function appendIntegrityEvent(events, event) {
   if (!event) return current;
   const next = [...current, event];
   return next.length > MAX_INTEGRITY_EVENTS ? next.slice(-MAX_INTEGRITY_EVENTS) : next;
+}
+
+export function estimateAddedChars(before, after) {
+  const a = String(before || "");
+  const b = String(after || "");
+  if (a === b) return 0;
+  let start = 0;
+  const maxStart = Math.min(a.length, b.length);
+  while (start < maxStart && a[start] === b[start]) start += 1;
+  let endA = a.length - 1;
+  let endB = b.length - 1;
+  while (endA >= start && endB >= start && a[endA] === b[endB]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  return Math.max(0, endB - start + 1);
+}
+
+/**
+ * Detail segmen yang ditambahkan: jumlah karakter, rentang baris (1-based),
+ * dan cuplikan teks. Dipakai untuk event lonjakan sisi server.
+ */
+export function describeTextChange(before, after, maxSnippet = MAX_INTEGRITY_SNIPPET) {
+  const a = String(before || "");
+  const b = String(after || "");
+  if (a === b) return { addedChars: 0 };
+  let start = 0;
+  const maxStart = Math.min(a.length, b.length);
+  while (start < maxStart && a[start] === b[start]) start += 1;
+  let endA = a.length - 1;
+  let endB = b.length - 1;
+  while (endA >= start && endB >= start && a[endA] === b[endB]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  const addedChars = Math.max(0, endB - start + 1);
+  if (addedChars === 0) return { addedChars: 0 };
+  const inserted = b.slice(start, endB + 1);
+  const lineStart = b.slice(0, start).split("\n").length;
+  const lineEnd = lineStart + (inserted.match(/\n/g) || []).length;
+  return {
+    addedChars,
+    lineStart,
+    lineEnd,
+    snippet: inserted.slice(0, Math.max(0, maxSnippet)),
+  };
+}
+
+export function isRapidInsertion(
+  addedChars,
+  windowMs,
+  { single = false, server = false } = {}
+) {
+  const chars = Number(addedChars);
+  const ms = Number(windowMs);
+  if (!Number.isFinite(chars) || chars <= 0) return false;
+  if (single && chars >= RAPID_SINGLE_INSERT_MIN_CHARS) return true;
+  if (!Number.isFinite(ms) || ms < 0) return false;
+  if (server) {
+    return chars >= SERVER_RAPID_MIN_CHARS && ms <= SERVER_RAPID_WINDOW_MS;
+  }
+  return chars >= RAPID_INSERT_MIN_CHARS && ms <= RAPID_INSERT_WINDOW_MS;
+}
+
+const FORMAL_CONNECTORS = [
+  "selain itu",
+  "oleh karena itu",
+  "dengan demikian",
+  "secara keseluruhan",
+  "pendekatan ini",
+  "hal ini",
+  "dalam konteks",
+  "tujuan dari",
+  "memungkinkan",
+  "sangat penting",
+  "berdasarkan",
+  "di sisi lain",
+  "sebagai kesimpulan",
+  "pada akhirnya",
+  "tidak hanya",
+  "namun demikian",
+  "lebih lanjut",
+  "perlu diperhatikan",
+  "adalah sebagai berikut",
+  "implementasi ini",
+];
+
+/**
+ * Heuristik gaya penjelasan formal/AI-like. Pasif: hanya indikasi untuk ditinjau.
+ * ponytail: heuristik deterministik; upgrade dengan model klasifikasi bila data review terkumpul.
+ */
+export function analyzeExplanationStyle(text) {
+  const raw = String(text || "").trim();
+  if (raw.length < 80) return { flagged: false, score: 0, reasons: [] };
+
+  const lower = raw.toLowerCase();
+  const reasons = [];
+  let score = 0;
+
+  const emDashCount = (raw.match(/—/g) || []).length;
+  if (emDashCount > 0) {
+    score += emDashCount >= 2 ? 2 : 1;
+    reasons.push("em_dash");
+  }
+
+  const connectorCount = FORMAL_CONNECTORS.filter((phrase) => lower.includes(phrase)).length;
+  if (connectorCount >= 2) {
+    score += 2;
+    reasons.push("formal_connectors");
+  }
+
+  const sentenceWords = raw
+    .split(/[.!?]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => part.split(/\s+/).filter(Boolean).length)
+    .filter((n) => n > 0);
+  if (sentenceWords.length >= 3) {
+    const avg = sentenceWords.reduce((sum, n) => sum + n, 0) / sentenceWords.length;
+    const variance =
+      sentenceWords.reduce((sum, n) => sum + (n - avg) ** 2, 0) / sentenceWords.length;
+    const cv = Math.sqrt(variance) / avg;
+    if (avg >= 10 && cv < 0.25) {
+      score += 1;
+      reasons.push("uniform_sentences");
+    }
+  }
+
+  const bulletLines = raw
+    .split(/\r?\n/)
+    .filter((line) => /^\s*(?:[-*•]|\d+[.)])\s+/.test(line)).length;
+  if (bulletLines >= 2) {
+    score += 1;
+    reasons.push("bullet_structure");
+  }
+
+  return {
+    flagged: score >= 3 && reasons.length >= 2,
+    score,
+    reasons,
+  };
+}
+
+export function normalizeProgramOutput(value) {
+  return String(value ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/g, ""))
+    .join("\n")
+    .replace(/\n+$/g, "");
+}
+
+/**
+ * Parse respons LLM 9router yang mengekstrak input & output yang diharapkan
+ * dari deskripsi soal.
+ */
+export function parseExpectedIoResponse(content) {
+  const text = String(content || "");
+  const match = text.match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(match[0]);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const hasInput = "expected_input" in parsed || "expectedInput" in parsed;
+  const hasOutput = "expected_output" in parsed || "expectedOutput" in parsed;
+  if (!hasInput && !hasOutput) return null;
+  const clip = (value) => {
+    if (value === null || value === undefined) return "";
+    return String(value).slice(0, MAX_OUTPUT_TEXT_LENGTH);
+  };
+  return {
+    expectedInput: clip(parsed.expected_input ?? parsed.expectedInput),
+    expectedOutput: clip(parsed.expected_output ?? parsed.expectedOutput),
+  };
+}
+
+/**
+ * Tentukan status output dan skor kode dari hasil eksekusi Go asli.
+ * MATCH = 100; MISMATCH/ERROR/TIMEOUT = 0.
+ */
+export function evaluateExecutionOutput({
+  expectedOutput = "",
+  actualOutput = "",
+  exitCode = 0,
+  timedOut = false,
+  outputLimitExceeded = false,
+  memoryExceeded = false,
+} = {}) {
+  if (timedOut) return { outputStatus: "TIMEOUT", codeScore: 0 };
+  if (outputLimitExceeded || memoryExceeded || exitCode !== 0) {
+    return { outputStatus: "ERROR", codeScore: 0 };
+  }
+  const match =
+    normalizeProgramOutput(expectedOutput) === normalizeProgramOutput(actualOutput);
+  return { outputStatus: match ? "MATCH" : "MISMATCH", codeScore: match ? 100 : 0 };
 }

@@ -18,10 +18,13 @@ import {
   ATTEMPT_STATUS_LABELS,
   formatCountdown,
   formatOnsiteDateTime,
+  isSuspiciousIntegrityEvent,
+  ONSITE_MODE_LABELS,
   ONSITE_STATUS_LABELS,
   type OnsiteAssessment,
   type OnsiteAttempt,
 } from "../types/onsite";
+import { OnsitePrompt } from "./OnsitePrompt";
 import { OnsiteAssessmentModal } from "./OnsiteAssessmentModal";
 import { OnsiteReviewModal } from "./OnsiteReviewModal";
 
@@ -182,9 +185,12 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   };
 
   const handleStart = async (assessment: OnsiteAssessment) => {
+    const isTakehome = assessment.mode === "takehome";
     if (
       !window.confirm(
-        `Mulai "${assessment.title}" sekarang?\nTimer ${assessment.durationMinutes} menit langsung berjalan untuk semua mahasiswa.`
+        isTakehome
+          ? `Publikasikan take-home "${assessment.title}" sekarang?\nMahasiswa dapat mulai kapan saja sebelum deadline ${formatOnsiteDateTime(assessment.endsAt)}. Tiap percobaan mendapat timer ${assessment.durationMinutes} menit (dipotong deadline).`
+          : `Mulai "${assessment.title}" sekarang?\nTimer ${assessment.durationMinutes} menit langsung berjalan untuk semua mahasiswa.`
       )
     ) {
       return;
@@ -231,7 +237,17 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   };
 
   const handleDelete = async (assessment: OnsiteAssessment) => {
-    if (!window.confirm(`Hapus draft asesmen "${assessment.title}"?`)) return;
+    const label = assessment.status === "DRAFT" ? "draft asesmen" : "asesmen";
+    const totalAttempts = assessment.stats?.totalAttempts ?? 0;
+    if (
+      !window.confirm(
+        totalAttempts > 0
+          ? `Hapus ${label} "${assessment.title}" secara permanen beserta ${totalAttempts} percobaan, jawaban, dan nilainya? Tindakan ini tidak dapat dibatalkan.`
+          : `Hapus ${label} "${assessment.title}" secara permanen?`
+      )
+    ) {
+      return;
+    }
     const result = await runAction(
       managerUrl(`/api/onsite/${assessment.id}`),
       { method: "DELETE" },
@@ -255,7 +271,11 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   const handleResetAttempt = async (assessment: OnsiteAssessment, attempt: OnsiteAttempt) => {
     if (
       !window.confirm(
-        `Reset percobaan ${attempt.studentName} (${attempt.studentNim})?\nJawaban dan event integritas akan dihapus; timer asesmen tetap berjalan.`
+        `Reset percobaan ${attempt.studentName} (${attempt.studentNim})?\nJawaban dan event integritas akan dihapus; ${
+          assessment.mode === "takehome"
+            ? "timer percobaan dimulai ulang (dibatasi deadline)"
+            : "timer asesmen tetap berjalan"
+        }.`
       )
     ) {
       return;
@@ -283,7 +303,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
             Dashboard Asesmen Onsite
           </h2>
           <p className="text-xs text-slate-500">
-            Timer global, livecode editor, dan penilaian manual per soal.
+            Mode onsite live bersama & take-home berdeadline, livecode editor, dan penilaian manual per soal.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -366,6 +386,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
               assessment.status === "LIVE" &&
               (assessment.isExpired || (assessment.endsAt ? remaining <= 0 : false));
             const isSelected = selectedAssessmentId === assessment.id;
+            const hasAttempts = (assessment.stats?.totalAttempts ?? 0) > 0;
             return (
               <div
                 key={assessment.id}
@@ -388,16 +409,32 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                         }`}
                       >
                         {assessment.status === "LIVE" && locallyExpired
-                          ? "Waktu Habis"
+                          ? assessment.mode === "takehome"
+                            ? "Deadline Lewat"
+                            : "Waktu Habis"
                           : ONSITE_STATUS_LABELS[assessment.status] || assessment.status}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                          assessment.mode === "takehome"
+                            ? "bg-indigo-50 border-indigo-200 text-indigo-700"
+                            : "bg-sky-50 border-sky-200 text-sky-700"
+                        }`}
+                      >
+                        {ONSITE_MODE_LABELS[assessment.mode] || ONSITE_MODE_LABELS.onsite}
                       </span>
                       <h3 className="font-display font-extrabold text-base text-slate-900">
                         {assessment.title}
                       </h3>
                     </div>
                     <p className="text-[11px] font-mono text-slate-500">
-                      Kelas: {assessment.targetClasses.join(", ")} · Durasi{" "}
-                      {assessment.durationMinutes} menit · {assessment.questions.length} soal
+                      Kelas: {assessment.targetClasses.join(", ")} ·{" "}
+                      {assessment.mode === "takehome"
+                        ? `Durasi ${assessment.durationMinutes} menit · Deadline ${
+                            assessment.endsAt ? formatOnsiteDateTime(assessment.endsAt) : "-"
+                          }`
+                        : `Durasi ${assessment.durationMinutes} menit`}{" "}
+                      · {assessment.questions.length} soal
                     </p>
                     {assessment.instructions && (
                       <p className="text-xs text-slate-600 line-clamp-2 whitespace-pre-line">
@@ -442,12 +479,25 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                           className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                         >
                           <Play size={14} weight="fill" />
-                          <span>Mulai</span>
+                          <span>
+                            {assessment.mode === "takehome" ? "Publikasikan" : "Mulai"}
+                          </span>
                         </button>
                       </>
                     )}
                     {assessment.status === "LIVE" && (
                       <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAssessment(assessment);
+                            setIsFormOpen(true);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <PencilSimple size={14} />
+                          <span>Edit</span>
+                        </button>
                         {!locallyExpired && (
                           <button
                             type="button"
@@ -455,7 +505,19 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                             className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                           >
                             <Timer size={14} />
-                            <span>+ Waktu</span>
+                            <span>
+                              {assessment.mode === "takehome" ? "Perpanjang" : "+ Waktu"}
+                            </span>
+                          </button>
+                        )}
+                        {!hasAttempts && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(assessment)}
+                            className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash size={14} />
+                            <span>Hapus</span>
                           </button>
                         )}
                         <button
@@ -465,6 +527,29 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                         >
                           <Stop size={14} weight="fill" />
                           <span>Tutup</span>
+                        </button>
+                      </>
+                    )}
+                    {assessment.status === "CLOSED" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingAssessment(assessment);
+                            setIsFormOpen(true);
+                          }}
+                          className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <PencilSimple size={14} />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(assessment)}
+                          className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash size={14} />
+                          <span>Hapus</span>
                         </button>
                       </>
                     )}
@@ -493,7 +578,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                   </div>
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                     <p className="text-[10px] font-mono font-bold text-slate-500 uppercase">
-                      Timer
+                      {assessment.mode === "takehome" ? "Deadline" : "Timer"}
                     </p>
                     <p className="mt-1 font-mono font-extrabold text-base text-slate-900 flex items-center gap-1.5">
                       <Clock size={15} />
@@ -550,9 +635,11 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                             #{idx + 1} · {q.language} · {q.points} poin
                           </span>
                         </div>
-                        <p className="text-slate-800 whitespace-pre-line line-clamp-3">
-                          {q.prompt}
-                        </p>
+                        <OnsitePrompt
+                          prompt={q.prompt}
+                          format={q.promptFormat}
+                          className="text-xs text-slate-800 line-clamp-3"
+                        />
                       </div>
                     ))}
                   </div>
@@ -620,6 +707,8 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                     const live =
                       selectedAssessment.status === "LIVE" &&
                       remainingFor(selectedAssessment) > 0;
+                    const hasSuspiciousIntegrity =
+                      attempt.integrityEvents.some(isSuspiciousIntegrityEvent);
                     return (
                       <tr key={attempt.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono font-semibold text-slate-700">
@@ -651,6 +740,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                           {attempt.integrityEvents.length > 0 ? (
                             <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-bold">
                               {attempt.integrityEvents.length} event
+                              {hasSuspiciousIntegrity ? " · perlu ditinjau" : ""}
                             </span>
                           ) : (
                             <span className="text-slate-400">0</span>

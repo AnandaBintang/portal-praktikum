@@ -1,13 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle, FloppyDisk, ShieldWarning, X } from "@phosphor-icons/react";
+import {
+  CaretDown,
+  CaretRight,
+  CheckCircle,
+  FloppyDisk,
+  ShieldWarning,
+  X,
+} from "@phosphor-icons/react";
 import {
   ATTEMPT_STATUS_LABELS,
+  ONSITE_OUTPUT_STATUS_LABELS,
+  formatIntegrityEventLabel,
+  formatIntegrityReasons,
   formatOnsiteDateTime,
+  formatOnsiteDateTimeDetail,
+  isSuspiciousIntegrityEvent,
   type OnsiteAnswer,
   type OnsiteAssessment,
   type OnsiteAttempt,
   type OnsiteQuestion,
 } from "../types/onsite";
+import { OnsitePrompt } from "./OnsitePrompt";
 
 interface ReviewDetail {
   assessment: Pick<
@@ -48,6 +61,8 @@ export function OnsiteReviewModal({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [eventsOpen, setEventsOpen] = useState(true);
+  const [selectedEventIndex, setSelectedEventIndex] = useState<number | null>(null);
 
   const attemptId = attemptSummary?.id || "";
 
@@ -58,6 +73,8 @@ export function OnsiteReviewModal({
     setErrorMsg("");
     setSuccessMsg("");
     setDetail(null);
+    setEventsOpen(true);
+    setSelectedEventIndex(null);
     fetch(
       `/api/onsite/${assessmentId}/attempts/${attemptId}?actor=${encodeURIComponent(actor)}`
     )
@@ -183,6 +200,32 @@ export function OnsiteReviewModal({
   };
 
   const events = detail?.attempt.integrityEvents || [];
+  const suspiciousCount = events.filter(isSuspiciousIntegrityEvent).length;
+  const selectedEvent =
+    selectedEventIndex !== null ? events[selectedEventIndex] || null : null;
+  const selectedQuestionIndex = selectedEvent?.questionId
+    ? detail?.questions.findIndex((q) => q.id === selectedEvent.questionId) ?? -1
+    : -1;
+  const selectedFieldLabel =
+    selectedEvent?.field === "code"
+      ? "Kode"
+      : selectedEvent?.field === "explanation"
+        ? "Penjelasan"
+        : "-";
+  const selectedIsInputEvent = Boolean(
+    selectedEvent &&
+      [
+        "code_paste",
+        "explanation_paste",
+        "code_rapid_insert",
+        "explanation_rapid_insert",
+      ].includes(selectedEvent.type)
+  );
+  const selectedLineLabel = selectedEvent?.lineStart
+    ? selectedEvent.lineEnd && selectedEvent.lineEnd > selectedEvent.lineStart
+      ? `Baris ${selectedEvent.lineStart}–${selectedEvent.lineEnd}`
+      : `Baris ${selectedEvent.lineStart}`
+    : "Tidak tercatat";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs">
@@ -269,25 +312,201 @@ export function OnsiteReviewModal({
                     : "bg-slate-50 border-slate-200 text-slate-600"
                 }`}
               >
-                <div className="flex items-center gap-2 text-xs font-bold">
-                  <ShieldWarning size={16} weight="fill" />
-                  <span>Event Integritas ({events.length})</span>
-                </div>
-                {events.length === 0 ? (
-                  <p className="text-[11px]">Tidak ada catatan pindah tab atau keluar layar penuh.</p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {events.map((ev, idx) => (
-                      <span
-                        key={`${ev.at}-${idx}`}
-                        className="px-2 py-1 rounded-lg bg-white/70 border border-amber-200 text-[10px] font-mono"
-                      >
-                        {ev.type === "tab_hidden" ? "Pindah tab" : "Keluar fullscreen"} ·{" "}
-                        {formatOnsiteDateTime(ev.at)}
+                <button
+                  type="button"
+                  onClick={() => setEventsOpen((open) => !open)}
+                  aria-expanded={eventsOpen}
+                  className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 flex-wrap text-xs font-bold">
+                    <ShieldWarning size={16} weight="fill" />
+                    <span>Event Integritas ({events.length})</span>
+                    {suspiciousCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-mono">
+                        Perlu ditinjau ({suspiciousCount})
                       </span>
-                    ))}
-                  </div>
-                )}
+                    )}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold shrink-0">
+                    {eventsOpen ? "Sembunyikan" : "Tampilkan"}
+                    {eventsOpen ? <CaretDown size={13} weight="bold" /> : <CaretRight size={13} weight="bold" />}
+                  </span>
+                </button>
+                {eventsOpen &&
+                  (events.length === 0 ? (
+                    <p className="text-[11px]">Belum ada event integritas.</p>
+                  ) : (
+                    <>
+                      <p className="text-[10px] text-amber-800/80">
+                        Klik salah satu event untuk melihat detailnya.
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {events.map((ev, idx) => {
+                          const questionIndex = ev.questionId
+                            ? detail.questions.findIndex((q) => q.id === ev.questionId)
+                            : -1;
+                          const isSelected = selectedEventIndex === idx;
+                          return (
+                            <button
+                              key={`${ev.at}-${idx}`}
+                              type="button"
+                              onClick={() =>
+                                setSelectedEventIndex((current) =>
+                                  current === idx ? null : idx
+                                )
+                              }
+                              aria-expanded={isSelected}
+                              className={`px-2 py-1 rounded-lg border text-[10px] font-mono whitespace-normal text-left cursor-pointer transition-colors ${
+                                isSelected
+                                  ? "bg-white border-amber-400 ring-2 ring-amber-300 text-amber-950"
+                                  : "bg-white/70 border-amber-200 hover:bg-white text-amber-900"
+                              }`}
+                            >
+                              {formatIntegrityEventLabel(
+                                ev,
+                                questionIndex >= 0 ? questionIndex + 1 : undefined
+                              )}{" "}
+                              · {formatOnsiteDateTime(ev.at)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedEvent && (
+                        <div className="rounded-xl border border-amber-200 bg-white/80 p-3 space-y-2 text-[11px]">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-bold text-slate-900">
+                                {formatIntegrityEventLabel(
+                                  selectedEvent,
+                                  selectedQuestionIndex >= 0
+                                    ? selectedQuestionIndex + 1
+                                    : undefined
+                                )}
+                              </p>
+                              <p className="text-[10px] font-mono text-slate-500 mt-0.5">
+                                Detail event integritas
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEventIndex(null)}
+                              className="p-1 rounded-lg hover:bg-amber-100 text-amber-700 cursor-pointer"
+                              aria-label="Tutup detail event"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                            <div>
+                              <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                Waktu
+                              </p>
+                              <p className="text-slate-800">
+                                {formatOnsiteDateTimeDetail(selectedEvent.at)}
+                              </p>
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                Soal
+                              </p>
+                              <p className="text-slate-800">
+                                {selectedQuestionIndex >= 0
+                                  ? `Soal #${selectedQuestionIndex + 1}`
+                                  : "Tidak tercatat (event lama)"}
+                              </p>
+                            </div>
+                            {selectedIsInputEvent && (
+                              <>
+                                <div>
+                                  <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                    Field
+                                  </p>
+                                  <p className="text-slate-800">{selectedFieldLabel}</p>
+                                </div>
+                                <div>
+                                  <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                    Baris
+                                  </p>
+                                  <p className="text-slate-800">{selectedLineLabel}</p>
+                                </div>
+                                {selectedEvent.type.endsWith("_paste") ? (
+                                  <div>
+                                    <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                      Jumlah Paste
+                                    </p>
+                                    <p className="text-slate-800">
+                                      {selectedEvent.chars ?? 0} karakter
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div>
+                                      <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                        Lonjakan Input
+                                      </p>
+                                      <p className="text-slate-800">
+                                        +{selectedEvent.addedChars ?? 0} karakter /{" "}
+                                        {selectedEvent.windowMs ?? 0} ms
+                                        {selectedEvent.source === "server"
+                                          ? " (terdeteksi server)"
+                                          : ""}
+                                      </p>
+                                    </div>
+                                  </>
+                                )}
+                              </>
+                            )}
+                            {selectedEvent.type === "explanation_style_flag" && (
+                              <>
+                                <div>
+                                  <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                    Skor Heuristik
+                                  </p>
+                                  <p className="text-slate-800">
+                                    {selectedEvent.score ?? 0}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                    Alasan
+                                  </p>
+                                  <p className="text-slate-800">
+                                    {formatIntegrityReasons(selectedEvent.reasons) || "-"}
+                                  </p>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                          {selectedIsInputEvent && (
+                            <div>
+                              <p className="text-[10px] font-mono uppercase tracking-wide text-slate-500">
+                                Cuplikan teks
+                              </p>
+                              {selectedEvent.snippet ? (
+                                <>
+                                  <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-slate-900 text-slate-100 px-3 py-2 text-[11px] font-mono">
+                                    {selectedEvent.snippet}
+                                  </pre>
+                                  {(selectedEvent.chars ?? selectedEvent.addedChars ?? 0) >
+                                    selectedEvent.snippet.length && (
+                                    <p className="mt-1 text-[10px] text-slate-500">
+                                      Cuplikan dipotong; total{" "}
+                                      {selectedEvent.chars ?? selectedEvent.addedChars}{" "}
+                                      karakter.
+                                    </p>
+                                  )}
+                                </>
+                              ) : (
+                                <p className="text-slate-500 mt-0.5">
+                                  Cuplikan teks tidak tersedia untuk event ini.
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ))}
               </div>
 
               <div className="space-y-4">
@@ -327,9 +546,63 @@ export function OnsiteReviewModal({
                       </div>
 
                       <div className="p-4 space-y-3">
-                        <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                          {q.prompt}
-                        </p>
+                        <OnsitePrompt
+                          prompt={q.prompt}
+                          format={q.promptFormat}
+                          className="text-xs text-slate-800 leading-relaxed"
+                        />
+
+                        {answer && (answer.outputStatus || q.language === "go") && (
+                          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="text-[10px] font-mono font-bold text-slate-500">
+                                AUTO-GRADE OUTPUT
+                              </p>
+                              {answer.outputStatus && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                    answer.outputStatus === "MATCH"
+                                      ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                      : answer.outputStatus === "UNSUPPORTED"
+                                      ? "bg-slate-100 border-slate-300 text-slate-600"
+                                      : "bg-rose-50 border-rose-200 text-rose-700"
+                                  }`}
+                                >
+                                  {ONSITE_OUTPUT_STATUS_LABELS[answer.outputStatus] ||
+                                    answer.outputStatus}
+                                </span>
+                              )}
+                            </div>
+                            {!answer.outputStatus ? (
+                              <p className="text-xs text-slate-500">
+                                Auto-grade output belum berjalan atau gagal. Skor kode tetap dapat diisi manual.
+                              </p>
+                            ) : answer.outputStatus === "UNSUPPORTED" ? (
+                              <p className="text-xs text-slate-500">
+                                Auto-grade output saat ini hanya mendukung bahasa Go.
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">
+                                {[
+                                  ["Input yang diharapkan", answer.expectedInput],
+                                  ["Output yang diharapkan", answer.expectedOutput],
+                                  ["Output aktual", answer.actualOutput],
+                                ].map(([label, value]) => (
+                                  <div key={label as string}>
+                                    <p className="text-[10px] font-mono text-slate-500 mb-1">
+                                      {(label as string).toUpperCase()}
+                                    </p>
+                                    <pre className="bg-white border border-slate-200 rounded-lg p-2 text-[11px] font-mono text-slate-800 overflow-auto max-h-32 whitespace-pre-wrap break-words">
+                                      {value === null || value === undefined || value === ""
+                                        ? "(kosong)"
+                                        : value}
+                                    </pre>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                           <div>

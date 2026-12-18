@@ -42,6 +42,7 @@ function mapQuestion(row) {
     assessmentId: row.assessment_id,
     position: Number(row.position),
     prompt: row.prompt ?? "",
+    promptFormat: row.prompt_format === "rich" ? "rich" : "markdown",
     language: row.language ?? "go",
     starterCode: row.starter_code ?? "",
     points: Number(row.points ?? 10),
@@ -55,6 +56,7 @@ function mapAssessment(row, questions = []) {
     instructions: row.instructions ?? "",
     prodi: row.prodi,
     targetClasses: parseJson(row.target_classes, []),
+    mode: row.mode === "takehome" ? "takehome" : "onsite",
     durationMinutes: Number(row.duration_minutes),
     joinCode: row.join_code,
     status: row.status,
@@ -93,6 +95,10 @@ function mapAnswer(row) {
     questionId: row.question_id,
     code: row.code ?? "",
     explanation: row.explanation ?? "",
+    expectedInput: row.expected_input ?? null,
+    expectedOutput: row.expected_output ?? null,
+    actualOutput: row.actual_output ?? null,
+    outputStatus: row.output_status ?? null,
     codeScore: numOrNull(row.code_score),
     explanationScore: numOrNull(row.explanation_score),
     feedback: row.feedback ?? "",
@@ -150,16 +156,18 @@ export async function createAssessment(data) {
     await conn.beginTransaction();
     await conn.execute(
       `INSERT INTO onsite_assessments
-       (id, title, instructions, prodi, target_classes, duration_minutes, join_code, status, created_by, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,'DRAFT',?,?,?)`,
+       (id, title, instructions, prodi, target_classes, mode, duration_minutes, join_code, status, ends_at, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,'DRAFT',?,?,?,?)`,
       [
         data.id,
         data.title,
         data.instructions || "",
         data.prodi,
         JSON.stringify(data.targetClasses),
+        data.mode || "onsite",
         data.durationMinutes,
         data.joinCode,
+        data.mode === "takehome" ? dbDate(data.deadlineAt) : null,
         data.createdBy || "",
         dbDate(data.createdAt),
         dbDate(data.createdAt),
@@ -168,9 +176,18 @@ export async function createAssessment(data) {
     for (const q of data.questions) {
       await conn.execute(
         `INSERT INTO onsite_questions
-         (id, assessment_id, position, prompt, language, starter_code, points)
-         VALUES (?,?,?,?,?,?,?)`,
-        [q.id, data.id, q.position, q.prompt, q.language, q.starterCode || "", q.points]
+         (id, assessment_id, position, prompt, prompt_format, language, starter_code, points)
+         VALUES (?,?,?,?,?,?,?,?)`,
+        [
+          q.id,
+          data.id,
+          q.position,
+          q.prompt,
+          q.promptFormat || "markdown",
+          q.language,
+          q.starterCode || "",
+          q.points,
+        ]
       );
     }
     await conn.commit();
@@ -204,14 +221,16 @@ export async function updateAssessmentDraft(id, data) {
     }
     await conn.execute(
       `UPDATE onsite_assessments
-       SET title=?, instructions=?, prodi=?, target_classes=?, duration_minutes=?, updated_at=?
+       SET title=?, instructions=?, prodi=?, target_classes=?, mode=?, duration_minutes=?, ends_at=?, updated_at=?
        WHERE id=?`,
       [
         data.title,
         data.instructions || "",
         data.prodi,
         JSON.stringify(data.targetClasses),
+        data.mode || "onsite",
         data.durationMinutes,
+        data.mode === "takehome" ? dbDate(data.deadlineAt) : null,
         dbDate(data.updatedAt),
         id,
       ]
@@ -220,9 +239,18 @@ export async function updateAssessmentDraft(id, data) {
     for (const q of data.questions) {
       await conn.execute(
         `INSERT INTO onsite_questions
-         (id, assessment_id, position, prompt, language, starter_code, points)
-         VALUES (?,?,?,?,?,?,?)`,
-        [q.id, id, q.position, q.prompt, q.language, q.starterCode || "", q.points]
+         (id, assessment_id, position, prompt, prompt_format, language, starter_code, points)
+         VALUES (?,?,?,?,?,?,?,?)`,
+        [
+          q.id,
+          id,
+          q.position,
+          q.prompt,
+          q.promptFormat || "markdown",
+          q.language,
+          q.starterCode || "",
+          q.points,
+        ]
       );
     }
     await conn.commit();
@@ -235,12 +263,51 @@ export async function updateAssessmentDraft(id, data) {
   return getAssessmentById(id);
 }
 
-export async function deleteAssessmentDraft(id) {
+export async function updateAssessmentMetadata(id, data, updatedAt) {
+  const sets = ["title=?", "instructions=?", "updated_at=?"];
+  const params = [data.title, data.instructions || "", dbDate(updatedAt)];
+  if (data.deadlineAt !== undefined) {
+    sets.push("ends_at=?");
+    params.push(dbDate(data.deadlineAt));
+  }
+  params.push(id);
   const [result] = await getPool().execute(
-    "DELETE FROM onsite_assessments WHERE id = ? AND status = 'DRAFT'",
-    [id]
+    `UPDATE onsite_assessments SET ${sets.join(", ")} WHERE id=?`,
+    params
   );
   return result.affectedRows > 0;
+}
+
+export async function deleteAssessment(id) {
+  const pool = getPool();
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [[current]] = await conn.query(
+      "SELECT id, status FROM onsite_assessments WHERE id=? FOR UPDATE",
+      [id]
+    );
+    if (!current) {
+      await conn.rollback();
+      return { deleted: false, reason: "NOT_FOUND" };
+    }
+    const [[countRow]] = await conn.query(
+      "SELECT COUNT(*) AS total FROM onsite_attempts WHERE assessment_id=?",
+      [id]
+    );
+    if (current.status !== "CLOSED" && Number(countRow?.total || 0) > 0) {
+      await conn.rollback();
+      return { deleted: false, reason: "HAS_ATTEMPTS" };
+    }
+    await conn.execute("DELETE FROM onsite_assessments WHERE id=?", [id]);
+    await conn.commit();
+    return { deleted: true };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
 }
 
 export async function updateJoinCode(id, code, updatedAt) {
@@ -294,18 +361,6 @@ export async function closeAssessment(id, now) {
   } finally {
     conn.release();
   }
-}
-
-export async function finalizeExpiredAttempts(assessment, now = new Date()) {
-  if (!assessment?.endsAt) return 0;
-  if (new Date(now).getTime() < new Date(assessment.endsAt).getTime()) return 0;
-  const [result] = await getPool().execute(
-    `UPDATE onsite_attempts
-     SET status='SUBMITTED', submitted_at=COALESCE(submitted_at, ?)
-     WHERE assessment_id=? AND status='IN_PROGRESS'`,
-    [dbDate(assessment.endsAt), assessment.id]
-  );
-  return result.affectedRows;
 }
 
 export async function getAttemptById(id) {
@@ -375,6 +430,14 @@ export async function listAnswersByAttempt(attemptId) {
   return rows.map(mapAnswer);
 }
 
+export async function getAnswerByQuestion(attemptId, questionId) {
+  const [[row]] = await getPool().query(
+    "SELECT * FROM onsite_answers WHERE attempt_id = ? AND question_id = ?",
+    [attemptId, questionId]
+  );
+  return row ? mapAnswer(row) : null;
+}
+
 export async function saveAnswer(attemptId, questionId, code, explanation, now) {
   const pool = getPool();
   const [result] = await pool.execute(
@@ -408,10 +471,10 @@ export async function resetAttempt(attemptId, questions, now) {
     await conn.beginTransaction();
     await conn.execute(
       `UPDATE onsite_attempts
-       SET status='IN_PROGRESS', submitted_at=NULL, final_score=NULL, validated_at=NULL,
+       SET status='IN_PROGRESS', started_at=?, submitted_at=NULL, final_score=NULL, validated_at=NULL,
            validated_by=NULL, last_saved_at=NULL, integrity_events=JSON_ARRAY()
        WHERE id=?`,
-      [attemptId]
+      [dbDate(now), attemptId]
     );
     await conn.execute("DELETE FROM onsite_answers WHERE attempt_id = ?", [attemptId]);
     for (const q of questions) {
@@ -428,6 +491,23 @@ export async function resetAttempt(attemptId, questions, now) {
   } finally {
     conn.release();
   }
+}
+
+export async function saveAnswerOutputGrade(answerId, grade) {
+  await getPool().execute(
+    `UPDATE onsite_answers
+     SET expected_input=?, expected_output=?, actual_output=?, output_status=?,
+         code_score=COALESCE(code_score, ?)
+     WHERE id=?`,
+    [
+      grade.expectedInput ?? null,
+      grade.expectedOutput ?? null,
+      grade.actualOutput ?? null,
+      grade.outputStatus ?? null,
+      grade.codeScore ?? null,
+      answerId,
+    ]
+  );
 }
 
 export async function saveIntegrityEvents(attemptId, events) {

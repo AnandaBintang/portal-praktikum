@@ -1099,6 +1099,14 @@ app.get("/api/rekap/csv", async (req, res) => {
   res.send(csvContent);
 });
 
+// Unknown /api routes harus JSON, bukan fallback index.html.
+app.use("/api", (_req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "Endpoint API tidak ditemukan. Pastikan server sudah di-restart dengan kode terbaru.",
+  });
+});
+
 // Serve Frontend in Production or Fallback (Express 4/5 compatible)
 const DIST_DIR = path.join(__dirname, "dist");
 if (fs.existsSync(DIST_DIR)) {

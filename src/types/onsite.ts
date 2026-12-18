@@ -1,8 +1,18 @@
+export type OnsitePromptFormat = "rich" | "markdown";
+export type OnsiteMode = "onsite" | "takehome";
+export type OnsiteOutputStatus =
+  | "MATCH"
+  | "MISMATCH"
+  | "ERROR"
+  | "TIMEOUT"
+  | "UNSUPPORTED";
+
 export interface OnsiteQuestion {
   id?: string;
   assessmentId?: string;
   position: number;
   prompt: string;
+  promptFormat?: OnsitePromptFormat;
   language: string;
   starterCode: string;
   points: number;
@@ -21,6 +31,7 @@ export interface OnsiteAssessment {
   instructions: string;
   prodi: string;
   targetClasses: string[];
+  mode: OnsiteMode;
   durationMinutes: number;
   joinCode: string;
   status: "DRAFT" | "LIVE" | "CLOSED";
@@ -37,8 +48,27 @@ export interface OnsiteAssessment {
 }
 
 export interface OnsiteIntegrityEvent {
-  type: "tab_hidden" | "fullscreen_exit" | string;
+  type:
+    | "tab_hidden"
+    | "fullscreen_exit"
+    | "code_paste"
+    | "explanation_paste"
+    | "code_rapid_insert"
+    | "explanation_rapid_insert"
+    | "explanation_style_flag"
+    | string;
   at: string;
+  field?: "code" | "explanation" | string;
+  chars?: number;
+  addedChars?: number;
+  windowMs?: number;
+  source?: "client" | "server" | string;
+  questionId?: string;
+  lineStart?: number;
+  lineEnd?: number;
+  snippet?: string;
+  score?: number;
+  reasons?: string[];
 }
 
 export interface OnsiteAttempt {
@@ -64,6 +94,10 @@ export interface OnsiteAnswer {
   questionId: string;
   code: string;
   explanation: string;
+  expectedInput: string | null;
+  expectedOutput: string | null;
+  actualOutput: string | null;
+  outputStatus: OnsiteOutputStatus | null;
   codeScore: number | null;
   explanationScore: number | null;
   feedback: string;
@@ -74,6 +108,7 @@ export interface StudentOnsiteQuestion {
   id: string;
   position: number;
   prompt: string;
+  promptFormat?: OnsitePromptFormat;
   language: string;
   starterCode: string;
   points: number;
@@ -93,6 +128,7 @@ export interface StudentOnsiteLivePayload {
     id: string;
     title: string;
     instructions: string;
+    mode?: OnsiteMode;
     durationMinutes: number;
     startedAt: string | null;
     endsAt: string;
@@ -142,10 +178,23 @@ export const ONSITE_STATUS_LABELS: Record<string, string> = {
   CLOSED: "Selesai",
 };
 
+export const ONSITE_MODE_LABELS: Record<string, string> = {
+  onsite: "Onsite",
+  takehome: "Take-home",
+};
+
 export const ATTEMPT_STATUS_LABELS: Record<string, string> = {
   IN_PROGRESS: "Sedang Mengerjakan",
   SUBMITTED: "Menunggu Review",
   VALIDATED: "Tervalidasi",
+};
+
+export const ONSITE_OUTPUT_STATUS_LABELS: Record<string, string> = {
+  MATCH: "Output cocok",
+  MISMATCH: "Output tidak cocok",
+  ERROR: "Kode error",
+  TIMEOUT: "Kode timeout",
+  UNSUPPORTED: "Bahasa belum didukung",
 };
 
 export function formatOnsiteDateTime(value: string | null | undefined): string {
@@ -162,6 +211,21 @@ export function formatOnsiteDateTime(value: string | null | undefined): string {
   }).format(date);
 }
 
+export function formatOnsiteDateTimeDetail(value: string | null | undefined): string {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZone: "Asia/Jakarta",
+  }).format(date);
+}
+
 export function formatCountdown(totalSeconds: number): string {
   const sec = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(sec / 3600);
@@ -169,4 +233,68 @@ export function formatCountdown(totalSeconds: number): string {
   const s = sec % 60;
   const pad = (n: number) => String(n).padStart(2, "0");
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+const SUSPICIOUS_INTEGRITY_TYPES: Record<string, true> = {
+  code_paste: true,
+  explanation_paste: true,
+  code_rapid_insert: true,
+  explanation_rapid_insert: true,
+  explanation_style_flag: true,
+};
+
+const INTEGRITY_REASON_LABELS: Record<string, string> = {
+  em_dash: "em dash",
+  formal_connectors: "konektor formal",
+  uniform_sentences: "kalimat seragam",
+  bullet_structure: "struktur bullet",
+};
+
+export function isSuspiciousIntegrityEvent(event: OnsiteIntegrityEvent): boolean {
+  return Boolean(SUSPICIOUS_INTEGRITY_TYPES[event.type]);
+}
+
+export function formatIntegrityEventLabel(
+  event: OnsiteIntegrityEvent,
+  questionNumber?: number
+): string {
+  const fieldLabel = event.field === "code" ? "kode" : "penjelasan";
+  const prefix = questionNumber ? `Soal #${questionNumber} · ` : "";
+  switch (event.type) {
+    case "tab_hidden":
+      return "Pindah tab";
+    case "fullscreen_exit":
+      return "Keluar fullscreen";
+    case "code_paste":
+    case "explanation_paste":
+      return `${prefix}Paste ${fieldLabel} · ${event.chars ?? 0} karakter`;
+    case "code_rapid_insert":
+    case "explanation_rapid_insert": {
+      const windowText = event.windowMs
+        ? event.windowMs >= 1000
+          ? `${Math.round(event.windowMs / 100) / 10} dtk`
+          : `${event.windowMs} ms`
+        : "";
+      const sourceText = event.source === "server" ? " · server" : "";
+      return `${prefix}Lonjakan ${fieldLabel} · +${event.addedChars ?? 0} karakter${
+        windowText ? ` / ${windowText}` : ""
+      }${sourceText}`;
+    }
+    case "explanation_style_flag": {
+      const reasonText = (event.reasons || [])
+        .map((reason) => INTEGRITY_REASON_LABELS[reason] || reason)
+        .join(", ");
+      return `${prefix}Gaya penjelasan formal/AI-like · skor ${event.score ?? 0}${
+        reasonText ? ` (${reasonText})` : ""
+      }`;
+    }
+    default:
+      return event.type;
+  }
+}
+
+export function formatIntegrityReasons(reasons?: string[]): string {
+  return (reasons || [])
+    .map((reason) => INTEGRITY_REASON_LABELS[reason] || reason)
+    .join(", ");
 }

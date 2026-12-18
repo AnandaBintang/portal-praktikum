@@ -1,24 +1,35 @@
 import express from "express";
 import { loadStudents, loadUsers } from "./mysqlRead.js";
 import * as store from "./onsiteStore.js";
+import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
+import { runGoProgram, RunnerUnavailableError } from "./onsiteRunner.js";
 import {
+  analyzeExplanationStyle,
   appendIntegrityEvent,
+  attemptEndsAt,
   canManageAssessment,
   canManageClasses,
   computeEndsAt,
   computeFinalScore,
+  describeTextChange,
   effectiveSubmittedAt,
   extendEndsAt,
   generateJoinCode,
   isAssessmentActive,
   isAssessmentExpired,
+  isAttemptActive,
+  isRapidInsertion,
   isStudentEligible,
   isValidScore,
-  makeIntegrityEvent,
+  makeClientIntegrityEvent,
+  MAX_CODE_LENGTH,
+  MAX_RUN_STDIN_LENGTH,
   normalizeJoinCode,
   remainingSeconds,
   resolveTargetClasses,
+  SUPPORTED_CODE_LANGUAGES,
   validateAssessmentInput,
+  validateAssessmentMetadataInput,
   validateAutosavePayload,
   validateReviewScores,
 } from "./onsiteLogic.js";
@@ -43,6 +54,76 @@ const wrap = (fn) => (req, res) => {
 };
 
 const nowWholeSecond = () => new Date(Math.floor(Date.now() / 1000) * 1000);
+
+function upsertExplanationStyleEvent(events, questionId, analysis, now) {
+  const list = Array.isArray(events) ? events : [];
+  const index = list.findIndex(
+    (ev) => ev?.type === "explanation_style_flag" && ev.questionId === questionId
+  );
+  if (!analysis.flagged) {
+    return index === -1 ? list : list.filter((_, i) => i !== index);
+  }
+  const reasonKey = analysis.reasons.join(",");
+  if (index >= 0) {
+    const current = list[index];
+    if (
+      current.score === analysis.score &&
+      (current.reasons || []).join(",") === reasonKey
+    ) {
+      return list;
+    }
+    const copy = [...list];
+    copy[index] = {
+      type: "explanation_style_flag",
+      at: now.toISOString(),
+      questionId,
+      field: "explanation",
+      score: analysis.score,
+      reasons: analysis.reasons,
+    };
+    return copy;
+  }
+  return appendIntegrityEvent(list, {
+    type: "explanation_style_flag",
+    at: now.toISOString(),
+    questionId,
+    field: "explanation",
+    score: analysis.score,
+    reasons: analysis.reasons,
+  });
+}
+
+function hasRecentInputEvent(events, field, now, windowMs) {
+  const cutoff = Math.max(5000, windowMs + 2000);
+  const nowMs = now.getTime();
+  return (events || []).some((ev) => {
+    if (!ev || ev.field !== field) return false;
+    if (ev.type !== `${field}_paste` && ev.type !== `${field}_rapid_insert`) return false;
+    const at = new Date(ev.at).getTime();
+    return Number.isFinite(at) && Math.abs(nowMs - at) <= cutoff;
+  });
+}
+
+function withRapidInsertEvent(
+  events,
+  field,
+  addedChars,
+  windowMs,
+  now,
+  detail = {}
+) {
+  if (!isRapidInsertion(addedChars, windowMs, { server: true })) return events;
+  if (hasRecentInputEvent(events, field, now, windowMs)) return events;
+  return appendIntegrityEvent(events, {
+    type: `${field}_rapid_insert`,
+    at: now.toISOString(),
+    field,
+    addedChars,
+    windowMs,
+    source: "server",
+    ...detail,
+  });
+}
 
 async function resolveManager(actor) {
   const username = String(actor || "").trim();
@@ -83,6 +164,7 @@ function sanitizeQuestionForStudent(q) {
     id: q.id,
     position: q.position,
     prompt: q.prompt,
+    promptFormat: q.promptFormat,
     language: q.language,
     starterCode: q.starterCode,
     points: q.points,
@@ -106,9 +188,10 @@ function liveAttemptPayload(assessment, attempt, answers, now) {
       id: assessment.id,
       title: assessment.title,
       instructions: assessment.instructions,
+      mode: assessment.mode,
       durationMinutes: assessment.durationMinutes,
       startedAt: assessment.startedAt,
-      endsAt: assessment.endsAt,
+      endsAt: attemptEndsAt(assessment, attempt) || assessment.endsAt,
       serverNow: now.toISOString(),
     },
     attempt: {
@@ -140,17 +223,31 @@ function submittedAttemptPayload(assessment, attempt, now) {
   };
 }
 
+async function submitAttemptAndAutoGrade(attempt, submittedAt) {
+  const submitted = await store.submitAttempt(attempt.id, submittedAt);
+  if (submitted) scheduleAttemptAutoGrade(attempt.id);
+  return submitted;
+}
+
 async function finalizeAttemptIfNeeded(assessment, attempt, now) {
   if (!attempt || attempt.status !== "IN_PROGRESS") return attempt;
-  if (isAssessmentActive(assessment, now)) return attempt;
-  await store.submitAttempt(attempt.id, effectiveSubmittedAt(assessment, now));
+  if (isAttemptActive(assessment, attempt, now)) return attempt;
+  await submitAttemptAndAutoGrade(attempt, effectiveSubmittedAt(assessment, now, attempt));
   return store.getAttemptById(attempt.id);
 }
 
-async function assessmentWithStats(assessment, now) {
-  if (assessment.status === "LIVE" && isAssessmentExpired(assessment, now)) {
-    await store.finalizeExpiredAttempts(assessment, now);
+async function finalizeExpiredAttemptsForAssessment(assessment, now) {
+  if (assessment.status !== "LIVE") return;
+  const currentAttempts = await store.listAttemptsByAssessment(assessment.id);
+  for (const attempt of currentAttempts) {
+    if (attempt.status === "IN_PROGRESS" && !isAttemptActive(assessment, attempt, now)) {
+      await submitAttemptAndAutoGrade(attempt, effectiveSubmittedAt(assessment, now, attempt));
+    }
   }
+}
+
+async function assessmentWithStats(assessment, now) {
+  await finalizeExpiredAttemptsForAssessment(assessment, now);
   const attempts = await store.listAttemptsByAssessment(assessment.id);
   return {
     ...assessment,
@@ -177,6 +274,7 @@ async function reviewDetail(assessment, attempt) {
       title: assessment.title,
       instructions: assessment.instructions,
       prodi: assessment.prodi,
+      mode: assessment.mode,
       durationMinutes: assessment.durationMinutes,
       startedAt: assessment.startedAt,
       endsAt: assessment.endsAt,
@@ -225,6 +323,7 @@ router.get(
           title: assessment.title,
           instructions: assessment.instructions,
           prodi: assessment.prodi,
+          mode: assessment.mode,
           targetClasses: assessment.targetClasses,
           classes: resolveTargetClasses(assessment.prodi, assessment.targetClasses),
           durationMinutes: assessment.durationMinutes,
@@ -311,8 +410,8 @@ router.put(
     }
 
     const now = new Date();
-    if (!isAssessmentActive(assessment, now)) {
-      await store.submitAttempt(attempt.id, effectiveSubmittedAt(assessment, now));
+    if (!isAttemptActive(assessment, attempt, now)) {
+      await submitAttemptAndAutoGrade(attempt, effectiveSubmittedAt(assessment, now, attempt));
       throw httpError(409, "Waktu asesmen telah habis. Jawaban terakhir telah dikumpulkan.");
     }
 
@@ -321,6 +420,22 @@ router.put(
 
     const parsed = validateAutosavePayload(req.body || {});
     if (!parsed.ok) throw httpError(400, parsed.message);
+
+    const question = assessment.questions.find((q) => q.id === req.params.questionId);
+    const previousAnswer = await store.getAnswerByQuestion(attempt.id, req.params.questionId);
+    const baselineMs = new Date(
+      previousAnswer?.updatedAt || attempt.startedAt || now
+    ).getTime();
+    const windowMs = Number.isFinite(baselineMs)
+      ? Math.max(1, now.getTime() - baselineMs)
+      : 1;
+    const previousCode = previousAnswer?.code || "";
+    const codeBaseline = previousCode === "" ? question?.starterCode || "" : previousCode;
+    const codeChange = describeTextChange(codeBaseline, parsed.code);
+    const explanationChange = describeTextChange(
+      previousAnswer?.explanation || "",
+      parsed.explanation
+    );
 
     const saved = await store.saveAnswer(
       attempt.id,
@@ -331,10 +446,103 @@ router.put(
     );
     if (!saved) throw httpError(404, "Jawaban soal tidak ditemukan.");
 
+    const latestAttempt = (await store.getAttemptById(attempt.id)) || attempt;
+    const currentEvents = latestAttempt.integrityEvents || [];
+    let nextEvents = withRapidInsertEvent(
+      currentEvents,
+      "code",
+      codeChange.addedChars,
+      windowMs,
+      now,
+      {
+        questionId: req.params.questionId,
+        lineStart: codeChange.lineStart,
+        lineEnd: codeChange.lineEnd,
+        snippet: codeChange.snippet,
+      }
+    );
+    nextEvents = withRapidInsertEvent(
+      nextEvents,
+      "explanation",
+      explanationChange.addedChars,
+      windowMs,
+      now,
+      {
+        questionId: req.params.questionId,
+        lineStart: explanationChange.lineStart,
+        lineEnd: explanationChange.lineEnd,
+        snippet: explanationChange.snippet,
+      }
+    );
+    nextEvents = upsertExplanationStyleEvent(
+      nextEvents,
+      req.params.questionId,
+      analyzeExplanationStyle(parsed.explanation),
+      now
+    );
+    if (JSON.stringify(nextEvents) !== JSON.stringify(currentEvents)) {
+      await store.saveIntegrityEvents(attempt.id, nextEvents);
+    }
+
     res.json({
       success: true,
       data: { savedAt: now.toISOString(), serverNow: now.toISOString() },
     });
+  })
+);
+
+router.post(
+  "/attempts/:attemptId/run",
+  wrap(async (req, res) => {
+    const attempt = await store.getAttemptById(req.params.attemptId);
+    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const assessment = await store.getAssessmentById(attempt.assessmentId);
+    if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
+    if (attempt.status !== "IN_PROGRESS") {
+      throw httpError(409, "Jawaban sudah dikumpulkan dan tidak dapat dijalankan lagi.");
+    }
+    const now = new Date();
+    if (!isAttemptActive(assessment, attempt, now)) {
+      await submitAttemptAndAutoGrade(attempt, effectiveSubmittedAt(assessment, now, attempt));
+      throw httpError(409, "Waktu asesmen telah habis. Jawaban terakhir telah dikumpulkan.");
+    }
+    const questionId = String(req.body?.questionId || "");
+    const question = assessment.questions.find((q) => q.id === questionId);
+    if (!question) throw httpError(404, "Soal tidak ditemukan pada asesmen ini.");
+    if (!SUPPORTED_CODE_LANGUAGES.has(String(question.language || "").toLowerCase())) {
+      throw httpError(400, "Runner hanya tersedia untuk soal berbahasa Go.");
+    }
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    if (!code.trim()) throw httpError(400, "Tulis kode terlebih dahulu.");
+    if (code.length > MAX_CODE_LENGTH) {
+      throw httpError(400, "Kode jawaban terlalu panjang.");
+    }
+    const stdin = typeof req.body?.stdin === "string" ? req.body.stdin : "";
+    if (stdin.length > MAX_RUN_STDIN_LENGTH) {
+      throw httpError(400, "Input stdin maksimal 20.000 karakter.");
+    }
+    const startedAt = Date.now();
+    try {
+      const result = await runGoProgram({ code, stdin });
+      res.json({
+        success: true,
+        data: {
+          stdout: result.stdout,
+          stderr: result.stderr,
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          outputLimitExceeded: result.outputLimitExceeded,
+          memoryExceeded: result.memoryExceeded,
+          durationMs: Date.now() - startedAt,
+        },
+      });
+    } catch (err) {
+      if (err instanceof RunnerUnavailableError) {
+        console.warn("[onsite] student run unavailable:", err.message);
+        throw httpError(503, "Runner Go sedang tidak tersedia.");
+      }
+      throw err;
+    }
   })
 );
 
@@ -349,10 +557,10 @@ router.post(
     let current = attempt;
     if (current.status === "IN_PROGRESS") {
       const now = new Date();
-      const submittedAt = isAssessmentActive(assessment, now)
+      const submittedAt = isAttemptActive(assessment, current, now)
         ? now.toISOString()
-        : effectiveSubmittedAt(assessment, now);
-      await store.submitAttempt(current.id, submittedAt);
+        : effectiveSubmittedAt(assessment, now, current);
+      await submitAttemptAndAutoGrade(current, submittedAt);
       current = await store.getAttemptById(current.id);
     }
 
@@ -378,11 +586,17 @@ router.post(
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
     const now = new Date();
-    if (!isAssessmentActive(assessment, now)) {
+    if (!isAttemptActive(assessment, attempt, now)) {
       return res.json({ success: true, data: { ignored: true } });
     }
-    const event = makeIntegrityEvent(req.body?.type, now);
-    if (!event) throw httpError(400, "Tipe event integritas tidak valid.");
+    const event = makeClientIntegrityEvent(req.body || {}, now);
+    if (!event) throw httpError(400, "Tipe atau payload event integritas tidak valid.");
+    if (
+      event.questionId &&
+      !assessment.questions.some((q) => q.id === event.questionId)
+    ) {
+      throw httpError(400, "Soal event integritas tidak ditemukan.");
+    }
     const nextEvents = appendIntegrityEvent(attempt.integrityEvents, event);
     await store.saveIntegrityEvents(attempt.id, nextEvents);
     res.json({ success: true, data: event });
@@ -471,18 +685,53 @@ router.put(
   })
 );
 
+router.put(
+  "/:id/metadata",
+  wrap(async (req, res) => {
+    const current = await store.getAssessmentById(req.params.id);
+    if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
+    await resolveManagerForAssessment(req, current);
+    const parsed = validateAssessmentMetadataInput(req.body || {});
+    if (!parsed.ok) throw httpError(400, parsed.message);
+
+    const now = new Date();
+    const update = {
+      title: parsed.data.title,
+      instructions: parsed.data.instructions,
+    };
+    if (
+      current.mode === "takehome" &&
+      current.status === "LIVE" &&
+      parsed.data.deadlineAt !== undefined
+    ) {
+      if (new Date(parsed.data.deadlineAt).getTime() <= now.getTime()) {
+        throw httpError(400, "Deadline take-home harus setelah waktu sekarang.");
+      }
+      update.deadlineAt = parsed.data.deadlineAt;
+    }
+    await store.updateAssessmentMetadata(current.id, update, now.toISOString());
+    const updated = await store.getAssessmentById(current.id);
+    res.json({ success: true, data: await assessmentWithStats(updated, now) });
+  })
+);
+
 router.delete(
   "/:id",
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
     await resolveManagerForAssessment(req, current);
-    if (current.status !== "DRAFT") {
-      throw httpError(409, "Hanya asesmen berstatus draft yang dapat dihapus.");
+    const result = await store.deleteAssessment(current.id);
+    if (!result.deleted) {
+      if (result.reason === "HAS_ATTEMPTS") {
+        throw httpError(
+          409,
+          "Asesmen yang masih draft atau live dan sudah memiliki percobaan tidak dapat dihapus. Tutup asesmen terlebih dahulu untuk menghapusnya."
+        );
+      }
+      throw httpError(404, "Asesmen tidak ditemukan.");
     }
-    const deleted = await store.deleteAssessmentDraft(current.id);
-    if (!deleted) throw httpError(409, "Asesmen tidak dapat dihapus.");
-    res.json({ success: true, message: "Asesmen draft berhasil dihapus." });
+    res.json({ success: true, message: "Asesmen berhasil dihapus." });
   })
 );
 
@@ -515,7 +764,18 @@ router.post(
     if (!validated.ok) throw httpError(400, validated.message);
 
     const now = nowWholeSecond();
-    const endsAt = computeEndsAt(now, current.durationMinutes);
+    let endsAt;
+    if (current.mode === "takehome") {
+      if (!current.endsAt) {
+        throw httpError(400, "Deadline asesmen take-home belum diatur.");
+      }
+      if (new Date(current.endsAt).getTime() <= now.getTime()) {
+        throw httpError(400, "Deadline asesmen take-home sudah lewat.");
+      }
+      endsAt = current.endsAt;
+    } else {
+      endsAt = computeEndsAt(now, current.durationMinutes);
+    }
     const started = await store.startAssessment(current.id, now.toISOString(), endsAt);
     if (!started) throw httpError(409, "Asesmen gagal dimulai.");
     const updated = await store.getAssessmentById(current.id);
@@ -556,9 +816,7 @@ router.post(
     await resolveManagerForAssessment(req, current);
     if (current.status !== "LIVE") throw httpError(409, "Asesmen tidak sedang live.");
     const now = new Date();
-    if (isAssessmentExpired(current, now)) {
-      await store.finalizeExpiredAttempts(current, now);
-    }
+    await finalizeExpiredAttemptsForAssessment(current, now);
     const closed = await store.closeAssessment(current.id, now);
     if (!closed) throw httpError(409, "Asesmen gagal ditutup.");
     const updated = await store.getAssessmentById(current.id);
@@ -573,9 +831,7 @@ router.get(
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
     await resolveManagerForAssessment(req, assessment);
     const now = new Date();
-    if (isAssessmentExpired(assessment, now)) {
-      await store.finalizeExpiredAttempts(assessment, now);
-    }
+    await finalizeExpiredAttemptsForAssessment(assessment, now);
     const attempts = await store.listAttemptsByAssessment(assessment.id);
     res.json({
       success: true,
@@ -599,7 +855,8 @@ router.post(
     if (assessment.status !== "LIVE" || !isAssessmentActive(assessment, now)) {
       throw httpError(409, "Percobaan hanya dapat di-reset saat asesmen sedang live.");
     }
-    if (attempt.status !== "IN_PROGRESS") {
+    const currentAttempt = await finalizeAttemptIfNeeded(assessment, attempt, now);
+    if (currentAttempt.status !== "IN_PROGRESS") {
       throw httpError(409, "Percobaan yang sudah dikumpulkan tidak dapat di-reset.");
     }
     await store.resetAttempt(attempt.id, assessment.questions, now);
@@ -629,6 +886,12 @@ router.get(
     attempt = await finalizeAttemptIfNeeded(assessment, attempt, now);
     if (attempt.status === "IN_PROGRESS") {
       throw httpError(409, "Mahasiswa masih mengerjakan asesmen ini.");
+    }
+    if (attempt.status === "SUBMITTED") {
+      const currentAnswers = await store.listAnswersByAttempt(attempt.id);
+      if (currentAnswers.some((a) => !a.outputStatus)) {
+        scheduleAttemptAutoGrade(attempt.id);
+      }
     }
     res.json({
       success: true,

@@ -7,6 +7,7 @@ import {
   Clock,
   CornersOut,
   LockKey,
+  Play,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
@@ -15,10 +16,13 @@ import {
   formatCountdown,
   formatOnsiteDateTime,
   ONSITE_LANGUAGES,
+  type OnsiteMode,
   type StudentOnsiteLivePayload,
   type StudentOnsiteQuestion,
   type StudentOnsiteSubmittedPayload,
 } from "../types/onsite";
+import { OnsitePrompt } from "./OnsitePrompt";
+import { StudentSearchSelect } from "./StudentSearchSelect";
 
 interface RosterStudent {
   nim: string;
@@ -31,6 +35,7 @@ interface LookupData {
     title: string;
     instructions: string;
     prodi: string;
+    mode?: OnsiteMode;
     targetClasses: string[];
     classes: string[];
     durationMinutes: number;
@@ -53,6 +58,24 @@ interface SubmittedInfo {
   status: string;
 }
 
+interface RunResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  outputLimitExceeded: boolean;
+  memoryExceeded: boolean;
+  durationMs: number;
+}
+
+function runResultLabel(result: RunResult): string {
+  if (result.timedOut) return "Timeout";
+  if (result.memoryExceeded) return "Memori terlampaui";
+  if (result.outputLimitExceeded) return "Output terlalu panjang";
+  if (result.exitCode === 0) return "Selesai";
+  return `Error (exit ${result.exitCode ?? "-"})`;
+}
+
 const SESSION_KEY = "onsite_attempt_session";
 
 function languageLabel(id: string) {
@@ -72,6 +95,48 @@ function fileExtensionFor(language: string) {
     css: "css",
   };
   return map[language] || "txt";
+}
+
+interface InsertionBurstState {
+  windowStart: number;
+  chars: number;
+  lastPasteAt: number;
+  lastReportAt: number;
+}
+
+const INTEGRITY_SNIPPET_LIMIT = 300;
+
+function integritySnippet(text: string): string {
+  return String(text || "").replace(/\r\n?/g, "\n").slice(0, INTEGRITY_SNIPPET_LIMIT);
+}
+
+function lineNumberAt(text: string, index: number): number {
+  return text.slice(0, Math.max(0, index)).split("\n").length;
+}
+
+function describeTextInsertion(before: string, after: string) {
+  const a = String(before || "");
+  const b = String(after || "");
+  if (a === b) return { addedChars: 0 };
+  let start = 0;
+  const maxStart = Math.min(a.length, b.length);
+  while (start < maxStart && a[start] === b[start]) start += 1;
+  let endBefore = a.length - 1;
+  let endAfter = b.length - 1;
+  while (endBefore >= start && endAfter >= start && a[endBefore] === b[endAfter]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+  const addedChars = Math.max(0, endAfter - start + 1);
+  if (addedChars === 0) return { addedChars: 0 };
+  const inserted = b.slice(start, endAfter + 1);
+  const lineStart = b.slice(0, start).split("\n").length;
+  return {
+    addedChars,
+    lineStart,
+    lineEnd: lineStart + (inserted.match(/\n/g) || []).length,
+    snippet: integritySnippet(inserted),
+  };
 }
 
 export default function OnsiteStudentPage() {
@@ -100,6 +165,10 @@ export default function OnsiteStudentPage() {
   const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedInfo, setSubmittedInfo] = useState<SubmittedInfo | null>(null);
+  const [runInputs, setRunInputs] = useState<Record<string, string>>({});
+  const [runResults, setRunResults] = useState<Record<string, RunResult>>({});
+  const [runErrors, setRunErrors] = useState<Record<string, string>>({});
+  const [runningQuestionId, setRunningQuestionId] = useState("");
 
   const answersRef = useRef<Record<string, AnswerState>>({});
   const questionsRef = useRef<StudentOnsiteQuestion[]>([]);
@@ -113,6 +182,79 @@ export default function OnsiteStudentPage() {
   const saveTimersRef = useRef<Map<string, number>>(new Map());
   const didAutoResumeRef = useRef(false);
   const finishRef = useRef<(flushActive: boolean) => Promise<void>>(async () => {});
+  const burstRef = useRef<Record<string, InsertionBurstState>>({});
+
+  const reportIntegrityEvent = (
+    payload: Record<string, unknown>,
+    warning?: string
+  ) => {
+    const id = attemptIdRef.current;
+    if (!id || submittedRef.current) return;
+    fetch(`/api/onsite/attempts/${id}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+    if (warning) setIntegrityWarning(warning);
+  };
+
+  const markPaste = (
+    field: "code" | "explanation",
+    questionId: string,
+    chars: number,
+    detail: { lineStart?: number; lineEnd?: number; snippet?: string } = {}
+  ) => {
+    if (!questionId || chars <= 0 || submittedRef.current) return;
+    const key = `${questionId}:${field}`;
+    const now = Date.now();
+    burstRef.current[key] = {
+      windowStart: now,
+      chars: 0,
+      lastPasteAt: now,
+      lastReportAt: now,
+    };
+    reportIntegrityEvent(
+      { type: `${field}_paste`, chars, questionId, ...detail },
+      `Sistem mencatat aktivitas paste pada ${field === "code" ? "kode" : "penjelasan"}. Aktivitas ini akan ditinjau pengelola.`
+    );
+  };
+
+  const registerInsertion = (
+    field: "code" | "explanation",
+    questionId: string,
+    addedChars: number,
+    detail: { lineStart?: number; lineEnd?: number; snippet?: string } = {}
+  ) => {
+    if (!questionId || addedChars <= 0 || submittedRef.current) return;
+    const key = `${questionId}:${field}`;
+    const now = Date.now();
+    const tracker =
+      burstRef.current[key] ||
+      (burstRef.current[key] = {
+        windowStart: now,
+        chars: 0,
+        lastPasteAt: 0,
+        lastReportAt: 0,
+      });
+    if (now - tracker.lastPasteAt < 500) return;
+    if (now - tracker.windowStart > 1000) {
+      tracker.windowStart = now;
+      tracker.chars = 0;
+    }
+    tracker.chars += addedChars;
+    if (now - tracker.lastReportAt < 2000) return;
+    if (addedChars >= 80 || tracker.chars >= 120) {
+      const windowMs = Math.max(1, now - tracker.windowStart);
+      const burstChars = Math.max(addedChars, tracker.chars);
+      tracker.lastReportAt = now;
+      tracker.windowStart = now;
+      tracker.chars = 0;
+      reportIntegrityEvent(
+        { type: `${field}_rapid_insert`, addedChars: burstChars, windowMs, questionId, ...detail },
+        `Sistem mencatat lonjakan input teks pada ${field === "code" ? "kode" : "penjelasan"}. Aktivitas ini akan ditinjau pengelola.`
+      );
+    }
+  };
 
   useEffect(() => {
     answersRef.current = answers;
@@ -175,9 +317,14 @@ export default function OnsiteStudentPage() {
     setSubmitError("");
     setIntegrityWarning("");
     setError("");
+    setRunInputs({});
+    setRunResults({});
+    setRunErrors({});
+    setRunningQuestionId("");
     submittedRef.current = false;
     submittingRef.current = false;
     autoSubmitRef.current = false;
+    burstRef.current = {};
     setStage("live");
   };
 
@@ -509,6 +656,66 @@ export default function OnsiteStudentPage() {
   const currentAnswer = currentQuestion
     ? answers[currentQuestion.id] || { code: "", explanation: "" }
     : { code: "", explanation: "" };
+  const currentCode =
+    currentQuestion && currentAnswer.codeTouched
+      ? currentAnswer.code
+      : currentAnswer.code || currentQuestion?.starterCode || "";
+  const currentRunResult = currentQuestion ? runResults[currentQuestion.id] : null;
+  const currentRunError = currentQuestion ? runErrors[currentQuestion.id] || "" : "";
+  const isCurrentGo = currentQuestion?.language?.toLowerCase() === "go";
+  const isCurrentRunning = Boolean(
+    currentQuestion && runningQuestionId === currentQuestion.id
+  );
+
+  const handleRunClick = async () => {
+    if (!currentQuestion || !isCurrentGo || runningQuestionId || submittedRef.current) return;
+    const questionId = currentQuestion.id;
+    if (!currentCode.trim()) {
+      setRunErrors((prev) => ({ ...prev, [questionId]: "Kode masih kosong." }));
+      return;
+    }
+    setRunningQuestionId(questionId);
+    setRunErrors((prev) => ({ ...prev, [questionId]: "" }));
+    try {
+      const id = attemptIdRef.current;
+      const res = await fetch(`/api/onsite/attempts/${id}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionId,
+          code: currentCode,
+          stdin: runInputs[questionId] || "",
+        }),
+      });
+      const rawBody = await res.text();
+      let payload: { success?: boolean; message?: string; data?: RunResult } | null = null;
+      try {
+        payload = rawBody ? JSON.parse(rawBody) : null;
+      } catch {
+        payload = null;
+      }
+      if (!payload) {
+        const looksLikeHtml = rawBody.trimStart().startsWith("<");
+        throw new Error(
+          res.status === 404 || looksLikeHtml
+            ? "Endpoint runner tidak ditemukan. Restart server agar kode terbaru aktif."
+            : `Respons server tidak valid (HTTP ${res.status}).`
+        );
+      }
+      if (!res.ok || !payload.success) {
+        throw new Error(payload.message || "Gagal menjalankan kode.");
+      }
+      setRunResults((prev) => ({ ...prev, [questionId]: payload.data as RunResult }));
+    } catch (err) {
+      setRunErrors((prev) => ({
+        ...prev,
+        [questionId]:
+          err instanceof Error ? err.message : "Gagal menjalankan kode.",
+      }));
+    } finally {
+      setRunningQuestionId("");
+    }
+  };
   const classStudents = lookup
     ? lookup.students.filter((s) => s.class === selectedClass)
     : [];
@@ -591,7 +798,9 @@ export default function OnsiteStudentPage() {
                     </p>
                   )}
                   <p className="text-[11px] font-mono text-slate-500 pt-1">
-                    Durasi {lookup.assessment.durationMinutes} menit
+                    {lookup.assessment.mode === "takehome"
+                      ? `Take-home · Durasi ${lookup.assessment.durationMinutes} menit · Deadline ${formatOnsiteDateTime(lookup.assessment.endsAt)}`
+                      : `Durasi ${lookup.assessment.durationMinutes} menit`}
                   </p>
                 </div>
 
@@ -621,28 +830,23 @@ export default function OnsiteStudentPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-900">
+                  <label
+                    htmlFor="onsite-student-picker"
+                    className="block text-xs font-bold text-slate-900"
+                  >
                     NIM & Nama Mahasiswa <span className="text-[#8a0b26]">*</span>
                   </label>
-                  <select
+                  <StudentSearchSelect
+                    key={selectedClass}
+                    students={classStudents}
                     value={selectedNim}
-                    onChange={(e) => setSelectedNim(e.target.value)}
+                    onChange={setSelectedNim}
                     disabled={!selectedClass}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-3 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white disabled:opacity-50"
-                  >
-                    <option value="">
-                      {selectedClass
-                        ? `Pilih NIM di kelas ${selectedClass}...`
-                        : "Pilih kelas terlebih dahulu"}
-                    </option>
-                    {classStudents.map((s) => (
-                      <option key={s.nim} value={s.nim}>
-                        {s.nim} — {s.name}
-                      </option>
-                    ))}
-                  </select>
+                    inputId="onsite-student-picker"
+                  />
                   <p className="text-[11px] text-slate-500">
-                    Pastikan NIM dan nama yang dipilih benar. Satu NIM hanya punya satu percobaan.
+                    Cari berdasarkan NIM atau nama. Pastikan NIM dan nama yang dipilih benar. Satu
+                    NIM hanya punya satu percobaan.
                   </p>
                 </div>
 
@@ -740,11 +944,13 @@ export default function OnsiteStudentPage() {
       </header>
 
       {integrityWarning && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <WarningCircle size={16} weight="fill" className="shrink-0" />
-            <span>{integrityWarning}</span>
-          </div>
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-20 right-4 z-50 max-w-sm bg-amber-50 border border-amber-300 shadow-lg rounded-xl px-4 py-3 text-xs text-amber-900 flex items-start gap-2"
+        >
+          <WarningCircle size={16} weight="fill" className="shrink-0 mt-0.5" />
+          <span className="flex-1">{integrityWarning}</span>
           <button
             type="button"
             onClick={() => setIntegrityWarning("")}
@@ -881,9 +1087,11 @@ export default function OnsiteStudentPage() {
                     </span>
                   </div>
                 </div>
-                <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-                  {currentQuestion.prompt}
-                </p>
+                <OnsitePrompt
+                  prompt={currentQuestion.prompt}
+                  format={currentQuestion.promptFormat}
+                  className="text-sm text-slate-800 leading-relaxed"
+                />
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4">
@@ -907,6 +1115,55 @@ export default function OnsiteStudentPage() {
                       onChange={(value) =>
                         updateAnswer(currentQuestion.id, { code: value ?? "" })
                       }
+                      onMount={(editor) => {
+                        let userInteracted = false;
+                        const model = editor.getModel();
+                        editor.onDidFocusEditorText(() => {
+                          userInteracted = true;
+                        });
+                        editor.onDidChangeModelContent((event) => {
+                          if (!userInteracted || event.isFlush) return;
+                          const added = event.changes.reduce(
+                            (sum, change) => sum + change.text.length,
+                            0
+                          );
+                          if (added <= 0) return;
+                          const change = event.changes[0];
+                          const detail = change
+                            ? {
+                                lineStart: change.range.startLineNumber,
+                                lineEnd:
+                                  change.range.startLineNumber +
+                                  (change.text.match(/\n/g) || []).length,
+                                snippet: integritySnippet(change.text),
+                              }
+                            : {};
+                          if (added >= 80) {
+                            // beri kesempatan onDidPaste menandai paste sebelum dianggap lonjakan
+                            window.setTimeout(
+                              () =>
+                                registerInsertion(
+                                  "code",
+                                  currentQuestion.id,
+                                  added,
+                                  detail
+                                ),
+                              0
+                            );
+                          } else {
+                            registerInsertion("code", currentQuestion.id, added, detail);
+                          }
+                        });
+                        editor.onDidPaste((event) => {
+                          const pasted = model ? model.getValueInRange(event.range) : "";
+                          const chars = pasted.length;
+                          markPaste("code", currentQuestion.id, chars, {
+                            lineStart: event.range.startLineNumber,
+                            lineEnd: event.range.endLineNumber,
+                            snippet: integritySnippet(pasted),
+                          });
+                        });
+                      }}
                       theme="vs-dark"
                       loading={
                         <div className="h-full flex items-center justify-center text-xs text-slate-400">
@@ -927,6 +1184,88 @@ export default function OnsiteStudentPage() {
                       }}
                     />
                   </div>
+                  {isCurrentGo ? (
+                    <div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2">
+                      <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+                        <div className="flex-1 min-w-0">
+                          <label
+                            htmlFor="onsite-run-stdin"
+                            className="block text-[10px] font-mono font-bold text-slate-500 mb-1"
+                          >
+                            INPUT (STDIN, OPSIONAL)
+                          </label>
+                          <textarea
+                            id="onsite-run-stdin"
+                            value={runInputs[currentQuestion.id] || ""}
+                            onChange={(e) =>
+                              setRunInputs((prev) => ({
+                                ...prev,
+                                [currentQuestion.id]: e.target.value,
+                              }))
+                            }
+                            rows={2}
+                            placeholder="Contoh: 5"
+                            className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[#8a0b26] resize-y"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleRunClick()}
+                          disabled={isCurrentRunning || isSubmitting}
+                          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+                        >
+                          <Play size={13} weight="fill" />
+                          <span>{isCurrentRunning ? "Menjalankan..." : "Jalankan"}</span>
+                        </button>
+                      </div>
+                      {currentRunError && (
+                        <p className="text-[11px] text-rose-700">{currentRunError}</p>
+                      )}
+                      {currentRunResult && (
+                        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                            <span
+                              className={`px-2 py-0.5 rounded-full border font-bold ${
+                                currentRunResult.exitCode === 0 &&
+                                !currentRunResult.timedOut &&
+                                !currentRunResult.memoryExceeded &&
+                                !currentRunResult.outputLimitExceeded
+                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                  : "bg-rose-50 border-rose-200 text-rose-700"
+                              }`}
+                            >
+                              {runResultLabel(currentRunResult)}
+                            </span>
+                            <span className="text-slate-400">
+                              {currentRunResult.durationMs} ms
+                            </span>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-mono text-slate-500 mb-1">
+                              STDOUT
+                            </p>
+                            <pre className="bg-slate-900 text-slate-100 rounded-lg p-2 text-[11px] font-mono overflow-auto max-h-40 whitespace-pre-wrap break-words">
+                              {currentRunResult.stdout || "(kosong)"}
+                            </pre>
+                          </div>
+                          {currentRunResult.stderr && (
+                            <div>
+                              <p className="text-[10px] font-mono text-slate-500 mb-1">
+                                STDERR
+                              </p>
+                              <pre className="bg-rose-950 text-rose-100 rounded-lg p-2 text-[11px] font-mono overflow-auto max-h-40 whitespace-pre-wrap break-words">
+                                {currentRunResult.stderr}
+                              </pre>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
+                      Runner saat ini hanya tersedia untuk soal berbahasa Go.
+                    </div>
+                  )}
                 </section>
 
                 <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
@@ -944,9 +1283,38 @@ export default function OnsiteStudentPage() {
                   <textarea
                     id="onsite-explanation"
                     value={currentAnswer.explanation}
-                    onChange={(e) =>
-                      updateAnswer(currentQuestion.id, { explanation: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      const previous =
+                        answersRef.current[currentQuestion.id]?.explanation || "";
+                      const change = describeTextInsertion(previous, next);
+                      registerInsertion(
+                        "explanation",
+                        currentQuestion.id,
+                        change.addedChars,
+                        {
+                          lineStart: change.lineStart,
+                          lineEnd: change.lineEnd,
+                          snippet: change.snippet,
+                        }
+                      );
+                      updateAnswer(currentQuestion.id, { explanation: next });
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData.getData("text");
+                      const target = e.currentTarget;
+                      const lineStart = lineNumberAt(
+                        target.value,
+                        target.selectionStart ?? target.value.length
+                      );
+                      const lineEnd =
+                        lineStart + (pasted.match(/\n/g) || []).length;
+                      markPaste("explanation", currentQuestion.id, pasted.length, {
+                        lineStart,
+                        lineEnd,
+                        snippet: integritySnippet(pasted),
+                      });
+                    }}
                     placeholder="Tuliskan penjelasan logika, kompleksitas, dan cara kerja kode Anda di sini..."
                     className="flex-1 w-full min-h-[220px] lg:min-h-0 h-[380px] lg:h-[calc(100vh-360px)] resize-none p-4 text-sm leading-relaxed text-slate-800 bg-white outline-none focus:ring-2 focus:ring-inset focus:ring-[#8a0b26]/20"
                   />
