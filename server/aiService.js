@@ -29,7 +29,7 @@ const AI_DETAIL_MAX_TOKENS = Number(process.env.NINE_ROUTER_DETAIL_MAX_TOKENS ||
 const AI_DETAIL_TIMEOUT_MS = 60000;
 
 // Helper to ensure .env is loaded dynamically
-function getEnvConfig() {
+export function getEnvConfig() {
   // If not yet present in process.env, try reading .env from project root
   if (!process.env.NINE_ROUTER_API_KEY) {
     const rootEnvPath = path.resolve(__dirname, "../.env");
@@ -48,9 +48,16 @@ function getEnvConfig() {
     }
   }
 
+  const rawUrl = (process.env.NINE_ROUTER_URL || "http://127.0.0.1:20128/v1/chat/completions")
+    .trim()
+    .replace(/\/+$/, "");
+  const url = rawUrl.endsWith("/chat/completions")
+    ? rawUrl
+    : `${rawUrl}/chat/completions`;
   return {
-    url: process.env.NINE_ROUTER_URL || "http://127.0.0.1:20128/v1/chat/completions",
+    url,
     apiKey: process.env.NINE_ROUTER_API_KEY || "",
+    model: AI_MODEL,
   };
 }
 

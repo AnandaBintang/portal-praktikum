@@ -25,3 +25,73 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+.onsite-prompt > *:first-child {
+  margin-top: 0;
+}
+.onsite-prompt > *:last-child {
+  margin-bottom: 0;
+}
+.onsite-prompt p,
+.onsite-prompt div {
+  margin: 0.25rem 0;
+}
+.onsite-prompt h1 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+.onsite-prompt h2 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+.onsite-prompt h3 {
+  margin: 0.4rem 0 0.2rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+.onsite-prompt ul {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+.onsite-prompt ol {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+  list-style: decimal;
+}
+.onsite-prompt li {
+  margin: 0.1rem 0;
+}
+.onsite-prompt code {
+  padding: 0.1rem 0.3rem;
+  border-radius: 0.25rem;
+  background: #f1f5f9;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.9em;
+}
+.onsite-prompt pre {
+  margin: 0.4rem 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #0f172a;
+  color: #f8fafc;
+  overflow-x: auto;
+}
+.onsite-prompt pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+.onsite-prompt blockquote {
+  margin: 0.4rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid #cbd5e1;
+  color: #475569;
+}
+.rich-prompt-editor:empty::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+  pointer-events: none;
+}

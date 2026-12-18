@@ -24,6 +24,38 @@ import {
   filterAssignmentsForUser,
 } from "../server/authLogic.js";
 import { buildStudentCheck } from "../server/studentCheck.js";
+import {
+  analyzeExplanationStyle,
+  appendIntegrityEvent,
+  attemptEndsAt,
+  canManageAssessment,
+  canManageClasses,
+  computeEndsAt,
+  computeFinalScore,
+  computeQuestionScore,
+  describeTextChange,
+  effectiveSubmittedAt,
+  estimateAddedChars,
+  extendEndsAt,
+  generateJoinCode,
+  normalizeProgramOutput,
+  parseExpectedIoResponse,
+  evaluateExecutionOutput,
+  isAssessmentActive,
+  isAssessmentExpired,
+  isAttemptActive,
+  isRapidInsertion,
+  isStudentEligible,
+  isValidScore,
+  makeClientIntegrityEvent,
+  makeIntegrityEvent,
+  normalizeJoinCode,
+  remainingSeconds,
+  validateAssessmentInput,
+  validateAssessmentMetadataInput,
+  validateAutosavePayload,
+  validateReviewScores,
+} from "../server/onsiteLogic.js";
 
 console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
 
@@ -577,6 +609,514 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
 
   const missing = buildStudentCheck({ students, assignments, submissions, nim: "000", now });
   assert.strictEqual(missing.found, false);
+}
+
+// --- Asesmen Onsite: kode, validasi, timer, skor, integritas, RBAC ---
+{
+  // Kode join: 6 karakter, huruf besar/angka, unik terhadap kode lama.
+  const fixedRng = () => 0;
+  assert.strictEqual(generateJoinCode([], fixedRng), "AAAAAA");
+  assert.strictEqual(generateJoinCode(["AAAAAA"], () => 1 / 32), "BBBBBB");
+  assert.strictEqual(normalizeJoinCode(" ab-c 23 "), "ABC23");
+  assert.strictEqual(generateJoinCode([], () => 0).length, 6);
+
+  // Validasi input asesmen dan soal.
+  const validInput = {
+    title: "Asesmen Onsite 1",
+    instructions: "Kerjakan semua soal",
+    prodi: "informatika",
+    targetClasses: ["IF-50-REG-04"],
+    durationMinutes: 60,
+    questions: [
+      { prompt: "Buat program hello", language: "go", starterCode: "package main", points: 40 },
+      { prompt: "Jelaskan loop", language: "go", starterCode: "", points: 60 },
+    ],
+  };
+  const parsed = validateAssessmentInput(validInput);
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.data.questions.length, 2);
+  assert.strictEqual(parsed.data.questions[0].position, 1);
+  assert.strictEqual(parsed.data.questions[0].promptFormat, "markdown");
+  const richParsed = validateAssessmentInput({
+    ...validInput,
+    questions: [
+      {
+        prompt: "<p>Tulis <strong>program</strong> hello</p>",
+        promptFormat: "rich",
+        language: "go",
+        starterCode: "",
+        points: 40,
+      },
+    ],
+  });
+  assert.strictEqual(richParsed.ok, true);
+  assert.strictEqual(richParsed.data.questions[0].promptFormat, "rich");
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      questions: [{ prompt: "<p><br></p>", promptFormat: "rich", language: "go", points: 10 }],
+    }).ok,
+    false,
+    "rich text tanpa isi harus ditolak"
+  );
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      questions: [{ prompt: "x", promptFormat: "html", language: "go", points: 10 }],
+    }).ok,
+    false
+  );
+  assert.strictEqual(validateAssessmentInput({ ...validInput, questions: [] }).ok, false);
+  assert.strictEqual(validateAssessmentInput({ ...validInput, durationMinutes: 0 }).ok, false);
+  assert.strictEqual(parsed.data.mode, "onsite");
+  const takehomeParsed = validateAssessmentInput({
+    ...validInput,
+    mode: "takehome",
+    durationMinutes: 45,
+    deadlineAt: "2026-12-25T23:59:00.000Z",
+  });
+  assert.strictEqual(takehomeParsed.ok, true);
+  assert.strictEqual(takehomeParsed.data.mode, "takehome");
+  assert.strictEqual(takehomeParsed.data.durationMinutes, 45);
+  assert.strictEqual(takehomeParsed.data.deadlineAt, "2026-12-25T23:59:00.000Z");
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      mode: "takehome",
+      durationMinutes: 45,
+      endsAt: "2026-12-25T23:59:00.000Z",
+    }).data.deadlineAt,
+    "2026-12-25T23:59:00.000Z",
+    "data tersimpan memakai endsAt sebagai deadline"
+  );
+  assert.strictEqual(
+    validateAssessmentInput({ ...validInput, mode: "takehome" }).ok,
+    false,
+    "take-home wajib deadline"
+  );
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      mode: "takehome",
+      durationMinutes: 0,
+      deadlineAt: "2026-12-25T23:59:00.000Z",
+    }).ok,
+    false,
+    "take-home wajib durasi"
+  );
+  assert.strictEqual(
+    validateAssessmentInput({ ...validInput, mode: "takehome", deadlineAt: "bukan-tanggal" }).ok,
+    false
+  );
+  assert.strictEqual(validateAssessmentInput({ ...validInput, mode: "apa" }).ok, false);
+  const metaParsed = validateAssessmentMetadataInput({
+    title: "  Judul Baru  ",
+    instructions: "Instruksi baru",
+  });
+  assert.strictEqual(metaParsed.ok, true);
+  assert.strictEqual(metaParsed.data.title, "Judul Baru");
+  assert.strictEqual(metaParsed.data.instructions, "Instruksi baru");
+  assert.strictEqual(metaParsed.data.deadlineAt, undefined);
+  assert.strictEqual(
+    validateAssessmentMetadataInput({
+      title: "Judul",
+      instructions: "",
+      deadlineAt: "2026-12-25T23:59:00.000Z",
+    }).data.deadlineAt,
+    "2026-12-25T23:59:00.000Z"
+  );
+  assert.strictEqual(validateAssessmentMetadataInput({ title: "", instructions: "" }).ok, false);
+  assert.strictEqual(
+    validateAssessmentMetadataInput({ title: "x".repeat(301), instructions: "" }).ok,
+    false
+  );
+  assert.strictEqual(
+    validateAssessmentMetadataInput({ title: "Judul", instructions: "x".repeat(20001) }).ok,
+    false
+  );
+  assert.strictEqual(
+    validateAssessmentMetadataInput({ title: "Judul", instructions: "", deadlineAt: "nope" }).ok,
+    false
+  );
+  assert.strictEqual(
+    validateAssessmentInput({ ...validInput, targetClasses: ["05-01"] }).ok,
+    false,
+    "kelas prodi lain harus ditolak"
+  );
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      questions: [{ prompt: "x", language: "cobol", points: 10 }],
+    }).ok,
+    false
+  );
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      questions: [{ prompt: "x", language: "go", points: 0 }],
+    }).ok,
+    false
+  );
+
+  // RBAC: kelas & prodi.
+  const asprakIf = {
+    username: "asprak.if",
+    role: "asprak",
+    prodi: ["informatika"],
+    assignedClasses: ["IF-50-REG-04"],
+  };
+  const admin = {
+    username: "admin",
+    role: "admin",
+    prodi: ["informatika", "bisnis-digital"],
+    assignedClasses: ["*"],
+  };
+  const assessmentIf = {
+    prodi: "informatika",
+    targetClasses: ["IF-50-REG-04"],
+  };
+  assert.strictEqual(canManageClasses(asprakIf, "informatika", ["IF-50-REG-04"]), true);
+  assert.strictEqual(canManageClasses(asprakIf, "informatika", ["05-01"]), false);
+  assert.strictEqual(canManageClasses(asprakIf, "bisnis-digital", ["IF-50-REG-04"]), false);
+  assert.strictEqual(canManageAssessment(asprakIf, assessmentIf), true);
+  assert.strictEqual(
+    canManageAssessment(asprakIf, { prodi: "informatika", targetClasses: ["05-01"] }),
+    false
+  );
+  assert.strictEqual(canManageAssessment(admin, assessmentIf), true);
+
+  // Timer global.
+  const start = "2026-12-18T01:00:00.000Z";
+  const ends = computeEndsAt(start, 90);
+  assert.strictEqual(ends, "2026-12-18T02:30:00.000Z");
+  const live = { status: "LIVE", startedAt: start, endsAt: ends };
+  assert.strictEqual(isAssessmentActive(live, new Date("2026-12-18T01:00:00.000Z")), true);
+  assert.strictEqual(isAssessmentActive(live, new Date("2026-12-18T02:30:00.000Z")), false);
+  assert.strictEqual(isAssessmentActive({ ...live, status: "DRAFT" }, new Date("2026-12-18T01:10:00.000Z")), false);
+  assert.strictEqual(isAssessmentExpired(live, new Date("2026-12-18T02:31:00.000Z")), true);
+  assert.strictEqual(remainingSeconds(ends, new Date("2026-12-18T02:29:00.000Z")), 60);
+  assert.strictEqual(remainingSeconds(ends, new Date("2026-12-18T03:00:00.000Z")), 0);
+  assert.strictEqual(
+    extendEndsAt(ends, 15, new Date("2026-12-18T02:00:00.000Z")),
+    "2026-12-18T02:45:00.000Z"
+  );
+  assert.strictEqual(
+    effectiveSubmittedAt(live, new Date("2026-12-18T02:35:00.000Z")),
+    ends,
+    "attempt kedaluwarsa disubmit pada endsAt"
+  );
+  assert.strictEqual(
+    effectiveSubmittedAt(live, new Date("2026-12-18T02:00:00.000Z")),
+    "2026-12-18T02:00:00.000Z"
+  );
+
+  // Take-home: timer per Percobaan, dipotong Deadline.
+  const takehomeLive = {
+    status: "LIVE",
+    mode: "takehome",
+    startedAt: "2026-12-18T01:00:00.000Z",
+    endsAt: "2026-12-18T23:59:00.000Z",
+    durationMinutes: 60,
+  };
+  const attemptAt = (startedAt) => ({ status: "IN_PROGRESS", startedAt });
+  assert.strictEqual(
+    attemptEndsAt(takehomeLive, attemptAt("2026-12-18T10:00:00.000Z")),
+    "2026-12-18T11:00:00.000Z",
+    "durasi 60 menit berlaku dari mulai"
+  );
+  assert.strictEqual(
+    attemptEndsAt(takehomeLive, attemptAt("2026-12-18T23:30:00.000Z")),
+    "2026-12-18T23:59:00.000Z",
+    "batas percobaan dipotong deadline"
+  );
+  assert.strictEqual(
+    isAttemptActive(takehomeLive, attemptAt("2026-12-18T10:00:00.000Z"), new Date("2026-12-18T10:30:00.000Z")),
+    true
+  );
+  assert.strictEqual(
+    isAttemptActive(takehomeLive, attemptAt("2026-12-18T10:00:00.000Z"), new Date("2026-12-18T11:00:00.000Z")),
+    false,
+    "percobaan take-home habis sesuai durasi"
+  );
+  assert.strictEqual(
+    isAttemptActive(takehomeLive, attemptAt("2026-12-18T23:30:00.000Z"), new Date("2026-12-18T23:58:00.000Z")),
+    true
+  );
+  assert.strictEqual(
+    isAttemptActive(takehomeLive, attemptAt("2026-12-18T23:30:00.000Z"), new Date("2026-12-18T23:59:00.000Z")),
+    false
+  );
+  assert.strictEqual(
+    effectiveSubmittedAt(takehomeLive, new Date("2026-12-18T12:00:00.000Z"), attemptAt("2026-12-18T10:00:00.000Z")),
+    "2026-12-18T11:00:00.000Z",
+    "submit otomatis pada akhir durasi percobaan"
+  );
+
+  // Eligibility mahasiswa.
+  assert.strictEqual(isStudentEligible({ class: "IF-50-REG-04" }, assessmentIf), true);
+  assert.strictEqual(isStudentEligible({ class: "05-01" }, assessmentIf), false);
+  assert.strictEqual(isStudentEligible({ class: "05-01" }, { prodi: "bisnis-digital", targetClasses: ["*"] }), true);
+  assert.strictEqual(isStudentEligible({ class: "IF-50-REG-04" }, { prodi: "bisnis-digital", targetClasses: ["*"] }), false);
+
+  // Skor: rata-rata kode+penjelasan, nilai akhir berbobot poin, 1 desimal.
+  assert.strictEqual(computeQuestionScore(80, 90), 85);
+  assert.strictEqual(computeQuestionScore(71, 80), 75.5);
+  assert.strictEqual(isValidScore(0), true);
+  assert.strictEqual(isValidScore(100), true);
+  assert.strictEqual(isValidScore(101), false);
+  assert.strictEqual(isValidScore(-1), false);
+  assert.strictEqual(isValidScore(""), false);
+  const questions = [
+    { id: "q1", points: 30 },
+    { id: "q2", points: 70 },
+  ];
+  const scores = new Map([
+    ["q1", { codeScore: 100, explanationScore: 80 }], // 90
+    ["q2", { codeScore: 50, explanationScore: 70 }],  // 60
+  ]);
+  assert.strictEqual(computeFinalScore(questions, scores), 69, "0.3*90 + 0.7*60 = 69");
+  assert.strictEqual(
+    computeFinalScore(questions, new Map([["q1", { codeScore: 100, explanationScore: 80 }]])),
+    null,
+    "skor belum lengkap tidak menghasilkan nilai"
+  );
+  assert.strictEqual(
+    validateReviewScores(questions, [
+      { questionId: "q1", codeScore: 80, explanationScore: 80 },
+      { questionId: "q2", codeScore: 80, explanationScore: 80 },
+    ]).ok,
+    true
+  );
+  const missingScore = validateReviewScores(questions, [
+    { questionId: "q1", codeScore: 80, explanationScore: null },
+    { questionId: "q2", codeScore: 80, explanationScore: 80 },
+  ]);
+  assert.strictEqual(missingScore.ok, false);
+  assert.strictEqual(
+    validateReviewScores(questions, [
+      { questionId: "q1", codeScore: 0, explanationScore: 0 },
+      { questionId: "q2", codeScore: 0, explanationScore: 0 },
+    ]).ok,
+    true,
+    "nilai 0 adalah skor valid"
+  );
+
+  // Autosave payload & event integritas.
+  assert.strictEqual(validateAutosavePayload({ code: "package main", explanation: "ok" }).ok, true);
+  assert.strictEqual(validateAutosavePayload({ code: 123, explanation: "ok" }).ok, false);
+  assert.strictEqual(
+    validateAutosavePayload({ code: "x".repeat(100001), explanation: "" }).ok,
+    false
+  );
+  const ev1 = makeIntegrityEvent("tab_hidden", new Date("2026-12-18T01:10:00.000Z"));
+  const ev2 = makeIntegrityEvent("fullscreen_exit", new Date("2026-12-18T01:11:00.000Z"));
+  assert.deepStrictEqual(ev1, { type: "tab_hidden", at: "2026-12-18T01:10:00.000Z" });
+  assert.strictEqual(makeIntegrityEvent("copy_paste"), null);
+  const events = appendIntegrityEvent(appendIntegrityEvent([], ev1), ev2);
+  assert.strictEqual(events.length, 2);
+  assert.strictEqual(events[1].type, "fullscreen_exit");
+  assert.deepStrictEqual(appendIntegrityEvent(null, ev1), [ev1]);
+
+  // Anticheat: delta karakter, ambang lonjakan, payload event client, heuristik gaya.
+  assert.strictEqual(estimateAddedChars("abc", "abcXYZ"), 3);
+  assert.strictEqual(estimateAddedChars("abc", "abXc"), 1);
+  assert.strictEqual(estimateAddedChars("abcdef", "abXYef"), 2, "replace di tengah");
+  assert.strictEqual(estimateAddedChars("abc", "ac"), 0);
+  const change = describeTextChange("a\n", "a\nbb\nccc");
+  assert.strictEqual(change.addedChars, 6);
+  assert.strictEqual(change.lineStart, 2);
+  assert.strictEqual(change.lineEnd, 3);
+  assert.strictEqual(change.snippet, "bb\nccc");
+  assert.deepStrictEqual(describeTextChange("abc", "abc"), { addedChars: 0 });
+  assert.deepStrictEqual(describeTextChange("abc", "ac"), { addedChars: 0 });
+  assert.strictEqual(describeTextChange("a", "a" + "x".repeat(400)).snippet.length, 300);
+  assert.strictEqual(isRapidInsertion(120, 900), true);
+  assert.strictEqual(isRapidInsertion(119, 900), false);
+  assert.strictEqual(isRapidInsertion(80, 500, { single: true }), true);
+  assert.strictEqual(isRapidInsertion(79, 500, { single: true }), false);
+  assert.strictEqual(isRapidInsertion(100, 4000, { server: true }), true);
+  assert.strictEqual(isRapidInsertion(100, 4001, { server: true }), false);
+  assert.strictEqual(isRapidInsertion(99, 1000, { server: true }), false);
+
+  const eventAt = new Date("2026-12-18T01:12:00.000Z");
+  assert.deepStrictEqual(makeClientIntegrityEvent({ type: "tab_hidden" }, eventAt), {
+    type: "tab_hidden",
+    at: "2026-12-18T01:12:00.000Z",
+  });
+  assert.deepStrictEqual(
+    makeClientIntegrityEvent({ type: "code_paste", chars: 500 }, eventAt),
+    {
+      field: "code",
+      chars: 500,
+      type: "code_paste",
+      at: "2026-12-18T01:12:00.000Z",
+    }
+  );
+  assert.deepStrictEqual(
+    makeClientIntegrityEvent(
+      { type: "explanation_rapid_insert", addedChars: 150, windowMs: 400 },
+      eventAt
+    ),
+    {
+      field: "explanation",
+      addedChars: 150,
+      windowMs: 400,
+      source: "client",
+      type: "explanation_rapid_insert",
+      at: "2026-12-18T01:12:00.000Z",
+    }
+  );
+  assert.strictEqual(makeClientIntegrityEvent({ type: "code_paste", chars: 0 }, eventAt), null);
+  assert.strictEqual(
+    makeClientIntegrityEvent({ type: "code_paste", chars: 12.5 }, eventAt),
+    null
+  );
+  assert.strictEqual(
+    makeClientIntegrityEvent(
+      { type: "code_rapid_insert", addedChars: 150, windowMs: 0 },
+      eventAt
+    ),
+    null
+  );
+  assert.strictEqual(
+    makeClientIntegrityEvent(
+      { type: "explanation_style_flag", score: 4, reasons: ["em_dash"] },
+      eventAt
+    ),
+    null,
+    "style flag hanya boleh dibuat server"
+  );
+  assert.deepStrictEqual(
+    makeClientIntegrityEvent(
+      {
+        type: "code_paste",
+        chars: 18,
+        questionId: "oq-1",
+        lineStart: 3,
+        lineEnd: 5,
+        snippet: "baris 1\r\nbaris 2\u0000",
+      },
+      eventAt
+    ),
+    {
+      field: "code",
+      chars: 18,
+      questionId: "oq-1",
+      lineStart: 3,
+      lineEnd: 5,
+      snippet: "baris 1\nbaris 2",
+      type: "code_paste",
+      at: "2026-12-18T01:12:00.000Z",
+    }
+  );
+  assert.deepStrictEqual(
+    makeClientIntegrityEvent(
+      {
+        type: "explanation_rapid_insert",
+        addedChars: 150,
+        windowMs: 400,
+        questionId: "oq-2",
+        lineStart: 0,
+        lineEnd: 2,
+        snippet: "   ",
+      },
+      eventAt
+    ),
+    {
+      field: "explanation",
+      addedChars: 150,
+      windowMs: 400,
+      source: "client",
+      questionId: "oq-2",
+      type: "explanation_rapid_insert",
+      at: "2026-12-18T01:12:00.000Z",
+    }
+  );
+
+  const humanExplanation =
+    "Kode ini membaca N lalu mengecek sisa bagi 2. Kalau sisanya 0, program mencetak genap. Selain itu, program mencetak ganjil.";
+  const emDashOnly =
+    "Program ini membaca input lalu mencetak hasilnya — logikanya sederhana dan mudah dipahami oleh siapa pun.";
+  const aiLikeExplanation =
+    "Pendekatan ini menggunakan operator modulo untuk menentukan apakah bilangan tersebut genap atau ganjil. Selain itu, implementasi ini memastikan efisiensi yang optimal dalam setiap kondisi. Oleh karena itu, hasil yang diperoleh sangat akurat — tidak ada kesalahan logika yang berarti. Dengan demikian, program ini dapat digunakan secara keseluruhan dengan baik.";
+  assert.strictEqual(analyzeExplanationStyle(humanExplanation).flagged, false);
+  assert.strictEqual(analyzeExplanationStyle(emDashOnly).flagged, false);
+  const aiStyle = analyzeExplanationStyle(aiLikeExplanation);
+  assert.strictEqual(aiStyle.flagged, true);
+  assert.ok(aiStyle.reasons.includes("em_dash"));
+  assert.ok(aiStyle.reasons.includes("formal_connectors"));
+  assert.ok(aiStyle.reasons.length >= 2);
+  assert.strictEqual(analyzeExplanationStyle("").flagged, false);
+}
+
+// Auto-grade output: parsing expected IO, normalisasi, dan penilaian hasil eksekusi.
+{
+  assert.strictEqual(
+    normalizeProgramOutput("halo\r\ndunia  \r\n\r\n"),
+    "halo\ndunia"
+  );
+  assert.strictEqual(normalizeProgramOutput("a\t \nb"), "a\nb");
+
+  const parsed = parseExpectedIoResponse(
+    '```json\n{"expected_input":"5","expected_output":"ganjil\\n"}\n```'
+  );
+  assert.ok(parsed);
+  assert.strictEqual(parsed.expectedInput, "5");
+  assert.strictEqual(parsed.expectedOutput, "ganjil\n");
+  assert.strictEqual(parseExpectedIoResponse("bukan json"), null);
+  assert.strictEqual(parseExpectedIoResponse('{"foo":"bar"}'), null);
+
+  // Normalisasi line ending + trailing whitespace membuat output dianggap MATCH.
+  let result = evaluateExecutionOutput({
+    expectedOutput: "ganjil\n",
+    actualOutput: "ganjil\r\n  ",
+    exitCode: 0,
+  });
+  assert.strictEqual(result.outputStatus, "MATCH");
+  assert.strictEqual(result.codeScore, 100);
+
+  result = evaluateExecutionOutput({
+    expectedOutput: "genap",
+    actualOutput: "ganjil",
+    exitCode: 0,
+  });
+  assert.strictEqual(result.outputStatus, "MISMATCH");
+  assert.strictEqual(result.codeScore, 0);
+
+  result = evaluateExecutionOutput({
+    expectedOutput: "genap",
+    actualOutput: "",
+    exitCode: 1,
+  });
+  assert.strictEqual(result.outputStatus, "ERROR");
+  assert.strictEqual(result.codeScore, 0);
+
+  result = evaluateExecutionOutput({
+    expectedOutput: "genap",
+    actualOutput: "genap",
+    exitCode: null,
+    timedOut: true,
+  });
+  assert.strictEqual(result.outputStatus, "TIMEOUT");
+  assert.strictEqual(result.codeScore, 0);
+
+  result = evaluateExecutionOutput({
+    expectedOutput: "genap",
+    actualOutput: "genap",
+    exitCode: null,
+    memoryExceeded: true,
+  });
+  assert.strictEqual(result.outputStatus, "ERROR");
+  assert.strictEqual(result.codeScore, 0);
+
+  result = evaluateExecutionOutput({
+    expectedOutput: "genap",
+    actualOutput: "genap",
+    exitCode: null,
+    outputLimitExceeded: true,
+  });
+  assert.strictEqual(result.outputStatus, "ERROR");
+  assert.strictEqual(result.codeScore, 0);
 }
 
 console.log("All unit tests passed successfully!");
