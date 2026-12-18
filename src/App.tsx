@@ -128,6 +128,7 @@ export default function App() {
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<AssignmentItem | null>(null);
   const [isManageStudentsOpen, setIsManageStudentsOpen] = useState(false);
+  const [manageStudentsInitialClass, setManageStudentsInitialClass] = useState("");
 
   // Fetch Core Data
   const fetchData = async () => {
@@ -279,10 +280,15 @@ export default function App() {
     const submission = submissions.find(
       (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
     );
-    if (submission?.quizRank) return Number(submission.quizRank);
-    return 0;
-    return 0;
-  }, [quizBonus, selectedAssignmentId, selectedNim, selectedClass, selectedStudent]);
+    return submission?.quizRank ? Number(submission.quizRank) : 0;
+  }, [selectedAssignmentId, selectedNim, submissions]);
+  const studentQuizBonus = useMemo(() => {
+    if (!selectedAssignmentId || !selectedNim) return 0;
+    const submission = submissions.find(
+      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
+    );
+    return submission?.quizRank ? Number(submission.quizBonus) || 0 : 0;
+  }, [selectedAssignmentId, selectedNim, submissions]);
 
   // Actual submission execution
   const executeSubmission = async () => {
@@ -945,7 +951,7 @@ export default function App() {
               )}
 
               {/* Quiz Bonus Banner */}
-              {studentQuizRank === 1 && (
+              {studentQuizRank > 0 && studentQuizBonus === 0 && (
                 <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 sm:p-5 text-emerald-950 space-y-1.5 shadow-xs">
                   <div className="flex items-start gap-3">
                     <div className="w-9 h-9 rounded-xl bg-emerald-200/80 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
@@ -953,7 +959,7 @@ export default function App() {
                     </div>
                     <div className="space-y-1 text-xs">
                       <p className="font-bold text-sm text-emerald-950">
-                        Selamat! Kamu Peringkat 1 Quiz Minggu Ini
+                        Selamat! Kamu Peringkat {studentQuizRank} Quiz Minggu Ini
                       </p>
                       <p className="leading-relaxed">
                         Kamu <strong>bebas laporan praktikum</strong> untuk tugas ini dan nilai
@@ -965,7 +971,7 @@ export default function App() {
                   </div>
                 </div>
               )}
-              {(studentQuizRank === 2 || studentQuizRank === 3) && (
+              {studentQuizRank > 0 && studentQuizBonus > 0 && (
                 <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 sm:p-5 text-blue-950 space-y-1.5 shadow-xs">
                   <div className="flex items-start gap-3">
                     <div className="w-9 h-9 rounded-xl bg-blue-200/80 text-blue-800 flex items-center justify-center shrink-0 mt-0.5">
@@ -973,10 +979,10 @@ export default function App() {
                     </div>
                     <div className="space-y-1 text-xs">
                       <p className="font-bold text-sm text-blue-950">
-                        Kamu Peringkat {studentQuizRank} Quiz Minggu Ini (+{studentQuizRank === 2 ? "10" : "5"})
+                        Kamu Peringkat {studentQuizRank} Quiz Minggu Ini (+{studentQuizBonus})
                       </p>
                       <p className="leading-relaxed">
-                        Bonus <strong>+{studentQuizRank === 2 ? "10" : "5"} dari nilai akhir</strong>{" "}
+                        Bonus <strong>+{studentQuizBonus} dari nilai akhir</strong>{" "}
                         (maks 100, tervalidasi resmi) akan diterapkan otomatis. Tetap unggah laporan
                         praktikum seperti biasa pada formulir di bawah.
                       </p>
@@ -1193,7 +1199,10 @@ export default function App() {
                   setIsAssignmentModalOpen(true);
                 }}
                 onDeleteAssignment={handleDeleteAssignment}
-                onOpenManageStudents={() => setIsManageStudentsOpen(true)}
+                onOpenManageStudents={(selectedClass) => {
+                  setManageStudentsInitialClass(selectedClass || "");
+                  setIsManageStudentsOpen(true);
+                }}
                 onRefresh={fetchData}
                 quizBonus={quizBonus}
               />
@@ -1246,9 +1255,15 @@ export default function App() {
         onClose={() => setIsManageStudentsOpen(false)}
         students={students}
         onRefresh={fetchData}
+        initialClass={manageStudentsInitialClass || prodiConfig?.classes[0]}
         authorizedClasses={
-          asprakUser && asprakUser.assignedClasses && !asprakUser.assignedClasses.includes("*")
-            ? asprakUser.assignedClasses
+          prodiConfig
+            ? asprakUser &&
+              asprakUser.assignedClasses &&
+              !asprakUser.assignedClasses.includes("*") &&
+              asprakUser.assignedClasses.some((cls) => prodiConfig.classes.includes(cls))
+              ? asprakUser.assignedClasses.filter((cls) => prodiConfig.classes.includes(cls))
+              : prodiConfig.classes
             : undefined
         }
       />

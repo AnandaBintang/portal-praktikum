@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
 import { fileURLToPath } from "node:url";
-import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
+import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, normalizeQuizBonusEntries, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import {
@@ -243,29 +243,27 @@ app.get(["/api/templates/informatika", "/api/templates/alpro"], (_req, res) => {
 });
 
 // ── QUIZ BONUS (peringkat Quizizz mingguan per kelas) ──
-// Cari rank quiz seorang mahasiswa untuk assignment + kelas tertentu.
-function findQuizRank(quizRecords, assignmentId, studentClass, studentNim) {
+// Cari reward quiz (rank + behavior + points) seorang mahasiswa untuk assignment + kelas.
+function findQuizReward(quizRecords, assignmentId, studentClass, studentNim) {
   const rec = (quizRecords || []).find(
     (r) => r.assignmentId === assignmentId && r.studentClass === studentClass
   );
-  if (!rec) return 0;
+  if (!rec) return null;
   const nim = String(studentNim).trim();
-  if (rec.rank1Nim && String(rec.rank1Nim).trim() === nim) return 1;
-  if (rec.rank2Nim && String(rec.rank2Nim).trim() === nim) return 2;
-  if (rec.rank3Nim && String(rec.rank3Nim).trim() === nim) return 3;
-  return 0;
+  return normalizeQuizBonusEntries(rec).find((entry) => entry.nim === nim) || null;
 }
 
 // Terapkan efek bonus ke satu submission dan kembalikan submission baru.
-// Rank 2/3 dihitung dari nilai akhir yang diberikan (mentok 100).
-function withQuizBonusApplied(submission, rank, quizBy) {
+function withQuizBonusApplied(submission, reward, quizBy) {
+  const rank = Number(reward?.rank) || 0;
+  const freeLaprak = reward?.behavior === "free_laprak";
   const alreadyRanked = Number(submission.quizRank) > 0;
   const baseScore = Number(
     submission.quizBaseScore ??
     (alreadyRanked ? submission.draftScore ?? submission.rawScore : submission.finalScore ?? submission.draftScore ?? submission.rawScore) ??
     0
   );
-  const { score, bonus } = applyQuizBonus(baseScore, rank);
+  const { score, bonus } = applyQuizBonus(baseScore, reward);
   return {
     ...submission,
     quizBaseScore: baseScore,
@@ -279,11 +277,10 @@ function withQuizBonusApplied(submission, rank, quizBy) {
     isValidated: true,
     status: "VALIDATED",
     gradedAt: new Date().toISOString(),
-    gradedBy: `${quizBy || "Pengajar"} (Quiz Rank ${rank}${rank === 1 ? " - Bebas Laprak" : ` +${bonus}`})`,
-    feedback:
-      rank === 1
-        ? "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100."
-        : `Peringkat ${rank} Quizizz mingguan: bonus +${bonus} dari nilai akhir (maks 100).`,
+    gradedBy: `${quizBy || "Pengajar"} (Quiz Rank ${rank}${freeLaprak ? " - Bebas Laprak" : ` +${bonus}`})`,
+    feedback: freeLaprak
+      ? `Peringkat ${rank} Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.`
+      : `Peringkat ${rank} Quizizz mingguan: bonus +${bonus} dari nilai akhir (maks 100).`,
     quizRank: rank,
     quizBonus: bonus,
     quizBonusBy: quizBy || "Pengajar",
@@ -300,7 +297,7 @@ app.get("/api/quiz-bonus", async (req, res) => {
 });
 
 app.post("/api/quiz-bonus", async (req, res) => {
-  const { assignmentId, studentClass, rank1Nim, rank2Nim, rank3Nim, asprakName } = req.body || {};
+  const { assignmentId, studentClass, entries, asprakName } = req.body || {};
 
   const assignments = await loadAssignmentsForRead();
   const asg = assignments.find((a) => a.id === assignmentId);
@@ -310,16 +307,16 @@ app.post("/api/quiz-bonus", async (req, res) => {
 
   const students = await loadStudentsForRead();
   const check = validateQuizBonusInput(
-    { assignmentId, studentClass, rank1Nim, rank2Nim, rank3Nim },
+    { assignmentId, studentClass, entries },
     students
   );
   if (!check.ok) {
     return res.status(400).json({ success: false, message: check.message });
   }
 
-  const norm = (n) => String(n || "").trim();
   const now = new Date().toISOString();
   const quizBy = (asprakName || "Pengajar").trim() || "Pengajar";
+  const normalizedEntries = check.entries;
 
   let records = await loadQuizBonusForRead();
   const idx = records.findIndex(
@@ -331,9 +328,7 @@ app.post("/api/quiz-bonus", async (req, res) => {
     week: asg.week,
     studentClass,
     prodi: asg.prodi || "informatika",
-    rank1Nim: norm(rank1Nim),
-    rank2Nim: norm(rank2Nim),
-    rank3Nim: norm(rank3Nim),
+    entries: normalizedEntries,
     createdBy: quizBy,
     createdAt: idx !== -1 ? records[idx].createdAt : now,
     updatedAt: now,
@@ -343,14 +338,23 @@ app.post("/api/quiz-bonus", async (req, res) => {
   await writeJson("quiz-bonus.json", records);
 
   const submissions = reconcileQuizBonusSubmissions(
-    await loadSubmissionsForRead(), assignmentId, studentClass, record, record, students, now
+    await loadSubmissionsForRead(), assignmentId, studentClass, record, students, now
   );
   await writeJson("submissions.json", submissions);
+  const skipped = normalizedEntries
+    .filter(
+      (entry) =>
+        entry.behavior === "points" &&
+        !submissions.some(
+          (s) => s.assignmentId === assignmentId && s.studentClass === studentClass && s.studentNim === entry.nim
+        )
+    )
+    .map((entry) => entry.nim);
   res.json({
     success: true,
     data: record,
-    applied: { rank1: record.rank1Nim || null, rank2: record.rank2Nim || null, rank3: record.rank3Nim || null },
-    skipped: [record.rank2Nim, record.rank3Nim].filter((nim) => nim && !submissions.some((s) => s.assignmentId === assignmentId && s.studentNim === nim)),
+    applied: { entries: normalizedEntries },
+    skipped,
   });
 });
 
@@ -872,8 +876,8 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       const savedIdx = submissions.findIndex((s) => s.id === tid);
       if (savedIdx === -1) continue;
       const quizRecords = quizRecordsForUpload;
-      const rank = findQuizRank(quizRecords, assignmentId, submissions[savedIdx].studentClass, submissions[savedIdx].studentNim);
-      if (rank >= 1) {
+      const reward = findQuizReward(quizRecords, assignmentId, submissions[savedIdx].studentClass, submissions[savedIdx].studentNim);
+      if (reward) {
         // Nilai dasar = draf sistem dari penilaian berkas yang baru diupload.
         // withQuizBonusApplied menghitung dari finalScore, jadi set dulu
         // finalScore sementara ke draf agar bonus dihitung dari draf baru.
@@ -885,14 +889,14 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
         const prevFeedback = submissions[savedIdx].feedback;
         submissions[savedIdx] = withQuizBonusApplied(
           { ...submissions[savedIdx], finalScore: draftBase },
-          rank,
+          reward,
           bonusBy
         );
-        if (rank !== 1) {
+        if (reward.behavior !== "free_laprak") {
           // Pertahankan catatan draf berkas, tambah info bonus di belakang
           submissions[savedIdx] = {
             ...submissions[savedIdx],
-            feedback: `${prevFeedback} Bonus Quiz Rank ${rank} diterapkan otomatis.`,
+            feedback: `${prevFeedback} Bonus Quiz Rank ${reward.rank} diterapkan otomatis.`,
           };
         }
       }
@@ -961,11 +965,11 @@ app.put("/api/submissions/:id/grade", async (req, res) => {
   // agar regrade manual tidak menghapus bonus secara diam-diam.
   const target = submissions[index];
   const quizRecords = await loadQuizBonusForRead();
-  const rank = findQuizRank(quizRecords, target.assignmentId, target.studentClass, target.studentNim);
-  if (rank > 0) {
+  const reward = findQuizReward(quizRecords, target.assignmentId, target.studentClass, target.studentNim);
+  if (reward) {
     submissions[index] = withQuizBonusApplied(
       { ...target, finalScore: scoreNum, feedback: submissions[index].feedback },
-      rank,
+      reward,
       target.quizBonusBy || grader
     );
   }
@@ -992,11 +996,11 @@ app.put("/api/submissions/:id/grade", async (req, res) => {
         status: "VALIDATED",
         groupMembers: base.groupMembers,
       };
-      const r2 = findQuizRank(quizRecords, s.assignmentId, s.studentClass, s.studentNim);
-      if (r2 > 0) {
+      const reward2 = findQuizReward(quizRecords, s.assignmentId, s.studentClass, s.studentNim);
+      if (reward2) {
         submissions[i] = withQuizBonusApplied(
           { ...submissions[i], finalScore: base.finalScore, feedback: submissions[i].feedback },
-          r2,
+          reward2,
           submissions[i].quizBonusBy || grader
         );
       }

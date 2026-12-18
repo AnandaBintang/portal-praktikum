@@ -146,22 +146,37 @@ async function run() {
       );
     }
 
-    // 5. quiz_bonus (boleh kosong)
+    // 5. quiz_bonus + quiz_bonus_entries (boleh kosong)
     const qb = readJson("quiz-bonus.json");
     for (const r of qb) {
+      const bonusId = str(r.id);
       await conn.execute(
         `INSERT INTO quiz_bonus (id, assignment_id, week, student_class, prodi,
-           rank1_nim, rank2_nim, rank3_nim, created_by, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)
+           created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?)
          ON DUPLICATE KEY UPDATE week=VALUES(week), student_class=VALUES(student_class),
-           prodi=VALUES(prodi), rank1_nim=VALUES(rank1_nim), rank2_nim=VALUES(rank2_nim),
-           rank3_nim=VALUES(rank3_nim), created_by=VALUES(created_by), updated_at=VALUES(updated_at)`,
+           prodi=VALUES(prodi), created_by=VALUES(created_by), updated_at=VALUES(updated_at)`,
         [
-          str(r.id), str(r.assignmentId), Number(r.week) || 1, str(r.studentClass),
-          str(r.prodi || "informatika"), str(r.rank1Nim || ""), str(r.rank2Nim || ""),
-          str(r.rank3Nim || ""), str(r.createdBy || ""), dt(r.createdAt), dt(r.updatedAt),
+          bonusId, str(r.assignmentId), Number(r.week) || 1, str(r.studentClass),
+          str(r.prodi || "informatika"), str(r.createdBy || ""), dt(r.createdAt), dt(r.updatedAt),
         ]
       );
+      await conn.execute("DELETE FROM quiz_bonus_entries WHERE quiz_bonus_id=?", [bonusId]);
+      const entries = Array.isArray(r.entries) ? r.entries : [];
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i];
+        const rank = i + 1;
+        const behavior = entry.behavior === "free_laprak" ? "free_laprak" : "points";
+        await conn.execute(
+          `INSERT INTO quiz_bonus_entries
+           (id, quiz_bonus_id, rank_no, student_nim, behavior, points)
+           VALUES (?,?,?,?,?,?)`,
+          [
+            `${bonusId}-r${rank}`, bonusId, rank, str(entry.nim), behavior,
+            behavior === "points" ? Number(entry.points) || 0 : null,
+          ]
+        );
+      }
     }
 
     await conn.commit();

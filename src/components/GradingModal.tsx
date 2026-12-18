@@ -129,8 +129,11 @@ export const GradingModal: React.FC<GradingModalProps> = ({
     return Math.round(total * 10) / 10;
   };
 
+  const isFreeLaprakQuiz =
+    Boolean(submission.quizRank) && Number(submission.quizBonus) === 0;
+
   const handleRubricChange = (key: keyof RubricScores, value: number) => {
-    if (submission.quizRank === 1) return;
+    if (isFreeLaprakQuiz) return;
     const val = Math.max(0, Math.min(100, isNaN(value) ? 0 : value));
     const next = { ...rubricScores, [key]: val };
     setRubricScores(next);
@@ -465,7 +468,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 1: 90 - 100 */}
               <button
                 type="button"
-                disabled={submission.quizRank === 1}
+                disabled={isFreeLaprakQuiz}
                 onClick={() => setScore(95)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score >= 90
@@ -487,7 +490,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 2: 80 - 89 */}
               <button
                 type="button"
-                disabled={submission.quizRank === 1}
+                disabled={isFreeLaprakQuiz}
                 onClick={() => setScore(85)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score >= 80 && score < 90
@@ -509,7 +512,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 3: 65 - 79 */}
               <button
                 type="button"
-                disabled={submission.quizRank === 1}
+                disabled={isFreeLaprakQuiz}
                 onClick={() => setScore(75)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score >= 65 && score < 80
@@ -531,7 +534,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               {/* Tier 4: < 65 */}
               <button
                 type="button"
-                disabled={submission.quizRank === 1}
+                disabled={isFreeLaprakQuiz}
                 onClick={() => setScore(50)}
                 className={`p-3 rounded-xl border transition-all cursor-pointer text-left ${
                   score < 65
@@ -640,7 +643,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                   QUIZ RANK {submission.quizRank}
                 </span>
                 <span className="font-semibold text-xs text-amber-900">
-                  {submission.quizRank === 1
+                  {Number(submission.quizBonus) === 0
                     ? "Bebas Laprak, nilai dikunci 100"
                     : `Bonus +${submission.quizBonus} dari nilai akhir (maks 100)`}
                 </span>
@@ -702,14 +705,14 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 step={0.1}
                 required
                 value={score}
-                disabled={submission.quizRank === 1}
-                title={submission.quizRank === 1 ? "Bebas laprak, nilai dikunci 100" : undefined}
+                disabled={isFreeLaprakQuiz}
+                title={isFreeLaprakQuiz ? "Bebas laprak, nilai dikunci 100" : undefined}
                 onChange={(e) => setScore(Number(e.target.value))}
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base font-extrabold font-mono text-slate-900 text-center outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] disabled:opacity-60"
               />
-              {submission.quizRank === 1 && (
+              {isFreeLaprakQuiz && (
                 <p className="text-[10px] text-amber-700 font-semibold">
-                  Dikunci 100 (Quiz Rank 1 - Bebas Laprak)
+                  Dikunci 100 (Quiz Rank {submission.quizRank} - Bebas Laprak)
                 </p>
               )}
             </div>

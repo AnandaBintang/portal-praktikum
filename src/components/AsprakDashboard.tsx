@@ -37,7 +37,7 @@ interface AsprakDashboardProps {
   onOpenNewAssignment: () => void;
   onEditAssignment: (asg: AssignmentItem) => void;
   onDeleteAssignment: (id: string) => void;
-  onOpenManageStudents: () => void;
+  onOpenManageStudents: (selectedClass?: string) => void;
   onRefresh: () => void;
   currentProdi?: ProdiType;
   onNavigateHome?: () => void;
@@ -261,11 +261,11 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           </button>
 
           <button
-            onClick={onOpenManageStudents}
+            onClick={() => onOpenManageStudents(selectedClass)}
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <Users size={16} weight="bold" />
-            <span>Kelola Mahasiswa ({students.length})</span>
+            <span>Kelola Mahasiswa ({classStudents.length})</span>
           </button>
 
           <a
@@ -609,8 +609,8 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                               >
                                 <Trophy size={11} weight="fill" />
                                 <span>
-                                  {sub.quizRank === 1
-                                    ? "Quiz #1 Bebas Laprak"
+                                  {Number(sub.quizBonus) === 0
+                                    ? `Quiz #${sub.quizRank} Bebas Laprak`
                                     : `Quiz #${sub.quizRank} +${sub.quizBonus}`}
                                 </span>
                               </span>
@@ -660,7 +660,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             {sub.fileName.toLowerCase().endsWith(".zip") ? <FileArchive size={15} className="text-amber-700 shrink-0" weight="fill" /> : <FilePdf size={15} className="text-rose-600 shrink-0" weight="fill" />}
                             <span className="truncate">{sub.fileName}</span>
                           </a>
-                        ) : sub?.quizRank === 1 ? (
+                        ) : sub?.quizRank && Number(sub?.quizBonus) === 0 ? (
                           <span className="text-[11px] font-mono text-amber-700 font-semibold">
                             Bebas Laprak
                           </span>

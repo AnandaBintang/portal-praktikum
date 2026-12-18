@@ -137,16 +137,18 @@ function submissionFromRow(r) {
   return out;
 }
 
-function quizFromRow(r) {
+function quizFromRow(r, entryRows = []) {
   return {
     id: r.id,
     assignmentId: r.assignment_id,
     week: Number(r.week),
     studentClass: r.student_class,
     prodi: r.prodi,
-    rank1Nim: r.rank1_nim ?? "",
-    rank2Nim: r.rank2_nim ?? "",
-    rank3Nim: r.rank3_nim ?? "",
+    entries: entryRows.map((entry) => ({
+      nim: entry.student_nim,
+      behavior: entry.behavior === "free_laprak" ? "free_laprak" : "points",
+      points: entry.behavior === "free_laprak" ? 0 : Number(entry.points) || 0,
+    })),
     createdBy: r.created_by ?? "",
     createdAt: toIso(r.created_at),
     updatedAt: toIso(r.updated_at),
@@ -174,6 +176,15 @@ export async function loadSubmissions() {
 }
 
 export async function loadQuizBonus() {
-  const [rows] = await getPool().query("SELECT * FROM quiz_bonus ORDER BY assignment_id, student_class");
-  return rows.map(quizFromRow);
+  const pool = getPool();
+  const [rows] = await pool.query("SELECT * FROM quiz_bonus ORDER BY assignment_id, student_class");
+  const [entryRows] = await pool.query(
+    "SELECT * FROM quiz_bonus_entries ORDER BY quiz_bonus_id, rank_no"
+  );
+  const entriesByBonus = new Map();
+  for (const entry of entryRows) {
+    if (!entriesByBonus.has(entry.quiz_bonus_id)) entriesByBonus.set(entry.quiz_bonus_id, []);
+    entriesByBonus.get(entry.quiz_bonus_id).push(entry);
+  }
+  return rows.map((row) => quizFromRow(row, entriesByBonus.get(row.id) || []));
 }
