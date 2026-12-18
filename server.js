@@ -14,6 +14,7 @@ import {
 import { mirrorToMysql } from "./server/mysqlMirror.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions, loadUsers } from "./server/mysqlRead.js";
 import { buildStudentCheck } from "./server/studentCheck.js";
+import onsiteRouter from "./server/onsiteRoutes.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -38,7 +39,7 @@ const PORT = process.env.PORT || 5230;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
 
 // Storage Directories
@@ -176,6 +177,9 @@ async function loadQuizBonusForRead() {
     return readJson("quiz-bonus.json", []);
   }
 }
+
+// ── ASESMEN ONSITE ──
+app.use("/api/onsite", onsiteRouter);
 
 // Health menyertakan status MySQL agar ketahuan kalau mirror putus
 app.get("/api/health", (_req, res) => {

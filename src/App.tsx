@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { lazy, Suspense, useState, useEffect, useMemo } from "react";
 import {
   FilePdf,
   UploadSimple,
@@ -27,11 +27,19 @@ import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
 import { QuizBonusRecord } from "./components/QuizBonusModal";
 import { StudentCheckPage } from "./components/StudentCheckPage";
 import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
+import { OnsiteDashboard } from "./components/OnsiteDashboard";
+
+const OnsiteStudentPage = lazy(() => import("./components/OnsiteStudentPage"));
 
 // Halaman cek tugas berdiri sendiri: tidak memakai state portal maupun prodi.
 function isCheckPath(): boolean {
   if (typeof window === "undefined") return false;
   return window.location.pathname.toLowerCase().startsWith("/cek");
+}
+
+function isOnsitePath(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.location.pathname.toLowerCase().startsWith("/onsite");
 }
 
 function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: string[] }, current: ProdiType | null): ProdiType {
@@ -70,6 +78,7 @@ export default function App() {
   const [currentProdi, setCurrentProdi] = useState<ProdiType | null>(getProdiFromPath);
   const prodiConfig = currentProdi ? PRODI_CONFIGS[currentProdi] : null;
   const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">(getInitialPortal());
+  const [dashboardView, setDashboardView] = useState<"tugas" | "onsite">("tugas");
 
   // Auth State
   const [asprakUser, setAsprakUser] = useState<{
@@ -446,6 +455,20 @@ export default function App() {
     }
   }, [activePortal, asprakUser, currentProdi]);
 
+  if (isOnsitePath()) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#f1f5f9] text-xs font-mono text-slate-500">
+            Memuat halaman asesmen...
+          </div>
+        }
+      >
+        <OnsiteStudentPage />
+      </Suspense>
+    );
+  }
+
   if (isCheckPath()) {
     return <StudentCheckPage />;
   }
@@ -633,6 +656,25 @@ export default function App() {
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   Masukkan NIM, lihat status tiap pekan beserta nilai yang sudah divalidasi asisten.
+                </p>
+              </div>
+              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+                <ArrowSquareOut size={18} weight="bold" />
+              </div>
+            </a>
+
+            {/* Asesmen Onsite */}
+            <a
+              href="/onsite"
+              className="flex items-center justify-between gap-3 bg-white border border-slate-200 hover:border-[#8a0b26] rounded-2xl p-5 transition-colors group shadow-xs"
+            >
+              <div>
+                <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#8a0b26]">Asesmen Onsite</p>
+                <p className="mt-1 text-sm font-semibold text-slate-900 group-hover:text-[#8a0b26] transition-colors">
+                  Masuk asesmen livecode ber-timer
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Masukkan kode asesmen dari asisten praktikum untuk mengerjakan soal livecode dan penjelasan.
                 </p>
               </div>
               <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
@@ -1107,28 +1149,60 @@ export default function App() {
 
         {/* VIEW 2: ASPRAK & DOSEN DASHBOARD */}
         {activePortal === "asprak" && asprakUser && (
-          <div className="max-w-7xl mx-auto">
-            <AsprakDashboard
-              students={students}
-              assignments={assignments}
-              submissions={submissions}
-              currentUser={asprakUser}
-              currentProdi={currentProdi || "informatika"}
-              onNavigateHome={handleNavigateHome}
-              onOpenGradingModal={(sub) => setSelectedSubmissionForGrade(sub)}
-              onOpenNewAssignment={() => {
-                setEditingAssignment(null);
-                setIsAssignmentModalOpen(true);
-              }}
-              onEditAssignment={(asg) => {
-                setEditingAssignment(asg);
-                setIsAssignmentModalOpen(true);
-              }}
-              onDeleteAssignment={handleDeleteAssignment}
-              onOpenManageStudents={() => setIsManageStudentsOpen(true)}
-              onRefresh={fetchData}
-              quizBonus={quizBonus}
-            />
+          <div className="max-w-7xl mx-auto space-y-4">
+            <div className="flex gap-1.5 bg-white border border-slate-200 p-1.5 rounded-2xl w-fit shadow-xs">
+              <button
+                type="button"
+                onClick={() => setDashboardView("tugas")}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                  dashboardView === "tugas"
+                    ? "bg-[#8a0b26] text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Monitoring Tugas
+              </button>
+              <button
+                type="button"
+                onClick={() => setDashboardView("onsite")}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                  dashboardView === "onsite"
+                    ? "bg-[#8a0b26] text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                Asesmen Onsite
+              </button>
+            </div>
+
+            {dashboardView === "tugas" ? (
+              <AsprakDashboard
+                students={students}
+                assignments={assignments}
+                submissions={submissions}
+                currentUser={asprakUser}
+                currentProdi={currentProdi || "informatika"}
+                onNavigateHome={handleNavigateHome}
+                onOpenGradingModal={(sub) => setSelectedSubmissionForGrade(sub)}
+                onOpenNewAssignment={() => {
+                  setEditingAssignment(null);
+                  setIsAssignmentModalOpen(true);
+                }}
+                onEditAssignment={(asg) => {
+                  setEditingAssignment(asg);
+                  setIsAssignmentModalOpen(true);
+                }}
+                onDeleteAssignment={handleDeleteAssignment}
+                onOpenManageStudents={() => setIsManageStudentsOpen(true)}
+                onRefresh={fetchData}
+                quizBonus={quizBonus}
+              />
+            ) : (
+              <OnsiteDashboard
+                currentUser={asprakUser}
+                currentProdi={currentProdi || "informatika"}
+              />
+            )}
           </div>
         )}
       </main>

@@ -24,6 +24,27 @@ import {
   filterAssignmentsForUser,
 } from "../server/authLogic.js";
 import { buildStudentCheck } from "../server/studentCheck.js";
+import {
+  appendIntegrityEvent,
+  canManageAssessment,
+  canManageClasses,
+  computeEndsAt,
+  computeFinalScore,
+  computeQuestionScore,
+  effectiveSubmittedAt,
+  extendEndsAt,
+  generateJoinCode,
+  isAssessmentActive,
+  isAssessmentExpired,
+  isStudentEligible,
+  isValidScore,
+  makeIntegrityEvent,
+  normalizeJoinCode,
+  remainingSeconds,
+  validateAssessmentInput,
+  validateAutosavePayload,
+  validateReviewScores,
+} from "../server/onsiteLogic.js";
 
 console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
 
@@ -577,6 +598,171 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
 
   const missing = buildStudentCheck({ students, assignments, submissions, nim: "000", now });
   assert.strictEqual(missing.found, false);
+}
+
+// --- Asesmen Onsite: kode, validasi, timer, skor, integritas, RBAC ---
+{
+  // Kode join: 6 karakter, huruf besar/angka, unik terhadap kode lama.
+  const fixedRng = () => 0;
+  assert.strictEqual(generateJoinCode([], fixedRng), "AAAAAA");
+  assert.strictEqual(generateJoinCode(["AAAAAA"], () => 1 / 32), "BBBBBB");
+  assert.strictEqual(normalizeJoinCode(" ab-c 23 "), "ABC23");
+  assert.strictEqual(generateJoinCode([], () => 0).length, 6);
+
+  // Validasi input asesmen dan soal.
+  const validInput = {
+    title: "Asesmen Onsite 1",
+    instructions: "Kerjakan semua soal",
+    prodi: "informatika",
+    targetClasses: ["IF-50-REG-04"],
+    durationMinutes: 60,
+    questions: [
+      { prompt: "Buat program hello", language: "go", starterCode: "package main", points: 40 },
+      { prompt: "Jelaskan loop", language: "go", starterCode: "", points: 60 },
+    ],
+  };
+  const parsed = validateAssessmentInput(validInput);
+  assert.strictEqual(parsed.ok, true);
+  assert.strictEqual(parsed.data.questions.length, 2);
+  assert.strictEqual(parsed.data.questions[0].position, 1);
+  assert.strictEqual(validateAssessmentInput({ ...validInput, questions: [] }).ok, false);
+  assert.strictEqual(validateAssessmentInput({ ...validInput, durationMinutes: 0 }).ok, false);
+  assert.strictEqual(
+    validateAssessmentInput({ ...validInput, targetClasses: ["05-01"] }).ok,
+    false,
+    "kelas prodi lain harus ditolak"
+  );
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      questions: [{ prompt: "x", language: "cobol", points: 10 }],
+    }).ok,
+    false
+  );
+  assert.strictEqual(
+    validateAssessmentInput({
+      ...validInput,
+      questions: [{ prompt: "x", language: "go", points: 0 }],
+    }).ok,
+    false
+  );
+
+  // RBAC: kelas & prodi.
+  const asprakIf = {
+    username: "asprak.if",
+    role: "asprak",
+    prodi: ["informatika"],
+    assignedClasses: ["IF-50-REG-04"],
+  };
+  const admin = {
+    username: "admin",
+    role: "admin",
+    prodi: ["informatika", "bisnis-digital"],
+    assignedClasses: ["*"],
+  };
+  const assessmentIf = {
+    prodi: "informatika",
+    targetClasses: ["IF-50-REG-04"],
+  };
+  assert.strictEqual(canManageClasses(asprakIf, "informatika", ["IF-50-REG-04"]), true);
+  assert.strictEqual(canManageClasses(asprakIf, "informatika", ["05-01"]), false);
+  assert.strictEqual(canManageClasses(asprakIf, "bisnis-digital", ["IF-50-REG-04"]), false);
+  assert.strictEqual(canManageAssessment(asprakIf, assessmentIf), true);
+  assert.strictEqual(
+    canManageAssessment(asprakIf, { prodi: "informatika", targetClasses: ["05-01"] }),
+    false
+  );
+  assert.strictEqual(canManageAssessment(admin, assessmentIf), true);
+
+  // Timer global.
+  const start = "2026-12-18T01:00:00.000Z";
+  const ends = computeEndsAt(start, 90);
+  assert.strictEqual(ends, "2026-12-18T02:30:00.000Z");
+  const live = { status: "LIVE", startedAt: start, endsAt: ends };
+  assert.strictEqual(isAssessmentActive(live, new Date("2026-12-18T01:00:00.000Z")), true);
+  assert.strictEqual(isAssessmentActive(live, new Date("2026-12-18T02:30:00.000Z")), false);
+  assert.strictEqual(isAssessmentActive({ ...live, status: "DRAFT" }, new Date("2026-12-18T01:10:00.000Z")), false);
+  assert.strictEqual(isAssessmentExpired(live, new Date("2026-12-18T02:31:00.000Z")), true);
+  assert.strictEqual(remainingSeconds(ends, new Date("2026-12-18T02:29:00.000Z")), 60);
+  assert.strictEqual(remainingSeconds(ends, new Date("2026-12-18T03:00:00.000Z")), 0);
+  assert.strictEqual(
+    extendEndsAt(ends, 15, new Date("2026-12-18T02:00:00.000Z")),
+    "2026-12-18T02:45:00.000Z"
+  );
+  assert.strictEqual(
+    effectiveSubmittedAt(live, new Date("2026-12-18T02:35:00.000Z")),
+    ends,
+    "attempt kedaluwarsa disubmit pada endsAt"
+  );
+  assert.strictEqual(
+    effectiveSubmittedAt(live, new Date("2026-12-18T02:00:00.000Z")),
+    "2026-12-18T02:00:00.000Z"
+  );
+
+  // Eligibility mahasiswa.
+  assert.strictEqual(isStudentEligible({ class: "IF-50-REG-04" }, assessmentIf), true);
+  assert.strictEqual(isStudentEligible({ class: "05-01" }, assessmentIf), false);
+  assert.strictEqual(isStudentEligible({ class: "05-01" }, { prodi: "bisnis-digital", targetClasses: ["*"] }), true);
+  assert.strictEqual(isStudentEligible({ class: "IF-50-REG-04" }, { prodi: "bisnis-digital", targetClasses: ["*"] }), false);
+
+  // Skor: rata-rata kode+penjelasan, nilai akhir berbobot poin, 1 desimal.
+  assert.strictEqual(computeQuestionScore(80, 90), 85);
+  assert.strictEqual(computeQuestionScore(71, 80), 75.5);
+  assert.strictEqual(isValidScore(0), true);
+  assert.strictEqual(isValidScore(100), true);
+  assert.strictEqual(isValidScore(101), false);
+  assert.strictEqual(isValidScore(-1), false);
+  assert.strictEqual(isValidScore(""), false);
+  const questions = [
+    { id: "q1", points: 30 },
+    { id: "q2", points: 70 },
+  ];
+  const scores = new Map([
+    ["q1", { codeScore: 100, explanationScore: 80 }], // 90
+    ["q2", { codeScore: 50, explanationScore: 70 }],  // 60
+  ]);
+  assert.strictEqual(computeFinalScore(questions, scores), 69, "0.3*90 + 0.7*60 = 69");
+  assert.strictEqual(
+    computeFinalScore(questions, new Map([["q1", { codeScore: 100, explanationScore: 80 }]])),
+    null,
+    "skor belum lengkap tidak menghasilkan nilai"
+  );
+  assert.strictEqual(
+    validateReviewScores(questions, [
+      { questionId: "q1", codeScore: 80, explanationScore: 80 },
+      { questionId: "q2", codeScore: 80, explanationScore: 80 },
+    ]).ok,
+    true
+  );
+  const missingScore = validateReviewScores(questions, [
+    { questionId: "q1", codeScore: 80, explanationScore: null },
+    { questionId: "q2", codeScore: 80, explanationScore: 80 },
+  ]);
+  assert.strictEqual(missingScore.ok, false);
+  assert.strictEqual(
+    validateReviewScores(questions, [
+      { questionId: "q1", codeScore: 0, explanationScore: 0 },
+      { questionId: "q2", codeScore: 0, explanationScore: 0 },
+    ]).ok,
+    true,
+    "nilai 0 adalah skor valid"
+  );
+
+  // Autosave payload & event integritas.
+  assert.strictEqual(validateAutosavePayload({ code: "package main", explanation: "ok" }).ok, true);
+  assert.strictEqual(validateAutosavePayload({ code: 123, explanation: "ok" }).ok, false);
+  assert.strictEqual(
+    validateAutosavePayload({ code: "x".repeat(100001), explanation: "" }).ok,
+    false
+  );
+  const ev1 = makeIntegrityEvent("tab_hidden", new Date("2026-12-18T01:10:00.000Z"));
+  const ev2 = makeIntegrityEvent("fullscreen_exit", new Date("2026-12-18T01:11:00.000Z"));
+  assert.deepStrictEqual(ev1, { type: "tab_hidden", at: "2026-12-18T01:10:00.000Z" });
+  assert.strictEqual(makeIntegrityEvent("copy_paste"), null);
+  const events = appendIntegrityEvent(appendIntegrityEvent([], ev1), ev2);
+  assert.strictEqual(events.length, 2);
+  assert.strictEqual(events[1].type, "fullscreen_exit");
+  assert.deepStrictEqual(appendIntegrityEvent(null, ev1), [ev1]);
 }
 
 console.log("All unit tests passed successfully!");

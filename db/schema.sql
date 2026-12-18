@@ -111,3 +111,76 @@ CREATE TABLE IF NOT EXISTS quiz_bonus (
   CONSTRAINT fk_quiz_asg FOREIGN KEY (assignment_id)
     REFERENCES assignments (id) ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS onsite_assessments (
+  id VARCHAR(64) PRIMARY KEY,
+  title VARCHAR(500) NOT NULL,
+  instructions MEDIUMTEXT NOT NULL,
+  prodi VARCHAR(32) NOT NULL DEFAULT 'informatika',
+  target_classes JSON NOT NULL,
+  duration_minutes INT NOT NULL,
+  join_code VARCHAR(16) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'DRAFT',
+  started_at DATETIME NULL,
+  ends_at DATETIME NULL,
+  created_by VARCHAR(255) NOT NULL DEFAULT '',
+  created_at DATETIME NULL,
+  updated_at DATETIME NULL,
+  UNIQUE KEY uq_onsite_join_code (join_code),
+  INDEX idx_onsite_prodi (prodi),
+  INDEX idx_onsite_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS onsite_questions (
+  id VARCHAR(64) PRIMARY KEY,
+  assessment_id VARCHAR(64) NOT NULL,
+  position INT NOT NULL,
+  prompt MEDIUMTEXT NOT NULL,
+  language VARCHAR(32) NOT NULL DEFAULT 'go',
+  starter_code MEDIUMTEXT NOT NULL,
+  points DECIMAL(5,1) NOT NULL DEFAULT 10,
+  INDEX idx_onsite_question_order (assessment_id, position),
+  CONSTRAINT fk_onsite_question_assessment FOREIGN KEY (assessment_id)
+    REFERENCES onsite_assessments (id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS onsite_attempts (
+  id VARCHAR(64) PRIMARY KEY,
+  assessment_id VARCHAR(64) NOT NULL,
+  student_nim VARCHAR(32) NOT NULL,
+  student_name VARCHAR(255) NOT NULL DEFAULT '',
+  student_class VARCHAR(32) NOT NULL DEFAULT '',
+  prodi VARCHAR(32) NOT NULL DEFAULT 'informatika',
+  status VARCHAR(16) NOT NULL DEFAULT 'IN_PROGRESS',
+  started_at DATETIME NULL,
+  last_saved_at DATETIME NULL,
+  submitted_at DATETIME NULL,
+  final_score DECIMAL(5,1) NULL,
+  validated_at DATETIME NULL,
+  validated_by VARCHAR(255) NULL,
+  integrity_events JSON NULL,
+  UNIQUE KEY uq_onsite_attempt_student (assessment_id, student_nim),
+  INDEX idx_onsite_attempt_assessment (assessment_id),
+  CONSTRAINT fk_onsite_attempt_assessment FOREIGN KEY (assessment_id)
+    REFERENCES onsite_assessments (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_onsite_attempt_student FOREIGN KEY (student_nim)
+    REFERENCES students (nim) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS onsite_answers (
+  id VARCHAR(64) PRIMARY KEY,
+  attempt_id VARCHAR(64) NOT NULL,
+  question_id VARCHAR(64) NOT NULL,
+  code MEDIUMTEXT NOT NULL,
+  explanation MEDIUMTEXT NOT NULL,
+  code_score DECIMAL(5,1) NULL,
+  explanation_score DECIMAL(5,1) NULL,
+  feedback TEXT NULL,
+  updated_at DATETIME NULL,
+  UNIQUE KEY uq_onsite_answer_question (attempt_id, question_id),
+  INDEX idx_onsite_answer_attempt (attempt_id),
+  CONSTRAINT fk_onsite_answer_attempt FOREIGN KEY (attempt_id)
+    REFERENCES onsite_attempts (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_onsite_answer_question FOREIGN KEY (question_id)
+    REFERENCES onsite_questions (id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
