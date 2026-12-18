@@ -10,3 +10,8 @@ screenshots
 uploads/submissions/lap_*
 uploads/questions/soal_*
 backups/
+data/users.json
+data/students.json
+data/submissions.json
+data/quiz-bonus.json
+scripts/import_students.py
