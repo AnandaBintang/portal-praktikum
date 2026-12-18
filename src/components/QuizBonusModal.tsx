@@ -1,7 +1,16 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { X, Trophy, FloppyDisk } from "@phosphor-icons/react";
+import { X, Trophy, FloppyDisk, Plus, Trash } from "@phosphor-icons/react";
 import { Student } from "./StudentSelect";
 import { AssignmentItem } from "./AssignmentModal";
+
+export type QuizBonusBehavior = "free_laprak" | "points";
+
+export interface QuizBonusEntry {
+  nim: string;
+  behavior: QuizBonusBehavior;
+  points?: number;
+  rank?: number;
+}
 
 export interface QuizBonusRecord {
   id: string;
@@ -9,9 +18,7 @@ export interface QuizBonusRecord {
   week: number;
   studentClass: string;
   prodi: string;
-  rank1Nim: string;
-  rank2Nim: string;
-  rank3Nim: string;
+  entries: QuizBonusEntry[];
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -28,16 +35,38 @@ interface QuizBonusModalProps {
   onSaved: () => void;
 }
 
+interface EditableEntry {
+  nim: string;
+  behavior: QuizBonusBehavior;
+  points: number;
+}
+
+const MAX_ENTRIES = 50;
+
+function entriesFromRecord(record?: QuizBonusRecord | null): EditableEntry[] {
+  if (Array.isArray(record?.entries) && record.entries.length > 0) {
+    return record.entries.map((entry) => ({
+      nim: String(entry?.nim || ""),
+      behavior: entry?.behavior === "free_laprak" ? "free_laprak" : "points",
+      points:
+        entry?.behavior === "free_laprak"
+          ? 0
+          : Math.min(100, Math.max(1, Number(entry?.points) || 10)),
+    }));
+  }
+  return [
+    { nim: "", behavior: "free_laprak", points: 0 },
+    { nim: "", behavior: "points", points: 10 },
+    { nim: "", behavior: "points", points: 5 },
+  ];
+}
+
 function RankField({
-  label,
-  bonusLabel,
   value,
   onChange,
   students,
   otherValues,
 }: {
-  label: string;
-  bonusLabel: string;
   value: string;
   onChange: (nim: string) => void;
   students: Student[];
@@ -67,9 +96,8 @@ function RankField({
 
   return (
     <div>
-      <label className="block text-xs font-bold text-slate-900 mb-1">
-        {label}{" "}
-        <span className="font-mono font-semibold text-amber-700">{bonusLabel}</span>
+      <label className="block text-[11px] font-mono font-bold text-slate-600 mb-1">
+        MAHASISWA
       </label>
       <div className="relative">
         <input
@@ -82,7 +110,7 @@ function RankField({
           }}
           onFocus={() => setShowList(true)}
           onBlur={() => setTimeout(() => setShowList(false), 150)}
-          className={`w-full bg-slate-50 border rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:bg-white font-mono ${
+          className={`w-full bg-white border rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:bg-white font-mono ${
             duplicate
               ? "border-rose-400 focus:border-rose-500"
               : "border-slate-300 focus:border-[#8a0b26]"
@@ -141,35 +169,65 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
   asprakName,
   onSaved,
 }) => {
-  const [rank1, setRank1] = useState("");
-  const [rank2, setRank2] = useState("");
-  const [rank3, setRank3] = useState("");
+  const [entries, setEntries] = useState<EditableEntry[]>(() =>
+    entriesFromRecord(null)
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
     if (isOpen) {
-      setRank1(existingRecord?.rank1Nim || "");
-      setRank2(existingRecord?.rank2Nim || "");
-      setRank3(existingRecord?.rank3Nim || "");
+      setEntries(entriesFromRecord(existingRecord));
       setErrorMsg("");
     }
   }, [isOpen, existingRecord]);
 
   if (!isOpen || !assignment) return null;
 
+  const updateEntry = (index: number, patch: Partial<EditableEntry>) => {
+    setEntries((prev) =>
+      prev.map((entry, i) => {
+        if (i !== index) return entry;
+        const next = { ...entry, ...patch };
+        if (next.behavior === "free_laprak") next.points = 0;
+        if (
+          patch.behavior === "points" &&
+          next.behavior === "points" &&
+          (!next.points || next.points < 1)
+        ) {
+          next.points = 10;
+        }
+        return next;
+      })
+    );
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
-    const filled = [rank1.trim(), rank2.trim(), rank3.trim()].filter(Boolean);
+    const filled = entries
+      .map((entry) => ({ ...entry, nim: entry.nim.trim() }))
+      .filter((entry) => entry.nim);
+
     if (filled.length === 0) {
-      setErrorMsg("Minimal satu peringkat (1-3) wajib diisi.");
+      setErrorMsg("Minimal satu peringkat wajib diisi.");
       return;
     }
-    if (new Set(filled).size !== filled.length) {
+    if (new Set(filled.map((entry) => entry.nim)).size !== filled.length) {
       setErrorMsg("Satu mahasiswa tidak boleh memegang dua peringkat.");
       return;
     }
+    for (let i = 0; i < filled.length; i += 1) {
+      const entry = filled[i];
+      if (entry.behavior === "points") {
+        const points = Number(entry.points);
+        if (!Number.isInteger(points) || points < 1 || points > 100) {
+          setErrorMsg(`Poin peringkat ${i + 1} harus bilangan bulat 1-100.`);
+          return;
+        }
+      }
+    }
+
     setIsSaving(true);
     try {
       const res = await fetch("/api/quiz-bonus", {
@@ -178,9 +236,11 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
         body: JSON.stringify({
           assignmentId: assignment.id,
           studentClass,
-          rank1Nim: rank1.trim(),
-          rank2Nim: rank2.trim(),
-          rank3Nim: rank3.trim(),
+          entries: filled.map((entry) => ({
+            nim: entry.nim,
+            behavior: entry.behavior,
+            points: entry.behavior === "points" ? Number(entry.points) : 0,
+          })),
           asprakName: asprakName || "Pengajar",
         }),
       });
@@ -200,7 +260,7 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
@@ -224,34 +284,109 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
 
         <form onSubmit={handleSave} className="p-5 space-y-4">
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900 leading-relaxed">
-            Rank 1 = bebas laprak (otomatis 100, boleh kosong). Rank 2 = +10, Rank 3 = +5 dari
-            nilai akhir (maks 100). Bonus langsung tervalidasi resmi untuk week ini.
+            Atur jumlah peringkat sesuka hati. Tiap peringkat bisa <strong>Bebas Laprak</strong>{" "}
+            (nilai otomatis 100, tidak wajib unggah) atau <strong>+ Poin</strong> dari nilai akhir
+            (maks 100). Bonus langsung tervalidasi resmi untuk week ini.
           </div>
 
-          <RankField
-            label="Peringkat 1"
-            bonusLabel="(Bebas Laprak, 100)"
-            value={rank1}
-            onChange={setRank1}
-            students={students}
-            otherValues={[rank2, rank3]}
-          />
-          <RankField
-            label="Peringkat 2"
-            bonusLabel="(+10)"
-            value={rank2}
-            onChange={setRank2}
-            students={students}
-            otherValues={[rank1, rank3]}
-          />
-          <RankField
-            label="Peringkat 3"
-            bonusLabel="(+5)"
-            value={rank3}
-            onChange={setRank3}
-            students={students}
-            otherValues={[rank1, rank2]}
-          />
+          <div className="space-y-3">
+            {entries.map((entry, index) => {
+              const otherValues = entries
+                .filter((_, i) => i !== index)
+                .map((e) => e.nim)
+                .filter(Boolean);
+              return (
+                <div
+                  key={index}
+                  className="border border-slate-200 rounded-2xl p-3.5 space-y-3 bg-slate-50/60"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-1 rounded-lg bg-amber-100 text-amber-800 font-mono text-[10px] font-bold">
+                        #{index + 1}
+                      </span>
+                      <span className="text-xs font-bold text-slate-800">
+                        Peringkat {index + 1}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={entry.behavior}
+                        onChange={(e) =>
+                          updateEntry(index, {
+                            behavior: e.target.value as QuizBonusBehavior,
+                          })
+                        }
+                        className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 outline-none focus:border-[#8a0b26] cursor-pointer"
+                      >
+                        <option value="free_laprak">Bebas Laprak</option>
+                        <option value="points">+ Poin</option>
+                      </select>
+                      {entry.behavior === "points" && (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            step={1}
+                            value={entry.points || ""}
+                            onChange={(e) =>
+                              updateEntry(index, { points: Number(e.target.value) })
+                            }
+                            className="w-16 bg-white border border-slate-300 rounded-xl px-2 py-1.5 text-xs font-mono text-center outline-none focus:border-[#8a0b26]"
+                          />
+                          <span className="text-[11px] font-mono text-slate-500">poin</span>
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEntries((prev) => prev.filter((_, i) => i !== index))
+                        }
+                        disabled={entries.length <= 1}
+                        title="Hapus peringkat"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                      >
+                        <Trash size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {entry.behavior === "free_laprak" ? (
+                    <p className="text-[10px] text-emerald-700">
+                      Nilai otomatis 100 dan tervalidasi tanpa perlu unggah laporan.
+                    </p>
+                  ) : (
+                    <p className="text-[10px] text-blue-700">
+                      Ditambahkan ke nilai akhir mahasiswa, maksimal 100.
+                    </p>
+                  )}
+
+                  <RankField
+                    value={entry.nim}
+                    onChange={(nim) => updateEntry(index, { nim })}
+                    students={students}
+                    otherValues={otherValues}
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              setEntries((prev) => [
+                ...prev,
+                { nim: "", behavior: "points", points: 10 },
+              ])
+            }
+            disabled={entries.length >= MAX_ENTRIES}
+            className="w-full py-2.5 rounded-xl border border-dashed border-slate-300 hover:border-[#8a0b26] hover:bg-[#fdf2f4] text-slate-700 hover:text-[#8a0b26] text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
+          >
+            <Plus size={15} weight="bold" />
+            <span>Tambah Peringkat</span>
+          </button>
 
           {errorMsg && (
             <p className="text-[11px] text-rose-600 font-semibold bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">

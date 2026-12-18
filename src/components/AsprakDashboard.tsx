@@ -609,8 +609,8 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                               >
                                 <Trophy size={11} weight="fill" />
                                 <span>
-                                  {sub.quizRank === 1
-                                    ? "Quiz #1 Bebas Laprak"
+                                  {Number(sub.quizBonus) === 0
+                                    ? `Quiz #${sub.quizRank} Bebas Laprak`
                                     : `Quiz #${sub.quizRank} +${sub.quizBonus}`}
                                 </span>
                               </span>
@@ -660,7 +660,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             {sub.fileName.toLowerCase().endsWith(".zip") ? <FileArchive size={15} className="text-amber-700 shrink-0" weight="fill" /> : <FilePdf size={15} className="text-rose-600 shrink-0" weight="fill" />}
                             <span className="truncate">{sub.fileName}</span>
                           </a>
-                        ) : sub?.quizRank === 1 ? (
+                        ) : sub?.quizRank && Number(sub?.quizBonus) === 0 ? (
                           <span className="text-[11px] font-mono text-amber-700 font-semibold">
                             Bebas Laprak
                           </span>

@@ -158,29 +158,50 @@ export function getInformatikaClassification(score) {
   };
 }
 
+export const QUIZ_BONUS_BEHAVIORS = new Set(["free_laprak", "points"]);
+export const MAX_QUIZ_BONUS_ENTRIES = 50;
+
 /**
- * Quiz bonus: rank 1 = 100 (bebas laprak), rank 2 = +10, rank 3 = +5.
- * Dihitung dari nilai akhir, mentok 100. Rank lain = no-op.
+ * Normalisasi record bonus quiz menjadi daftar peringkat berurutan.
  */
-export function applyQuizBonus(finalScore, rank) {
+export function normalizeQuizBonusEntries(record) {
+  const raw = Array.isArray(record?.entries) ? record.entries : [];
+  return raw
+    .map((entry) => ({
+      nim: String(entry?.nim || "").trim(),
+      behavior: entry?.behavior === "free_laprak" ? "free_laprak" : "points",
+      points:
+        entry?.behavior === "free_laprak"
+          ? 0
+          : Math.max(0, Number(entry?.points) || 0),
+    }))
+    .filter((entry) => entry.nim)
+    .map((entry, index) => ({ ...entry, rank: index + 1 }));
+}
+
+/**
+ * Terapkan reward bonus quiz ke nilai akhir.
+ * Free laprak = 100; +poin dihitung dari nilai akhir, mentok 100.
+ */
+export function applyQuizBonus(finalScore, reward) {
   const base = Number(finalScore) || 0;
-  if (rank === 1 || rank === "1") return { score: 100, bonus: 0 };
-  if (rank === 2 || rank === "2") return { score: Math.min(100, base + 10), bonus: 10 };
-  if (rank === 3 || rank === "3") return { score: Math.min(100, base + 5), bonus: 5 };
+  if (reward?.behavior === "free_laprak") return { score: 100, bonus: 0 };
+  if (reward?.behavior === "points") {
+    const points = Number(reward.points);
+    if (Number.isFinite(points) && points > 0) {
+      return { score: Math.min(100, base + points), bonus: points };
+    }
+  }
   return { score: base, bonus: 0 };
 }
 
 /**
- * Validasi input bonus quiz manual (3 NIM per week per kelas).
- * NIM boleh dikosongkan sebagian, tapi tidak boleh duplikat dan
- * harus milik kelas yang sama.
+ * Terapkan ulang bonus quiz ke submission; entri kosong boleh dilewati,
+ * tapi NIM tidak boleh duplikat dan harus milik kelas yang sama.
  */
-export function reconcileQuizBonusSubmissions(submissions, assignmentId, studentClass, ranks, record, students = [], now = new Date().toISOString()) {
-  const ranked = new Map(
-    [[ranks?.rank1Nim, 1], [ranks?.rank2Nim, 2], [ranks?.rank3Nim, 3]]
-      .filter(([nim]) => String(nim || "").trim())
-      .map(([nim, rank]) => [String(nim).trim(), rank])
-  );
+export function reconcileQuizBonusSubmissions(submissions, assignmentId, studentClass, record, students = [], now = new Date().toISOString()) {
+  const entries = normalizeQuizBonusEntries(record);
+  const ranked = new Map(entries.map((entry) => [entry.nim, entry]));
   const rows = [];
   const handled = new Set();
   for (const source of submissions || []) {
@@ -191,7 +212,8 @@ export function reconcileQuizBonusSubmissions(submissions, assignmentId, student
     const nim = String(source.studentNim || "").trim();
     const oldRank = Number(source.quizRank) || 0;
     const auto = Boolean(source.quizAutoSubmission);
-    const nextRank = ranked.get(nim) || 0;
+    const reward = ranked.get(nim) || null;
+    const nextRank = reward?.rank || 0;
     if (!oldRank && !auto && !nextRank) {
       rows.push(source);
       continue;
@@ -216,16 +238,17 @@ export function reconcileQuizBonusSubmissions(submissions, assignmentId, student
       rows.push(restored);
       continue;
     }
-    const result = applyQuizBonus(baseScore, nextRank);
+    const result = applyQuizBonus(baseScore, reward);
+    const freeLaprak = reward.behavior === "free_laprak";
     rows.push({
       ...restored,
       finalScore: result.score,
       isValidated: true,
       status: "VALIDATED",
       gradedAt: now,
-      gradedBy: `${record?.createdBy || "Pengajar"} (Quiz Rank ${nextRank}${nextRank === 1 ? " - Bebas Laprak" : ` +${result.bonus}`})`,
-      feedback: nextRank === 1
-        ? "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100."
+      gradedBy: `${record?.createdBy || "Pengajar"} (Quiz Rank ${nextRank}${freeLaprak ? " - Bebas Laprak" : ` +${result.bonus}`})`,
+      feedback: freeLaprak
+        ? `Peringkat ${nextRank} Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.`
         : `Peringkat ${nextRank} Quizizz mingguan: bonus +${result.bonus} dari nilai akhir (maks 100).`,
       quizRank: nextRank,
       quizBonus: result.bonus,
@@ -241,15 +264,16 @@ export function reconcileQuizBonusSubmissions(submissions, assignmentId, student
     });
   }
 
-  // Rank 1 dapat bebas laporan tanpa upload. Simpan record khusus yang bisa dicabut saat reassign.
-  const rank1Nim = [...ranked].find(([, rank]) => rank === 1)?.[0];
-  if (rank1Nim && !handled.has(rank1Nim)) {
-    const student = (students || []).find((s) => String(s.nim).trim() === rank1Nim);
-    if (student) rows.push({
-      id: `quiz-${assignmentId}-${studentClass}-${rank1Nim}`,
+  // Setiap peringkat ber-behavior bebas laprak berhak dapat record otomatis tanpa upload.
+  for (const reward of entries) {
+    if (reward.behavior !== "free_laprak" || handled.has(reward.nim)) continue;
+    const student = (students || []).find((s) => String(s.nim).trim() === reward.nim);
+    if (!student) continue;
+    rows.push({
+      id: `quiz-${assignmentId}-${studentClass}-${reward.nim}`,
       assignmentId,
       studentClass,
-      studentNim: rank1Nim,
+      studentNim: reward.nim,
       studentName: student.name,
       prodi: record?.prodi,
       submittedAt: now,
@@ -265,14 +289,14 @@ export function reconcileQuizBonusSubmissions(submissions, assignmentId, student
       isValidated: true,
       status: "VALIDATED",
       gradedAt: now,
-      gradedBy: `${record?.createdBy || "Pengajar"} (Quiz Rank 1 - Bebas Laprak)`,
-      feedback: "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.",
+      gradedBy: `${record?.createdBy || "Pengajar"} (Quiz Rank ${reward.rank} - Bebas Laprak)`,
+      feedback: `Peringkat ${reward.rank} Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.`,
       isAiIndicated: false,
       aiIndicatedReason: "",
       extractedSnippet: "",
       isResubmission: false,
       resubmissionCount: 0,
-      quizRank: 1,
+      quizRank: reward.rank,
       quizBonus: 0,
       quizBonusBy: record?.createdBy || "Pengajar",
       quizBonusAt: now,
@@ -292,11 +316,36 @@ export function validateQuizBonusInput(input, students) {
   if (!assignmentId) return { ok: false, message: "Tugas pekanan wajib dipilih." };
   if (!studentClass) return { ok: false, message: "Kelas wajib dipilih." };
 
-  const nims = [input?.rank1Nim, input?.rank2Nim, input?.rank3Nim]
-    .map((n) => String(n || "").trim())
-    .filter(Boolean);
-  if (nims.length === 0) return { ok: false, message: "Minimal satu peringkat (1-3) wajib diisi." };
+  const rawEntries = Array.isArray(input?.entries) ? input.entries : [];
+  if (rawEntries.length > MAX_QUIZ_BONUS_ENTRIES) {
+    return { ok: false, message: `Maksimal ${MAX_QUIZ_BONUS_ENTRIES} peringkat bonus quiz.` };
+  }
 
+  const entries = [];
+  for (const raw of rawEntries) {
+    const nim = String(raw?.nim || "").trim();
+    if (!nim) continue;
+    const behavior = String(raw?.behavior || "").trim();
+    if (!QUIZ_BONUS_BEHAVIORS.has(behavior)) {
+      return { ok: false, message: `Behavior peringkat ${entries.length + 1} tidak valid.` };
+    }
+    let points = 0;
+    if (behavior === "points") {
+      const value = Number(raw?.points);
+      if (!Number.isInteger(value) || value < 1 || value > 100) {
+        return {
+          ok: false,
+          message: `Poin peringkat ${entries.length + 1} harus bilangan bulat 1-100.`,
+        };
+      }
+      points = value;
+    }
+    entries.push({ nim, behavior, points });
+  }
+
+  if (entries.length === 0) return { ok: false, message: "Minimal satu peringkat wajib diisi." };
+
+  const nims = entries.map((entry) => entry.nim);
   if (new Set(nims).size !== nims.length) {
     return { ok: false, message: "Satu mahasiswa tidak boleh memegang dua peringkat." };
   }
@@ -309,7 +358,7 @@ export function validateQuizBonusInput(input, students) {
     }
   }
 
-  return { ok: true };
+  return { ok: true, entries };
 }
 
 /**

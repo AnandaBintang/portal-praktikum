@@ -457,16 +457,33 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.strictEqual(getInformatikaClassification(0).isRemidi, true);
 }
 
-// Test 14: Quiz bonus (rank 1 = 100, rank 2 = +10, rank 3 = +5, cap 100)
+// Test 14: Quiz bonus reward behavior
 {
-  assert.deepStrictEqual(applyQuizBonus(85, 1), { score: 100, bonus: 0 });
-  assert.deepStrictEqual(applyQuizBonus(0, 1), { score: 100, bonus: 0 });
-  assert.deepStrictEqual(applyQuizBonus(85, 2), { score: 95, bonus: 10 });
-  assert.deepStrictEqual(applyQuizBonus(95, 2), { score: 100, bonus: 10 });
-  assert.deepStrictEqual(applyQuizBonus(90, 3), { score: 95, bonus: 5 });
-  assert.deepStrictEqual(applyQuizBonus(98, 3), { score: 100, bonus: 5 });
+  assert.deepStrictEqual(
+    applyQuizBonus(85, { behavior: "free_laprak", points: 0, rank: 1 }),
+    { score: 100, bonus: 0 }
+  );
+  assert.deepStrictEqual(
+    applyQuizBonus(0, { behavior: "free_laprak", points: 0, rank: 4 }),
+    { score: 100, bonus: 0 }
+  );
+  assert.deepStrictEqual(
+    applyQuizBonus(85, { behavior: "points", points: 10, rank: 2 }),
+    { score: 95, bonus: 10 }
+  );
+  assert.deepStrictEqual(
+    applyQuizBonus(95, { behavior: "points", points: 10, rank: 3 }),
+    { score: 100, bonus: 10 }
+  );
+  assert.deepStrictEqual(
+    applyQuizBonus(72, { behavior: "points", points: 15, rank: 1 }),
+    { score: 87, bonus: 15 }
+  );
+  assert.deepStrictEqual(
+    applyQuizBonus(80, { behavior: "points", points: 0, rank: 3 }),
+    { score: 80, bonus: 0 }
+  );
   assert.deepStrictEqual(applyQuizBonus(80, null), { score: 80, bonus: 0 });
-  assert.deepStrictEqual(applyQuizBonus(undefined, 2), { score: 10, bonus: 10 });
 }
 
 // Rank assignment changes remove stale effects, then apply the current ranking only.
@@ -476,13 +493,53 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
     { id: "uploaded-b", assignmentId: "week-1", studentClass: "05-01", studentNim: "B", rawScore: 60, draftScore: 60, finalScore: 60, isValidated: false, status: "PENDING_REVIEW" },
     { id: "rank1-c", assignmentId: "week-1", studentClass: "05-01", studentNim: "C", rawScore: 100, draftScore: 100, finalScore: 100, isValidated: true, status: "VALIDATED", quizRank: 1, quizBonus: 0, quizBonusBy: "Tutor", quizAutoSubmission: true, feedback: "Peringkat 1 Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100." },
   ];
-  const updated = reconcileQuizBonusSubmissions(rows, "week-1", "05-01", { rank1Nim: "B", rank2Nim: "", rank3Nim: "" }, { id: "qb-1", createdBy: "Tutor" }, [{ nim: "C", name: "Cora", class: "05-01" }], "2026-01-01T00:00:00.000Z");
+  const updated = reconcileQuizBonusSubmissions(
+    rows,
+    "week-1",
+    "05-01",
+    { id: "qb-1", createdBy: "Tutor", entries: [{ nim: "B", behavior: "free_laprak", points: 0 }] },
+    [{ nim: "C", name: "Cora", class: "05-01" }],
+    "2026-01-01T00:00:00.000Z"
+  );
   assert.strictEqual(updated.find((s) => s.studentNim === "A").quizRank, undefined, "Previous rank holder must lose stale quiz status");
   assert.strictEqual(updated.find((s) => s.studentNim === "A").finalScore, 70, "Previous rank holder's final score returns to pre-bonus base");
   assert.strictEqual(updated.find((s) => s.studentNim === "B").quizRank, 1, "New rank holder receives current rank");
   assert.strictEqual(updated.find((s) => s.studentNim === "B").finalScore, 100);
   assert.strictEqual(updated.some((s) => s.studentNim === "C"), false, "Old auto-generated rank-one attendance row is removed");
   assert.strictEqual(updated.find((s) => s.studentNim === "A").isValidated, true, "Original validation state is restored");
+
+  // Custom top-N: poin di peringkat 1, bebas laprak di peringkat 2 (auto submission).
+  const customRows = [
+    { id: "sub-a", assignmentId: "week-2", studentClass: "05-01", studentNim: "A", rawScore: 75, draftScore: 75, finalScore: 75, isValidated: false, status: "PENDING_REVIEW" },
+  ];
+  const customRecord = {
+    id: "qb-2",
+    createdBy: "Tutor",
+    entries: [
+      { nim: "A", behavior: "points", points: 15 },
+      { nim: "B", behavior: "free_laprak", points: 0 },
+    ],
+  };
+  const customUpdated = reconcileQuizBonusSubmissions(
+    customRows,
+    "week-2",
+    "05-01",
+    customRecord,
+    [
+      { nim: "A", name: "Ani", class: "05-01" },
+      { nim: "B", name: "Budi", class: "05-01" },
+    ],
+    "2026-01-02T00:00:00.000Z"
+  );
+  const customA = customUpdated.find((s) => s.studentNim === "A");
+  const customB = customUpdated.find((s) => s.studentNim === "B");
+  assert.strictEqual(customA.quizRank, 1);
+  assert.strictEqual(customA.quizBonus, 15);
+  assert.strictEqual(customA.finalScore, 90);
+  assert.strictEqual(customB.quizRank, 2);
+  assert.strictEqual(customB.quizBonus, 0);
+  assert.strictEqual(customB.finalScore, 100);
+  assert.strictEqual(customB.quizAutoSubmission, true);
 }
 
 // Test 15: Quiz bonus input validation
@@ -495,24 +552,53 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   const base = {
     assignmentId: "week-04",
     studentClass: "IF-50-REG-04",
-    rank1Nim: "108072600030",
-    rank2Nim: "108072600014",
-    rank3Nim: "108072600010",
+    entries: [
+      { nim: "108072600030", behavior: "points", points: 15 },
+      { nim: "108072600014", behavior: "free_laprak", points: 0 },
+      { nim: "108072600010", behavior: "points", points: 7 },
+    ],
   };
-  assert.deepStrictEqual(validateQuizBonusInput(base, students), { ok: true });
+  const checked = validateQuizBonusInput(base, students);
+  assert.strictEqual(checked.ok, true);
+  assert.deepStrictEqual(checked.entries, base.entries);
 
-  const dup = { ...base, rank3Nim: "108072600030" };
+  const dup = {
+    ...base,
+    entries: [...base.entries, { nim: "108072600030", behavior: "points", points: 5 }],
+  };
   assert.strictEqual(validateQuizBonusInput(dup, students).ok, false);
 
-  const outsider = { ...base, rank2Nim: "999999999999" };
+  const outsider = {
+    ...base,
+    entries: [{ nim: "999999999999", behavior: "points", points: 5 }],
+  };
   assert.strictEqual(validateQuizBonusInput(outsider, students).ok, false);
 
-  const empty = { assignmentId: "", studentClass: "", rank1Nim: "", rank2Nim: "", rank3Nim: "" };
+  const empty = { assignmentId: "", studentClass: "", entries: [] };
   assert.strictEqual(validateQuizBonusInput(empty, students).ok, false);
 
-  // Rank boleh dikosongkan sebagian
-  const partial = { ...base, rank3Nim: "" };
-  assert.deepStrictEqual(validateQuizBonusInput(partial, students), { ok: true });
+  // Baris kosong diabaikan, minimal satu peringkat terisi.
+  const partial = { ...base, entries: base.entries.slice(0, 2) };
+  const partialChecked = validateQuizBonusInput(partial, students);
+  assert.strictEqual(partialChecked.ok, true);
+  assert.strictEqual(partialChecked.entries.length, 2);
+
+  assert.strictEqual(
+    validateQuizBonusInput({
+      assignmentId: "week-04",
+      studentClass: "IF-50-REG-04",
+      entries: [{ nim: "108072600030", behavior: "points", points: 0 }],
+    }, students).ok,
+    false
+  );
+  assert.strictEqual(
+    validateQuizBonusInput({
+      assignmentId: "week-04",
+      studentClass: "IF-50-REG-04",
+      entries: [{ nim: "108072600030", behavior: "unknown", points: 5 }],
+    }, students).ok,
+    false
+  );
 }
 
 // Test 16: Group members validation (min 2 orang, sekelas, tugas grup)

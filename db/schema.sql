@@ -101,15 +101,26 @@ CREATE TABLE IF NOT EXISTS quiz_bonus (
   week INT NOT NULL DEFAULT 1,
   student_class VARCHAR(32) NOT NULL,
   prodi VARCHAR(32) NOT NULL DEFAULT 'informatika',
-  rank1_nim VARCHAR(32) NOT NULL DEFAULT '',
-  rank2_nim VARCHAR(32) NOT NULL DEFAULT '',
-  rank3_nim VARCHAR(32) NOT NULL DEFAULT '',
   created_by VARCHAR(255) NOT NULL DEFAULT '',
   created_at DATETIME NULL,
   updated_at DATETIME NULL,
   UNIQUE KEY uq_quiz_asg_class (assignment_id, student_class),
   CONSTRAINT fk_quiz_asg FOREIGN KEY (assignment_id)
     REFERENCES assignments (id) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quiz_bonus_entries (
+  id VARCHAR(80) PRIMARY KEY,
+  quiz_bonus_id VARCHAR(64) NOT NULL,
+  rank_no INT NOT NULL,
+  student_nim VARCHAR(32) NOT NULL,
+  behavior VARCHAR(16) NOT NULL,
+  points TINYINT UNSIGNED NULL,
+  UNIQUE KEY uq_quiz_entry_rank (quiz_bonus_id, rank_no),
+  UNIQUE KEY uq_quiz_entry_student (quiz_bonus_id, student_nim),
+  INDEX idx_quiz_entry_student (student_nim),
+  CONSTRAINT fk_quiz_entry_bonus FOREIGN KEY (quiz_bonus_id)
+    REFERENCES quiz_bonus (id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS onsite_assessments (
