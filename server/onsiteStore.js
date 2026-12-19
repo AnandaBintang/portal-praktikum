@@ -99,6 +99,7 @@ function mapAnswer(row) {
     expectedOutput: row.expected_output ?? null,
     actualOutput: row.actual_output ?? null,
     outputStatus: row.output_status ?? null,
+    autoGradeNote: row.auto_grade_note ?? null,
     codeScore: numOrNull(row.code_score),
     explanationScore: numOrNull(row.explanation_score),
     feedback: row.feedback ?? "",
@@ -493,17 +494,20 @@ export async function resetAttempt(attemptId, questions, now) {
   }
 }
 
-export async function saveAnswerOutputGrade(answerId, grade) {
+export async function saveAnswerOutputGrade(answerId, grade, { replaceCodeScore = false } = {}) {
   await getPool().execute(
     `UPDATE onsite_answers
-     SET expected_input=?, expected_output=?, actual_output=?, output_status=?,
-         code_score=COALESCE(code_score, ?)
+     SET expected_input=?, expected_output=?, actual_output=?, output_status=?, auto_grade_note=?,
+         code_score=CASE WHEN ? THEN ? ELSE COALESCE(code_score, ?) END
      WHERE id=?`,
     [
       grade.expectedInput ?? null,
       grade.expectedOutput ?? null,
       grade.actualOutput ?? null,
       grade.outputStatus ?? null,
+      grade.autoGradeNote ?? null,
+      replaceCodeScore ? 1 : 0,
+      grade.codeScore ?? null,
       grade.codeScore ?? null,
       answerId,
     ]

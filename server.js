@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import compression from "compression";
+import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
@@ -16,6 +17,7 @@ import { mirrorToMysql } from "./server/mysqlMirror.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions, loadUsers } from "./server/mysqlRead.js";
 import { buildStudentCheck } from "./server/studentCheck.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
+import { attachOnsiteTerminal } from "./server/onsiteTerminal.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1137,6 +1139,8 @@ if (fs.existsSync(DIST_DIR)) {
 }
 
 // Start Server
-app.listen(PORT, "0.0.0.0", () => {
+const server = http.createServer(app);
+attachOnsiteTerminal(server);
+server.listen(PORT, "0.0.0.0", () => {
   console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
 });

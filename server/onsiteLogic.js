@@ -619,20 +619,21 @@ export function analyzeExplanationStyle(text) {
   };
 }
 
-export function normalizeProgramOutput(value) {
-  return String(value ?? "")
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n")
-    .replace(/\n+$/g, "");
+export function needsAnswerAutoGrade(answer) {
+  if (!answer) return false;
+  if (!answer.outputStatus) return true;
+  if (!String(answer.autoGradeNote || "").trim()) return true;
+  return (
+    answer.outputStatus === "MISMATCH" &&
+    !String(answer.expectedOutput || "").trim()
+  );
 }
 
 /**
- * Parse respons LLM 9router yang mengekstrak input & output yang diharapkan
- * dari deskripsi soal.
+ * Parse respons LLM 9router yang menilai kesesuaian kode dengan deskripsi soal.
+ * MATCH = 100; MISMATCH = 0; UNSUPPORTED = null.
  */
-export function parseExpectedIoResponse(content) {
+export function parseAutoGradeReviewResponse(content) {
   const text = String(content || "");
   const match = text.match(/\{[\s\S]*\}/);
   if (!match) return null;
@@ -643,36 +644,12 @@ export function parseExpectedIoResponse(content) {
     return null;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const hasInput = "expected_input" in parsed || "expectedInput" in parsed;
-  const hasOutput = "expected_output" in parsed || "expectedOutput" in parsed;
-  if (!hasInput && !hasOutput) return null;
-  const clip = (value) => {
-    if (value === null || value === undefined) return "";
-    return String(value).slice(0, MAX_OUTPUT_TEXT_LENGTH);
-  };
+  const verdict = String(parsed.verdict ?? parsed.status ?? "").trim().toUpperCase();
+  if (!["MATCH", "MISMATCH", "UNSUPPORTED"].includes(verdict)) return null;
+  const reason = String(parsed.reason ?? parsed.alasan ?? "").trim().slice(0, MAX_OUTPUT_TEXT_LENGTH);
   return {
-    expectedInput: clip(parsed.expected_input ?? parsed.expectedInput),
-    expectedOutput: clip(parsed.expected_output ?? parsed.expectedOutput),
+    outputStatus: verdict,
+    codeScore: verdict === "MATCH" ? 100 : verdict === "MISMATCH" ? 0 : null,
+    reason,
   };
-}
-
-/**
- * Tentukan status output dan skor kode dari hasil eksekusi Go asli.
- * MATCH = 100; MISMATCH/ERROR/TIMEOUT = 0.
- */
-export function evaluateExecutionOutput({
-  expectedOutput = "",
-  actualOutput = "",
-  exitCode = 0,
-  timedOut = false,
-  outputLimitExceeded = false,
-  memoryExceeded = false,
-} = {}) {
-  if (timedOut) return { outputStatus: "TIMEOUT", codeScore: 0 };
-  if (outputLimitExceeded || memoryExceeded || exitCode !== 0) {
-    return { outputStatus: "ERROR", codeScore: 0 };
-  }
-  const match =
-    normalizeProgramOutput(expectedOutput) === normalizeProgramOutput(actualOutput);
-  return { outputStatus: match ? "MATCH" : "MISMATCH", codeScore: match ? 100 : 0 };
 }
