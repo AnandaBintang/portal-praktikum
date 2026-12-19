@@ -18,7 +18,7 @@ const __dirname = path.dirname(__filename);
 // penilaian laporan median 1.025 token, p90 2.355 token, maksimum 2.703 token.
 // Batas 4.000 memberi ruang atas variasi antar pemanggilan, karena laporan yang
 // sama dapat memakai 539 sampai 2.355 token output pada percobaan berbeda.
-const AI_MODEL = process.env.NINE_ROUTER_MODEL || "cmc/deepseek/deepseek-v4.1-flash";
+const AI_MODEL = process.env.NINE_ROUTER_MODEL || "auto-grading";
 const AI_GRADING_MAX_TOKENS = Number(process.env.NINE_ROUTER_MAX_TOKENS || 4000);
 const AI_GRADING_TIMEOUT_MS = 60000;
 
