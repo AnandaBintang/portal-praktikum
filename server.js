@@ -16,6 +16,7 @@ import {
 import { mirrorToMysql } from "./server/mysqlMirror.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions, loadUsers } from "./server/mysqlRead.js";
 import { buildStudentCheck } from "./server/studentCheck.js";
+import * as onsiteStore from "./server/onsiteStore.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
 import { attachOnsiteTerminal } from "./server/onsiteTerminal.js";
 
@@ -581,10 +582,32 @@ app.get("/api/check", async (req, res) => {
   if (!/^\d{6,20}$/.test(nim)) {
     return res.status(400).json({ success: false, message: "NIM harus berupa 6 sampai 20 angka." });
   }
+  const [students, assignments, submissions] = await Promise.all([
+    loadStudentsForRead(),
+    loadAssignmentsForRead(),
+    loadSubmissionsForRead(),
+  ]);
+  let onsiteAssessments = [];
+  let onsiteAttempts = [];
+  let onsiteAnswers = [];
+  try {
+    [onsiteAssessments, onsiteAttempts] = await Promise.all([
+      onsiteStore.listAssessments(),
+      onsiteStore.listAttemptsByStudent(nim),
+    ]);
+    onsiteAnswers = await onsiteStore.listAnswersByAttemptIds(
+      onsiteAttempts.map((attempt) => attempt.id)
+    );
+  } catch (err) {
+    console.warn("[check] gagal memuat hasil asesmen onsite:", err.message);
+  }
   const result = buildStudentCheck({
-    students: await loadStudentsForRead(),
-    assignments: await loadAssignmentsForRead(),
-    submissions: await loadSubmissionsForRead(),
+    students,
+    assignments,
+    submissions,
+    onsiteAssessments,
+    onsiteAttempts,
+    onsiteAnswers,
     nim,
   });
   if (!result.found) {

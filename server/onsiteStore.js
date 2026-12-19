@@ -423,6 +423,24 @@ export async function listAttemptsByAssessment(assessmentId) {
   return rows.map(mapAttempt);
 }
 
+export async function listAttemptsByStudent(studentNim) {
+  const [rows] = await getPool().query(
+    "SELECT * FROM onsite_attempts WHERE student_nim = ? ORDER BY COALESCE(submitted_at, started_at) DESC, id DESC",
+    [studentNim]
+  );
+  return rows.map(mapAttempt);
+}
+
+export async function listAnswersByAttemptIds(attemptIds) {
+  if (!Array.isArray(attemptIds) || attemptIds.length === 0) return [];
+  const placeholders = attemptIds.map(() => "?").join(",");
+  const [rows] = await getPool().query(
+    `SELECT * FROM onsite_answers WHERE attempt_id IN (${placeholders}) ORDER BY attempt_id, question_id`,
+    attemptIds
+  );
+  return rows.map(mapAnswer);
+}
+
 export async function listAnswersByAttempt(attemptId) {
   const [rows] = await getPool().query(
     "SELECT * FROM onsite_answers WHERE attempt_id = ? ORDER BY question_id",

@@ -44,11 +44,111 @@ function daysLate(deadline, now) {
   return diff <= 0 ? 0 : Math.floor(diff / 86400000);
 }
 
+function buildOnsiteCheck({ student, prodi, wanted, assessments, attempts, answers }) {
+  const relevant = filterAssignmentsForStudent(assessments || [], prodi, student.class).filter(
+    (assessment) => assessment && assessment.id && assessment.status !== "DRAFT"
+  );
+  const attemptByAssessment = new Map();
+  for (const attempt of attempts || []) {
+    if (String(attempt?.studentNim || "").trim() === wanted) {
+      attemptByAssessment.set(attempt.assessmentId, attempt);
+    }
+  }
+  const answersByAttempt = new Map();
+  for (const answer of answers || []) {
+    if (!answersByAttempt.has(answer.attemptId)) answersByAttempt.set(answer.attemptId, []);
+    answersByAttempt.get(answer.attemptId).push(answer);
+  }
+
+  const items = relevant.map((assessment) => {
+    const attempt = attemptByAssessment.get(assessment.id) || null;
+    const validated =
+      Boolean(attempt) &&
+      attempt.status === "VALIDATED" &&
+      attempt.finalScore !== null &&
+      attempt.finalScore !== undefined;
+    let status = "not_started";
+    if (attempt) {
+      if (validated) status = "validated";
+      else if (attempt.status === "IN_PROGRESS") status = "in_progress";
+      else status = "pending";
+    }
+
+    const questionById = new Map(
+      (Array.isArray(assessment.questions) ? assessment.questions : []).map((q) => [q.id, q])
+    );
+    const questionResults = validated
+      ? (answersByAttempt.get(attempt.id) || [])
+          .map((answer) => {
+            const question = questionById.get(answer.questionId);
+            return {
+              questionId: answer.questionId,
+              position: question ? Number(question.position) : 0,
+              points: question ? Number(question.points ?? 0) : null,
+              codeScore: answer.codeScore ?? null,
+              explanationScore: answer.explanationScore ?? null,
+              feedback: String(answer.feedback || ""),
+            };
+          })
+          .sort((a, b) => {
+            const positionA = a.position || Number.MAX_SAFE_INTEGER;
+            const positionB = b.position || Number.MAX_SAFE_INTEGER;
+            return positionA - positionB || String(a.questionId).localeCompare(String(b.questionId));
+          })
+      : [];
+
+    return {
+      assessmentId: assessment.id,
+      title: assessment.title || assessment.id,
+      mode: assessment.mode === "takehome" ? "takehome" : "onsite",
+      durationMinutes: Number(assessment.durationMinutes) || 0,
+      deadline: assessment.endsAt || null,
+      startedAt: attempt?.startedAt || null,
+      submittedAt: attempt?.submittedAt || null,
+      validatedAt: validated ? attempt.validatedAt || null : null,
+      status,
+      score: validated ? Number(attempt.finalScore) : null,
+      questionResults,
+    };
+  });
+
+  const count = (status) => items.filter((item) => item.status === status).length;
+  const validatedItems = items.filter((item) => item.status === "validated");
+  const average = validatedItems.length
+    ? Math.round(
+        (validatedItems.reduce((sum, item) => sum + Number(item.score || 0), 0) /
+          validatedItems.length) *
+          10
+      ) / 10
+    : null;
+
+  return {
+    summary: {
+      total: items.length,
+      validated: count("validated"),
+      pending: count("pending"),
+      inProgress: count("in_progress"),
+      notStarted: count("not_started"),
+      average,
+    },
+    items,
+  };
+}
+
 /**
  * buildStudentCheck returns { found: false } when the NIM is unknown, otherwise
  * the student identity, a summary and one item per assignment for that class.
  */
-export function buildStudentCheck({ students = [], assignments = [], submissions = [], nim, now = new Date() }) {
+export function buildStudentCheck({
+  students = [],
+  assignments = [],
+  submissions = [],
+  onsiteAssessments = [],
+  onsiteAttempts = [],
+  onsiteAnswers = [],
+  nim,
+  now = new Date(),
+}) {
   const wanted = String(nim || "").trim();
   const student = students.find((s) => String(s.nim || "").trim() === wanted);
   if (!student) return { found: false };
@@ -133,5 +233,13 @@ export function buildStudentCheck({ students = [], assignments = [], submissions
       average,
     },
     items,
+    onsite: buildOnsiteCheck({
+      student,
+      prodi,
+      wanted,
+      assessments: onsiteAssessments,
+      attempts: onsiteAttempts,
+      answers: onsiteAnswers,
+    }),
   };
 }

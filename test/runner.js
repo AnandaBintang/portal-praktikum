@@ -697,6 +697,56 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
 
   const missing = buildStudentCheck({ students, assignments, submissions, nim: "000", now });
   assert.strictEqual(missing.found, false);
+
+  // Hasil Asesmen Onsite: hanya asesmen kelas/prodi yang tampil, nilai & catatan
+  // hanya untuk Percobaan yang sudah divalidasi.
+  const onsiteAssessments = [
+    { id: "oa-1", title: "Onsite 1", prodi: "informatika", targetClasses: ["IF-50-REG-04"], status: "CLOSED", mode: "onsite", endsAt: "2026-12-05T00:00:00.000Z", questions: [{ id: "q1", position: 1, points: 40 }, { id: "q2", position: 2, points: 60 }] },
+    { id: "oa-2", title: "Take-home 2", prodi: "informatika", targetClasses: ["IF-50-REG-04"], status: "LIVE", mode: "takehome", endsAt: "2026-12-15T00:00:00.000Z", questions: [{ id: "q3", position: 1 }] },
+    { id: "oa-3", title: "Pending", prodi: "informatika", targetClasses: ["IF-50-REG-04"], status: "CLOSED", questions: [] },
+    { id: "oa-4", title: "Draft", prodi: "informatika", targetClasses: ["IF-50-REG-04"], status: "DRAFT", questions: [] },
+    { id: "oa-5", title: "Prodi lain", prodi: "bisnis-digital", targetClasses: ["05-01"], status: "CLOSED", questions: [] },
+    { id: "oa-6", title: "Sedang jalan", prodi: "informatika", targetClasses: ["IF-50-REG-04"], status: "LIVE", questions: [] },
+    { id: "oa-7", title: "Belum mulai", prodi: "informatika", targetClasses: ["IF-50-REG-04"], status: "CLOSED", questions: [] },
+  ];
+  const onsiteAttempts = [
+    { id: "att-1", assessmentId: "oa-1", studentNim: "108072600098", status: "VALIDATED", finalScore: 88, submittedAt: "2026-12-04T10:00:00.000Z", validatedAt: "2026-12-06T10:00:00.000Z" },
+    { id: "att-2", assessmentId: "oa-3", studentNim: "108072600098", status: "SUBMITTED", finalScore: 99, submittedAt: "2026-12-04T11:00:00.000Z" },
+    { id: "att-3", assessmentId: "oa-6", studentNim: "108072600098", status: "IN_PROGRESS" },
+  ];
+  const onsiteAnswers = [
+    { attemptId: "att-1", questionId: "q2", codeScore: 70, explanationScore: 80, feedback: "Catatan soal dua" },
+    { attemptId: "att-1", questionId: "q1", codeScore: 100, explanationScore: 90, feedback: "Catatan soal satu" },
+    { attemptId: "att-2", questionId: "q3", codeScore: 100, explanationScore: 90, feedback: "Catatan draft" },
+  ];
+  const withOnsite = buildStudentCheck({
+    students,
+    assignments,
+    submissions,
+    onsiteAssessments,
+    onsiteAttempts,
+    onsiteAnswers,
+    nim: "108072600098",
+    now,
+  });
+  assert.strictEqual(withOnsite.onsite.items.length, 5, "hanya asesmen kelas/prodi non-draft");
+  const onsiteById = Object.fromEntries(withOnsite.onsite.items.map((i) => [i.assessmentId, i]));
+  assert.strictEqual(onsiteById["oa-1"].status, "validated");
+  assert.strictEqual(onsiteById["oa-1"].score, 88);
+  assert.strictEqual(onsiteById["oa-1"].questionResults.length, 2);
+  assert.deepStrictEqual(onsiteById["oa-1"].questionResults.map((q) => q.questionId), ["q1", "q2"]);
+  assert.strictEqual(onsiteById["oa-1"].questionResults[0].feedback, "Catatan soal satu");
+  assert.strictEqual(onsiteById["oa-3"].status, "pending");
+  assert.strictEqual(onsiteById["oa-3"].score, null, "nilai belum validasi tidak boleh bocor");
+  assert.strictEqual(onsiteById["oa-3"].questionResults.length, 0, "catatan belum validasi tidak boleh bocor");
+  assert.strictEqual(onsiteById["oa-6"].status, "in_progress");
+  assert.strictEqual(onsiteById["oa-7"].status, "not_started");
+  assert.strictEqual(withOnsite.onsite.summary.total, 5);
+  assert.strictEqual(withOnsite.onsite.summary.validated, 1);
+  assert.strictEqual(withOnsite.onsite.summary.pending, 1);
+  assert.strictEqual(withOnsite.onsite.summary.inProgress, 1);
+  assert.strictEqual(withOnsite.onsite.summary.notStarted, 2);
+  assert.strictEqual(withOnsite.onsite.summary.average, 88);
 }
 
 // --- Asesmen Onsite: kode, validasi, timer, skor, integritas, RBAC ---
