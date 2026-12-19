@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import Editor from "@monaco-editor/react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,7 +10,6 @@ import {
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
-import "../monacoSetup";
 import {
   formatCountdown,
   formatOnsiteDateTime,
@@ -21,6 +19,7 @@ import {
   type StudentOnsiteQuestion,
   type StudentOnsiteSubmittedPayload,
 } from "../types/onsite";
+import OnsiteCodeEditor from "./OnsiteCodeEditor";
 import { OnsitePrompt } from "./OnsitePrompt";
 import { StudentSearchSelect } from "./StudentSearchSelect";
 
@@ -1103,9 +1102,8 @@ export default function OnsiteStudentPage() {
                     </span>
                   </div>
                   <div className="h-[380px] lg:h-[calc(100vh-360px)] lg:min-h-[320px]">
-                    <Editor
+                    <OnsiteCodeEditor
                       key={currentQuestion.id}
-                      height="100%"
                       language={currentQuestion.language}
                       value={
                         currentAnswer.codeTouched
@@ -1115,73 +1113,12 @@ export default function OnsiteStudentPage() {
                       onChange={(value) =>
                         updateAnswer(currentQuestion.id, { code: value ?? "" })
                       }
-                      onMount={(editor) => {
-                        let userInteracted = false;
-                        const model = editor.getModel();
-                        editor.onDidFocusEditorText(() => {
-                          userInteracted = true;
-                        });
-                        editor.onDidChangeModelContent((event) => {
-                          if (!userInteracted || event.isFlush) return;
-                          const added = event.changes.reduce(
-                            (sum, change) => sum + change.text.length,
-                            0
-                          );
-                          if (added <= 0) return;
-                          const change = event.changes[0];
-                          const detail = change
-                            ? {
-                                lineStart: change.range.startLineNumber,
-                                lineEnd:
-                                  change.range.startLineNumber +
-                                  (change.text.match(/\n/g) || []).length,
-                                snippet: integritySnippet(change.text),
-                              }
-                            : {};
-                          if (added >= 80) {
-                            // beri kesempatan onDidPaste menandai paste sebelum dianggap lonjakan
-                            window.setTimeout(
-                              () =>
-                                registerInsertion(
-                                  "code",
-                                  currentQuestion.id,
-                                  added,
-                                  detail
-                                ),
-                              0
-                            );
-                          } else {
-                            registerInsertion("code", currentQuestion.id, added, detail);
-                          }
-                        });
-                        editor.onDidPaste((event) => {
-                          const pasted = model ? model.getValueInRange(event.range) : "";
-                          const chars = pasted.length;
-                          markPaste("code", currentQuestion.id, chars, {
-                            lineStart: event.range.startLineNumber,
-                            lineEnd: event.range.endLineNumber,
-                            snippet: integritySnippet(pasted),
-                          });
-                        });
-                      }}
-                      theme="vs-dark"
-                      loading={
-                        <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                          Memuat editor...
-                        </div>
+                      onPaste={(chars, detail) =>
+                        markPaste("code", currentQuestion.id, chars, detail)
                       }
-                      options={{
-                        minimap: { enabled: false },
-                        fontSize: 13,
-                        fontFamily: "JetBrains Mono, monospace",
-                        lineNumbers: "on",
-                        automaticLayout: true,
-                        scrollBeyondLastLine: false,
-                        tabSize: 4,
-                        padding: { top: 12, bottom: 12 },
-                        bracketPairColorization: { enabled: true },
-                        scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8 },
-                      }}
+                      onInsert={(added, detail) =>
+                        registerInsertion("code", currentQuestion.id, added, detail)
+                      }
                     />
                   </div>
                   {isCurrentGo ? (

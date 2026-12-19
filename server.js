@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import compression from "compression";
 import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
@@ -38,6 +39,7 @@ const app = express();
 const PORT = process.env.PORT || 5230;
 
 // Middleware
+app.use(compression());
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
@@ -1114,10 +1116,19 @@ app.use("/api", (_req, res) => {
 // Serve Frontend in Production or Fallback (Express 4/5 compatible)
 const DIST_DIR = path.join(__dirname, "dist");
 if (fs.existsSync(DIST_DIR)) {
-  app.use(express.static(DIST_DIR));
+  app.use(
+    express.static(DIST_DIR, {
+      setHeaders(res, filePath) {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        }
+      },
+    })
+  );
   app.use((_req, res) => {
     const indexPath = path.join(DIST_DIR, "index.html");
     if (fs.existsSync(indexPath)) {
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(indexPath);
     } else {
       res.status(404).send("Not found");
