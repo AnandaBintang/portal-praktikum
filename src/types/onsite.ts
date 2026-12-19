@@ -98,6 +98,7 @@ export interface OnsiteAnswer {
   expectedOutput: string | null;
   actualOutput: string | null;
   outputStatus: OnsiteOutputStatus | null;
+  autoGradeNote: string | null;
   codeScore: number | null;
   explanationScore: number | null;
   feedback: string;
@@ -190,11 +191,11 @@ export const ATTEMPT_STATUS_LABELS: Record<string, string> = {
 };
 
 export const ONSITE_OUTPUT_STATUS_LABELS: Record<string, string> = {
-  MATCH: "Output cocok",
-  MISMATCH: "Output tidak cocok",
-  ERROR: "Kode error",
+  MATCH: "Sesuai deskripsi",
+  MISMATCH: "Tidak sesuai deskripsi",
+  ERROR: "Kode gagal dikompilasi",
   TIMEOUT: "Kode timeout",
-  UNSUPPORTED: "Bahasa belum didukung",
+  UNSUPPORTED: "Auto-grade tidak tersedia",
 };
 
 export function formatOnsiteDateTime(value: string | null | undefined): string {

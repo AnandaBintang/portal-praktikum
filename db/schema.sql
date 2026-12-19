@@ -190,6 +190,7 @@ CREATE TABLE IF NOT EXISTS onsite_answers (
   expected_output MEDIUMTEXT NULL,
   actual_output MEDIUMTEXT NULL,
   output_status VARCHAR(16) NULL,
+  auto_grade_note MEDIUMTEXT NULL,
   code_score DECIMAL(5,1) NULL,
   explanation_score DECIMAL(5,1) NULL,
   feedback TEXT NULL,

@@ -83,6 +83,9 @@ importers:
       tailwind-merge:
         specifier: ^3.0.2
         version: 3.7.3
+      ws:
+        specifier: ^8.23.3
+        version: 8.23.3
     devDependencies:
       '@types/cors':
         specifier: ^2.8.17

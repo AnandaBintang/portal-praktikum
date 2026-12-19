@@ -521,6 +521,13 @@ export function OnsiteReviewModal({
                     codeVal !== "" && expVal !== "" && Number.isFinite(Number(codeVal)) && Number.isFinite(Number(expVal))
                       ? Math.round(((Number(codeVal) + Number(expVal)) / 2) * 10) / 10
                       : null;
+                  const ioRows = answer
+                    ? [
+                        { label: "Input yang diharapkan", value: answer.expectedInput },
+                        { label: "Output yang diharapkan", value: answer.expectedOutput },
+                        { label: "Output aktual / error kompilasi", value: answer.actualOutput },
+                      ].filter((row) => row.value !== null && row.value !== undefined && row.value !== "")
+                    : [];
                   return (
                     <div
                       key={q.id}
@@ -556,7 +563,7 @@ export function OnsiteReviewModal({
                           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <p className="text-[10px] font-mono font-bold text-slate-500">
-                                AUTO-GRADE OUTPUT
+                                AUTO-GRADE KODE
                               </p>
                               {answer.outputStatus && (
                                 <span
@@ -575,31 +582,40 @@ export function OnsiteReviewModal({
                             </div>
                             {!answer.outputStatus ? (
                               <p className="text-xs text-slate-500">
-                                Auto-grade output belum berjalan atau gagal. Skor kode tetap dapat diisi manual.
-                              </p>
-                            ) : answer.outputStatus === "UNSUPPORTED" ? (
-                              <p className="text-xs text-slate-500">
-                                Auto-grade output saat ini hanya mendukung bahasa Go.
+                                Auto-grade kode belum berjalan atau gagal. Skor kode tetap dapat diisi manual.
                               </p>
                             ) : (
-                              <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">
-                                {[
-                                  ["Input yang diharapkan", answer.expectedInput],
-                                  ["Output yang diharapkan", answer.expectedOutput],
-                                  ["Output aktual", answer.actualOutput],
-                                ].map(([label, value]) => (
-                                  <div key={label as string}>
+                              <>
+                                {answer.autoGradeNote && (
+                                  <div>
                                     <p className="text-[10px] font-mono text-slate-500 mb-1">
-                                      {(label as string).toUpperCase()}
+                                      CATATAN AUTO-GRADE
                                     </p>
-                                    <pre className="bg-white border border-slate-200 rounded-lg p-2 text-[11px] font-mono text-slate-800 overflow-auto max-h-32 whitespace-pre-wrap break-words">
-                                      {value === null || value === undefined || value === ""
-                                        ? "(kosong)"
-                                        : value}
-                                    </pre>
+                                    <p className="bg-white border border-slate-200 rounded-lg p-2 text-xs text-slate-800 whitespace-pre-wrap break-words">
+                                      {answer.autoGradeNote}
+                                    </p>
                                   </div>
-                                ))}
-                              </div>
+                                )}
+                                {answer.outputStatus === "UNSUPPORTED" && !answer.autoGradeNote && (
+                                  <p className="text-xs text-slate-500">
+                                    Auto-grade kode tidak tersedia untuk jawaban ini.
+                                  </p>
+                                )}
+                                {ioRows.length > 0 && (
+                                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-2">
+                                    {ioRows.map((row) => (
+                                      <div key={row.label}>
+                                        <p className="text-[10px] font-mono text-slate-500 mb-1">
+                                          {row.label.toUpperCase()}
+                                        </p>
+                                        <pre className="bg-white border border-slate-200 rounded-lg p-2 text-[11px] font-mono text-slate-800 overflow-auto max-h-32 whitespace-pre-wrap break-words">
+                                          {row.value}
+                                        </pre>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </>
                             )}
                           </div>
                         )}

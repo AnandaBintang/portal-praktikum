@@ -6,7 +6,6 @@ import {
   Clock,
   CornersOut,
   LockKey,
-  Play,
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
@@ -21,6 +20,7 @@ import {
 } from "../types/onsite";
 import OnsiteCodeEditor from "./OnsiteCodeEditor";
 import { OnsitePrompt } from "./OnsitePrompt";
+import OnsiteTerminal from "./OnsiteTerminal";
 import { StudentSearchSelect } from "./StudentSearchSelect";
 
 interface RosterStudent {
@@ -55,24 +55,6 @@ interface SubmittedInfo {
   title: string;
   submittedAt: string | null;
   status: string;
-}
-
-interface RunResult {
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-  timedOut: boolean;
-  outputLimitExceeded: boolean;
-  memoryExceeded: boolean;
-  durationMs: number;
-}
-
-function runResultLabel(result: RunResult): string {
-  if (result.timedOut) return "Timeout";
-  if (result.memoryExceeded) return "Memori terlampaui";
-  if (result.outputLimitExceeded) return "Output terlalu panjang";
-  if (result.exitCode === 0) return "Selesai";
-  return `Error (exit ${result.exitCode ?? "-"})`;
 }
 
 const SESSION_KEY = "onsite_attempt_session";
@@ -164,10 +146,6 @@ export default function OnsiteStudentPage() {
   const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedInfo, setSubmittedInfo] = useState<SubmittedInfo | null>(null);
-  const [runInputs, setRunInputs] = useState<Record<string, string>>({});
-  const [runResults, setRunResults] = useState<Record<string, RunResult>>({});
-  const [runErrors, setRunErrors] = useState<Record<string, string>>({});
-  const [runningQuestionId, setRunningQuestionId] = useState("");
 
   const answersRef = useRef<Record<string, AnswerState>>({});
   const questionsRef = useRef<StudentOnsiteQuestion[]>([]);
@@ -316,10 +294,6 @@ export default function OnsiteStudentPage() {
     setSubmitError("");
     setIntegrityWarning("");
     setError("");
-    setRunInputs({});
-    setRunResults({});
-    setRunErrors({});
-    setRunningQuestionId("");
     submittedRef.current = false;
     submittingRef.current = false;
     autoSubmitRef.current = false;
@@ -659,62 +633,7 @@ export default function OnsiteStudentPage() {
     currentQuestion && currentAnswer.codeTouched
       ? currentAnswer.code
       : currentAnswer.code || currentQuestion?.starterCode || "";
-  const currentRunResult = currentQuestion ? runResults[currentQuestion.id] : null;
-  const currentRunError = currentQuestion ? runErrors[currentQuestion.id] || "" : "";
   const isCurrentGo = currentQuestion?.language?.toLowerCase() === "go";
-  const isCurrentRunning = Boolean(
-    currentQuestion && runningQuestionId === currentQuestion.id
-  );
-
-  const handleRunClick = async () => {
-    if (!currentQuestion || !isCurrentGo || runningQuestionId || submittedRef.current) return;
-    const questionId = currentQuestion.id;
-    if (!currentCode.trim()) {
-      setRunErrors((prev) => ({ ...prev, [questionId]: "Kode masih kosong." }));
-      return;
-    }
-    setRunningQuestionId(questionId);
-    setRunErrors((prev) => ({ ...prev, [questionId]: "" }));
-    try {
-      const id = attemptIdRef.current;
-      const res = await fetch(`/api/onsite/attempts/${id}/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          questionId,
-          code: currentCode,
-          stdin: runInputs[questionId] || "",
-        }),
-      });
-      const rawBody = await res.text();
-      let payload: { success?: boolean; message?: string; data?: RunResult } | null = null;
-      try {
-        payload = rawBody ? JSON.parse(rawBody) : null;
-      } catch {
-        payload = null;
-      }
-      if (!payload) {
-        const looksLikeHtml = rawBody.trimStart().startsWith("<");
-        throw new Error(
-          res.status === 404 || looksLikeHtml
-            ? "Endpoint runner tidak ditemukan. Restart server agar kode terbaru aktif."
-            : `Respons server tidak valid (HTTP ${res.status}).`
-        );
-      }
-      if (!res.ok || !payload.success) {
-        throw new Error(payload.message || "Gagal menjalankan kode.");
-      }
-      setRunResults((prev) => ({ ...prev, [questionId]: payload.data as RunResult }));
-    } catch (err) {
-      setRunErrors((prev) => ({
-        ...prev,
-        [questionId]:
-          err instanceof Error ? err.message : "Gagal menjalankan kode.",
-      }));
-    } finally {
-      setRunningQuestionId("");
-    }
-  };
   const classStudents = lookup
     ? lookup.students.filter((s) => s.class === selectedClass)
     : [];
@@ -1122,81 +1041,14 @@ export default function OnsiteStudentPage() {
                     />
                   </div>
                   {isCurrentGo ? (
-                    <div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2">
-                      <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
-                        <div className="flex-1 min-w-0">
-                          <label
-                            htmlFor="onsite-run-stdin"
-                            className="block text-[10px] font-mono font-bold text-slate-500 mb-1"
-                          >
-                            INPUT (STDIN, OPSIONAL)
-                          </label>
-                          <textarea
-                            id="onsite-run-stdin"
-                            value={runInputs[currentQuestion.id] || ""}
-                            onChange={(e) =>
-                              setRunInputs((prev) => ({
-                                ...prev,
-                                [currentQuestion.id]: e.target.value,
-                              }))
-                            }
-                            rows={2}
-                            placeholder="Contoh: 5"
-                            className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono outline-none focus:border-[#8a0b26] resize-y"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleRunClick()}
-                          disabled={isCurrentRunning || isSubmitting}
-                          className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
-                        >
-                          <Play size={13} weight="fill" />
-                          <span>{isCurrentRunning ? "Menjalankan..." : "Jalankan"}</span>
-                        </button>
-                      </div>
-                      {currentRunError && (
-                        <p className="text-[11px] text-rose-700">{currentRunError}</p>
-                      )}
-                      {currentRunResult && (
-                        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
-                          <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                            <span
-                              className={`px-2 py-0.5 rounded-full border font-bold ${
-                                currentRunResult.exitCode === 0 &&
-                                !currentRunResult.timedOut &&
-                                !currentRunResult.memoryExceeded &&
-                                !currentRunResult.outputLimitExceeded
-                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                                  : "bg-rose-50 border-rose-200 text-rose-700"
-                              }`}
-                            >
-                              {runResultLabel(currentRunResult)}
-                            </span>
-                            <span className="text-slate-400">
-                              {currentRunResult.durationMs} ms
-                            </span>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-mono text-slate-500 mb-1">
-                              STDOUT
-                            </p>
-                            <pre className="bg-slate-900 text-slate-100 rounded-lg p-2 text-[11px] font-mono overflow-auto max-h-40 whitespace-pre-wrap break-words">
-                              {currentRunResult.stdout || "(kosong)"}
-                            </pre>
-                          </div>
-                          {currentRunResult.stderr && (
-                            <div>
-                              <p className="text-[10px] font-mono text-slate-500 mb-1">
-                                STDERR
-                              </p>
-                              <pre className="bg-rose-950 text-rose-100 rounded-lg p-2 text-[11px] font-mono overflow-auto max-h-40 whitespace-pre-wrap break-words">
-                                {currentRunResult.stderr}
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      )}
+                    <div className="border-t border-slate-200 bg-slate-50 p-3">
+                      <OnsiteTerminal
+                        key={`${attemptId}-${currentQuestion.id}`}
+                        attemptId={attemptId}
+                        questionId={currentQuestion.id}
+                        code={currentCode}
+                        disabled={isSubmitting || remaining <= 0}
+                      />
                     </div>
                   ) : (
                     <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">

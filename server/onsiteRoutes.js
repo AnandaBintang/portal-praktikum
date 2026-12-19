@@ -3,6 +3,7 @@ import { loadStudents, loadUsers } from "./mysqlRead.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
 import { runGoProgram, RunnerUnavailableError } from "./onsiteRunner.js";
+import { stopAssessmentTerminals, stopAttemptTerminals } from "./onsiteTerminal.js";
 import {
   analyzeExplanationStyle,
   appendIntegrityEvent,
@@ -24,6 +25,7 @@ import {
   makeClientIntegrityEvent,
   MAX_CODE_LENGTH,
   MAX_RUN_STDIN_LENGTH,
+  needsAnswerAutoGrade,
   normalizeJoinCode,
   remainingSeconds,
   resolveTargetClasses,
@@ -225,7 +227,10 @@ function submittedAttemptPayload(assessment, attempt, now) {
 
 async function submitAttemptAndAutoGrade(attempt, submittedAt) {
   const submitted = await store.submitAttempt(attempt.id, submittedAt);
-  if (submitted) scheduleAttemptAutoGrade(attempt.id);
+  if (submitted) {
+    stopAttemptTerminals(attempt.id);
+    scheduleAttemptAutoGrade(attempt.id);
+  }
   return submitted;
 }
 
@@ -819,6 +824,7 @@ router.post(
     await finalizeExpiredAttemptsForAssessment(current, now);
     const closed = await store.closeAssessment(current.id, now);
     if (!closed) throw httpError(409, "Asesmen gagal ditutup.");
+    stopAssessmentTerminals(current.id);
     const updated = await store.getAssessmentById(current.id);
     res.json({ success: true, data: await assessmentWithStats(updated, now) });
   })
@@ -859,6 +865,7 @@ router.post(
     if (currentAttempt.status !== "IN_PROGRESS") {
       throw httpError(409, "Percobaan yang sudah dikumpulkan tidak dapat di-reset.");
     }
+    stopAttemptTerminals(attempt.id);
     await store.resetAttempt(attempt.id, assessment.questions, now);
     console.log(
       `[onsite] reset attempt ${attempt.id} (${attempt.studentNim}) oleh ${actor.username}`
@@ -889,7 +896,7 @@ router.get(
     }
     if (attempt.status === "SUBMITTED") {
       const currentAnswers = await store.listAnswersByAttempt(attempt.id);
-      if (currentAnswers.some((a) => !a.outputStatus)) {
+      if (currentAnswers.some(needsAnswerAutoGrade)) {
         scheduleAttemptAutoGrade(attempt.id);
       }
     }

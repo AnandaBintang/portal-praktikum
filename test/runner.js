@@ -1,4 +1,5 @@
 import assert from "node:assert";
+import { buildGoProgram, runGoProgram, startInteractiveGoProgram } from "../server/onsiteRunner.js";
 import {
   calculateLatePenalty,
   clampGrade,
@@ -38,9 +39,8 @@ import {
   estimateAddedChars,
   extendEndsAt,
   generateJoinCode,
-  normalizeProgramOutput,
-  parseExpectedIoResponse,
-  evaluateExecutionOutput,
+  needsAnswerAutoGrade,
+  parseAutoGradeReviewResponse,
   isAssessmentActive,
   isAssessmentExpired,
   isAttemptActive,
@@ -1137,74 +1137,212 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.strictEqual(analyzeExplanationStyle("").flagged, false);
 }
 
-// Auto-grade output: parsing expected IO, normalisasi, dan penilaian hasil eksekusi.
+// Auto-grade kode: parsing respons review LLM.
 {
+  const match = parseAutoGradeReviewResponse(
+    '```json\n{"verdict":"MATCH","reason":"Kode membaca input dan mencetak hasil dengan benar."}\n```'
+  );
+  assert.ok(match);
+  assert.strictEqual(match.outputStatus, "MATCH");
+  assert.strictEqual(match.codeScore, 100);
+  assert.strictEqual(match.reason, "Kode membaca input dan mencetak hasil dengan benar.");
+
+  const mismatch = parseAutoGradeReviewResponse(
+    '{"verdict":"mismatch","reason":"Program tidak meminta PIN berulang."}'
+  );
+  assert.ok(mismatch);
+  assert.strictEqual(mismatch.outputStatus, "MISMATCH");
+  assert.strictEqual(mismatch.codeScore, 0);
+
+  const unsupported = parseAutoGradeReviewResponse(
+    '{"verdict":"UNSUPPORTED","reason":"Deskripsi tidak jelas."}'
+  );
+  assert.ok(unsupported);
+  assert.strictEqual(unsupported.outputStatus, "UNSUPPORTED");
+  assert.strictEqual(unsupported.codeScore, null);
+
+  assert.strictEqual(parseAutoGradeReviewResponse("bukan json"), null);
+  assert.strictEqual(parseAutoGradeReviewResponse('{"verdict":"MAYBE"}'), null);
+
+  assert.strictEqual(needsAnswerAutoGrade({}), true);
   assert.strictEqual(
-    normalizeProgramOutput("halo\r\ndunia  \r\n\r\n"),
-    "halo\ndunia"
+    needsAnswerAutoGrade({ outputStatus: "MATCH", autoGradeNote: null }),
+    true
   );
-  assert.strictEqual(normalizeProgramOutput("a\t \nb"), "a\nb");
-
-  const parsed = parseExpectedIoResponse(
-    '```json\n{"expected_input":"5","expected_output":"ganjil\\n"}\n```'
+  assert.strictEqual(
+    needsAnswerAutoGrade({
+      outputStatus: "MATCH",
+      autoGradeNote: "Sesuai deskripsi.",
+      expectedOutput: null,
+    }),
+    false
   );
-  assert.ok(parsed);
-  assert.strictEqual(parsed.expectedInput, "5");
-  assert.strictEqual(parsed.expectedOutput, "ganjil\n");
-  assert.strictEqual(parseExpectedIoResponse("bukan json"), null);
-  assert.strictEqual(parseExpectedIoResponse('{"foo":"bar"}'), null);
+  assert.strictEqual(
+    needsAnswerAutoGrade({
+      outputStatus: "MISMATCH",
+      autoGradeNote: "Tidak sesuai.",
+      expectedOutput: "",
+    }),
+    true
+  );
+}
 
-  // Normalisasi line ending + trailing whitespace membuat output dianggap MATCH.
-  let result = evaluateExecutionOutput({
-    expectedOutput: "ganjil\n",
-    actualOutput: "ganjil\r\n  ",
-    exitCode: 0,
+// Runner Go: build-only untuk auto-grade kode.
+{
+  const compiled = await buildGoProgram({
+    code: `package main
+func main() {}
+`,
   });
-  assert.strictEqual(result.outputStatus, "MATCH");
-  assert.strictEqual(result.codeScore, 100);
+  assert.strictEqual(compiled.exitCode, 0);
 
-  result = evaluateExecutionOutput({
-    expectedOutput: "genap",
-    actualOutput: "ganjil",
-    exitCode: 0,
+  const failed = await buildGoProgram({
+    code: `package main
+func main() { nope() }
+`,
   });
-  assert.strictEqual(result.outputStatus, "MISMATCH");
-  assert.strictEqual(result.codeScore, 0);
+  assert.notStrictEqual(failed.exitCode, 0);
+  assert.ok(String(failed.stderr || "").includes("nope"));
+}
 
-  result = evaluateExecutionOutput({
-    expectedOutput: "genap",
-    actualOutput: "",
-    exitCode: 1,
+// Runner Go: one-shot auto-grade tetap jalan setelah refactor workspace.
+{
+  const result = await runGoProgram({
+    code: `package main
+import "fmt"
+func main() {
+  var n int
+  fmt.Scan(&n)
+  if n%2 != 0 { fmt.Println("ganjil") } else { fmt.Println("genap") }
+}
+`,
+    stdin: "5\n",
   });
-  assert.strictEqual(result.outputStatus, "ERROR");
-  assert.strictEqual(result.codeScore, 0);
+  assert.strictEqual(result.exitCode, 0);
+  assert.strictEqual(result.stdout.trim(), "ganjil");
+  assert.strictEqual(result.timedOut, false);
+}
 
-  result = evaluateExecutionOutput({
-    expectedOutput: "genap",
-    actualOutput: "genap",
-    exitCode: null,
-    timedOut: true,
-  });
-  assert.strictEqual(result.outputStatus, "TIMEOUT");
-  assert.strictEqual(result.codeScore, 0);
+const waitInteractive = (promise, timeoutMs = 15000) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Interactive runner test timeout")), timeoutMs)
+    ),
+  ]);
 
-  result = evaluateExecutionOutput({
-    expectedOutput: "genap",
-    actualOutput: "genap",
-    exitCode: null,
-    memoryExceeded: true,
+// Runner interaktif: prompt muncul, input dikirim bertahap, program membaca loop stdin.
+{
+  const events = [];
+  let session;
+  let sentWrong = false;
+  let sentCorrect = false;
+  const done = new Promise((resolve, reject) => {
+    session = startInteractiveGoProgram({
+      code: `package main
+import "fmt"
+func main() {
+  var pin int
+  for {
+    fmt.Print("Masukkan PIN: ")
+    fmt.Scan(&pin)
+    if pin == 123456 {
+      fmt.Println("Pin Benar!")
+      break
+    }
+    fmt.Println("PIN Salah, coba lagi!")
+  }
+}
+`,
+      onEvent(event) {
+        events.push(event);
+        if (event.type === "error") reject(new Error(event.message));
+        if (event.type === "output" && event.stream === "stdout") {
+          if (!sentWrong && event.data.includes("Masukkan PIN:")) {
+            sentWrong = true;
+            assert.strictEqual(session.write("000\n"), true);
+          } else if (sentWrong && !sentCorrect && event.data.includes("PIN Salah")) {
+            sentCorrect = true;
+            assert.strictEqual(session.write("123456\n"), true);
+          }
+        }
+        if (event.type === "exit") resolve(event);
+      },
+    });
   });
-  assert.strictEqual(result.outputStatus, "ERROR");
-  assert.strictEqual(result.codeScore, 0);
 
-  result = evaluateExecutionOutput({
-    expectedOutput: "genap",
-    actualOutput: "genap",
-    exitCode: null,
-    outputLimitExceeded: true,
+  const exit = await waitInteractive(done);
+  assert.strictEqual(exit.exitCode, 0);
+  assert.strictEqual(exit.phase, "run");
+  assert.strictEqual(exit.timedOut, false);
+  assert.ok(events.some((e) => e.type === "state" && e.state === "running"));
+  const stdout = events
+    .filter((e) => e.type === "output" && e.stream === "stdout")
+    .map((e) => e.data)
+    .join("");
+  assert.ok(stdout.includes("Masukkan PIN:"));
+  assert.ok(stdout.includes("PIN Salah, coba lagi!"));
+  assert.ok(stdout.includes("Pin Benar!"));
+}
+
+// Runner interaktif: stop menghentikan program yang menunggu input.
+{
+  let session;
+  const events = [];
+  const done = new Promise((resolve, reject) => {
+    session = startInteractiveGoProgram({
+      code: `package main
+import "fmt"
+func main() {
+  var n int
+  fmt.Print("menunggu")
+  fmt.Scan(&n)
+  fmt.Println("selesai")
+}
+`,
+      onEvent(event) {
+        events.push(event);
+        if (event.type === "error") reject(new Error(event.message));
+        if (event.type === "state" && event.state === "running") session.stop();
+        if (event.type === "exit") resolve(event);
+      },
+    });
   });
-  assert.strictEqual(result.outputStatus, "ERROR");
-  assert.strictEqual(result.codeScore, 0);
+
+  const exit = await waitInteractive(done);
+  assert.strictEqual(exit.stopped, true);
+  assert.strictEqual(exit.exitCode, null);
+}
+
+// Runner interaktif: idle timeout mematikan program yang tidak diberi input.
+{
+  const previous = process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS;
+  process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS = "300";
+  try {
+    const events = [];
+    const done = new Promise((resolve, reject) => {
+      startInteractiveGoProgram({
+        code: `package main
+import "fmt"
+func main() {
+  var n int
+  fmt.Scan(&n)
+}
+`,
+        onEvent(event) {
+          events.push(event);
+          if (event.type === "error") reject(new Error(event.message));
+          if (event.type === "exit") resolve(event);
+        },
+      });
+    });
+    const exit = await waitInteractive(done);
+    assert.strictEqual(exit.idleTimedOut, true);
+    assert.strictEqual(exit.stopped, false);
+  } finally {
+    if (previous === undefined) delete process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS;
+    else process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS = previous;
+  }
 }
 
 console.log("All unit tests passed successfully!");

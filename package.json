@@ -35,7 +35,8 @@
     "pdf-parse": "^1.1.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "tailwind-merge": "^3.0.2"
+    "tailwind-merge": "^3.0.2",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

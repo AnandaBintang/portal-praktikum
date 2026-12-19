@@ -20,6 +20,10 @@ export class RunnerUnavailableError extends Error {
 
 const DEFAULT_RUN_TIMEOUT_MS = 5000;
 const DEFAULT_BUILD_TIMEOUT_MS = 20000;
+const DEFAULT_INTERACTIVE_TIMEOUT_MS = 90000;
+const DEFAULT_INTERACTIVE_IDLE_TIMEOUT_MS = 30000;
+const DEFAULT_MAX_INTERACTIVE_SESSIONS = 1;
+const MAX_INTERACTIVE_PENDING_INPUT_BYTES = 65536;
 const DEFAULT_MEMORY_LIMIT_MB = 256;
 const DEFAULT_OUTPUT_LIMIT_BYTES = 65536;
 const SANDBOX_WORKDIR = "/work";
@@ -272,7 +276,11 @@ function runChild({
   env,
   stdin = "",
   timeoutMs,
+  idleTimeoutMs = 0,
   watchdogMemoryKb = 0,
+  keepStdinOpen = false,
+  onChunk = null,
+  onControl = null,
 }) {
   return new Promise((resolve, reject) => {
     let child;
@@ -295,23 +303,50 @@ function runChild({
     let stderr = "";
     let outputBytes = 0;
     let timedOut = false;
+    let idleTimedOut = false;
     let outputLimitExceeded = false;
     let memoryExceeded = false;
     let settled = false;
     let timer = null;
+    let idleTimer = null;
     let watchdog = null;
 
-    const killTree = () => {
+    const killTree = (signal = "SIGKILL") => {
       if (!child.pid) return;
       try {
-        process.kill(-child.pid, "SIGKILL");
+        process.kill(-child.pid, signal);
       } catch {
         try {
-          child.kill("SIGKILL");
+          child.kill(signal);
         } catch {
           // abaikan
         }
       }
+    };
+    const resetIdleTimer = () => {
+      if (idleTimeoutMs <= 0 || settled) return;
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleTimedOut = true;
+        killTree();
+      }, idleTimeoutMs);
+    };
+    const control = {
+      write(data) {
+        if (settled || !child.stdin || child.stdin.destroyed || !child.stdin.writable) {
+          return false;
+        }
+        resetIdleTimer();
+        try {
+          child.stdin.write(String(data));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      kill(signal = "SIGKILL") {
+        killTree(signal);
+      },
     };
     const append = (chunk, isStderr) => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -323,13 +358,22 @@ function runChild({
       }
       const part = buf.length > remaining ? buf.subarray(0, remaining) : buf;
       outputBytes += part.length;
-      if (isStderr) stderr += part.toString("utf8");
-      else stdout += part.toString("utf8");
+      const text = part.toString("utf8");
+      if (isStderr) stderr += text;
+      else stdout += text;
+      if (onChunk && part.length > 0) {
+        try {
+          onChunk(isStderr ? "stderr" : "stdout", text);
+        } catch {
+          // abaikan error observer
+        }
+      }
       if (buf.length > remaining) outputLimitExceeded = true;
       if (outputLimitExceeded && child.pid) killTree();
     };
     const cleanup = () => {
       clearTimeout(timer);
+      clearTimeout(idleTimer);
       clearInterval(watchdog);
     };
 
@@ -337,12 +381,17 @@ function runChild({
     child.stderr.on("data", (chunk) => append(chunk, true));
     if (child.stdin) {
       child.stdin.on("error", () => {});
-      child.stdin.end(stdin);
+      if (keepStdinOpen) {
+        if (stdin) control.write(stdin);
+      } else {
+        child.stdin.end(stdin);
+      }
     }
     timer = setTimeout(() => {
       timedOut = true;
       killTree();
     }, timeoutMs);
+    resetIdleTimer();
     if (watchdogMemoryKb > 0 && process.platform === "linux") {
       watchdog = setInterval(() => {
         if (processTreeRssKb(child.pid) > watchdogMemoryKb) {
@@ -365,12 +414,20 @@ function runChild({
         exitCode: code,
         signal,
         timedOut,
+        idleTimedOut,
         outputLimitExceeded,
         memoryExceeded,
         stdout,
         stderr,
       });
     });
+    if (onControl) {
+      try {
+        onControl(control);
+      } catch {
+        // abaikan error observer
+      }
+    }
   });
 }
 
@@ -394,6 +451,10 @@ async function runPhase({
   env,
   stdin = "",
   timeoutMs,
+  idleTimeoutMs = 0,
+  keepStdinOpen = false,
+  onChunk = null,
+  onControl = null,
   bwrapBin = null,
   tmpDir = null,
   goRoot = null,
@@ -427,6 +488,10 @@ async function runPhase({
       env: finalEnv,
       stdin,
       timeoutMs,
+      idleTimeoutMs,
+      keepStdinOpen,
+      onChunk,
+      onControl,
       watchdogMemoryKb,
     });
   } catch (err) {
@@ -443,7 +508,7 @@ async function runPhase({
   return result;
 }
 
-async function executeGoProgram({ code, stdin = "" }) {
+async function prepareWorkspace({ code }) {
   const mode = resolveRunnerMode();
   if (mode === "disabled") {
     throw new RunnerUnavailableError("Runner dinonaktifkan (ONSITE_RUNNER_MODE=disabled).");
@@ -463,6 +528,14 @@ async function executeGoProgram({ code, stdin = "" }) {
     DEFAULT_BUILD_TIMEOUT_MS
   );
   const runTimeoutMs = numberEnv("ONSITE_RUNNER_TIMEOUT_MS", DEFAULT_RUN_TIMEOUT_MS);
+  const interactiveTimeoutMs = numberEnv(
+    "ONSITE_RUNNER_INTERACTIVE_TIMEOUT_MS",
+    DEFAULT_INTERACTIVE_TIMEOUT_MS
+  );
+  const interactiveIdleTimeoutMs = numberEnv(
+    "ONSITE_RUNNER_IDLE_TIMEOUT_MS",
+    DEFAULT_INTERACTIVE_IDLE_TIMEOUT_MS
+  );
   const memoryLimitMb = numberEnv(
     "ONSITE_RUNNER_MEMORY_LIMIT_MB",
     DEFAULT_MEMORY_LIMIT_MB
@@ -480,66 +553,155 @@ async function executeGoProgram({ code, stdin = "" }) {
       }
     }
     fs.writeFileSync(path.join(tmpDir, "main.go"), String(code || ""), "utf8");
-
-    const localEnv = workEnv(goInfo, tmpDir, false);
-    const sandboxBuildEnv = workEnv(goInfo, tmpDir, true);
-    const buildBind = ["--bind", tmpDir, SANDBOX_WORKDIR];
-    const buildResult = await runPhase({
+    return {
       mode,
-      command: goInfo.realBin,
-      args: ["build", "-o", "program", "main.go"],
-      cwd: tmpDir,
-      env: localEnv,
-      timeoutMs: buildTimeoutMs,
+      goInfo,
       bwrapBin,
+      buildTimeoutMs,
+      runTimeoutMs,
+      interactiveTimeoutMs,
+      interactiveIdleTimeoutMs,
+      memoryLimitMb,
       tmpDir,
-      goRoot: goInfo.goRoot,
-      sandboxWorkBind: buildBind,
-      sandboxEnv: sandboxBuildEnv,
-      watchdogMemoryKb: memoryLimitMb * 1024,
-    });
-    if (
-      buildResult.timedOut ||
-      buildResult.memoryExceeded ||
-      buildResult.outputLimitExceeded ||
-      buildResult.exitCode !== 0
-    ) {
-      return buildResult;
-    }
-
-    const programPath = path.join(tmpDir, "program");
-    if (mode === "bwrap") {
-      const runEnv = { HOME: "/tmp", TMPDIR: "/tmp", LANG: "C.UTF-8" };
-      const runResult = await runPhase({
-        mode,
-        command: `${SANDBOX_WORKDIR}/program`,
-        args: [],
-        cwd: tmpDir,
-        env: {},
-        stdin,
-        timeoutMs: runTimeoutMs,
-        bwrapBin,
-        tmpDir,
-        goRoot: goInfo.goRoot,
-        sandboxWorkBind: ["--ro-bind", tmpDir, SANDBOX_WORKDIR],
-        sandboxEnv: runEnv,
-        watchdogMemoryKb: memoryLimitMb * 1024,
-      });
-      return runResult;
-    }
-    const runResult = await runPhase({
-      mode,
-      command: programPath,
-      args: [],
-      cwd: tmpDir,
-      env: { HOME: localEnv.HOME, TMPDIR: localEnv.TMPDIR, LANG: "C.UTF-8" },
-      stdin,
-      timeoutMs: runTimeoutMs,
-      watchdogMemoryKb: memoryLimitMb * 1024,
-    });
-    return runResult;
-  } finally {
+      localEnv: workEnv(goInfo, tmpDir, false),
+      sandboxBuildEnv: workEnv(goInfo, tmpDir, true),
+      buildBind: ["--bind", tmpDir, SANDBOX_WORKDIR],
+    };
+  } catch (err) {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+function cleanupWorkspace(workspace) {
+  if (workspace?.tmpDir) {
+    fs.rmSync(workspace.tmpDir, { recursive: true, force: true });
+  }
+}
+
+function buildWorkspace(workspace, options = {}) {
+  return runPhase({
+    mode: workspace.mode,
+    command: workspace.goInfo.realBin,
+    args: ["build", "-o", "program", "main.go"],
+    cwd: workspace.tmpDir,
+    env: workspace.localEnv,
+    timeoutMs: workspace.buildTimeoutMs,
+    bwrapBin: workspace.bwrapBin,
+    tmpDir: workspace.tmpDir,
+    goRoot: workspace.goInfo.goRoot,
+    sandboxWorkBind: workspace.buildBind,
+    sandboxEnv: workspace.sandboxBuildEnv,
+    watchdogMemoryKb: workspace.memoryLimitMb * 1024,
+    onChunk: options.onChunk || null,
+    onControl: options.onControl || null,
+  });
+}
+
+function runWorkspace(
+  workspace,
+  {
+    stdin = "",
+    keepStdinOpen = false,
+    timeoutMs = workspace.runTimeoutMs,
+    idleTimeoutMs = 0,
+    onChunk = null,
+    onControl = null,
+  } = {}
+) {
+  if (workspace.mode === "bwrap") {
+    return runPhase({
+      mode: "bwrap",
+      command: `${SANDBOX_WORKDIR}/program`,
+      args: [],
+      cwd: workspace.tmpDir,
+      env: {},
+      stdin,
+      timeoutMs,
+      idleTimeoutMs,
+      keepStdinOpen,
+      onChunk,
+      onControl,
+      bwrapBin: workspace.bwrapBin,
+      tmpDir: workspace.tmpDir,
+      goRoot: workspace.goInfo.goRoot,
+      sandboxWorkBind: ["--ro-bind", workspace.tmpDir, SANDBOX_WORKDIR],
+      sandboxEnv: { HOME: "/tmp", TMPDIR: "/tmp", LANG: "C.UTF-8" },
+      watchdogMemoryKb: workspace.memoryLimitMb * 1024,
+    });
+  }
+  return runPhase({
+    mode: "local",
+    command: path.join(workspace.tmpDir, "program"),
+    args: [],
+    cwd: workspace.tmpDir,
+    env: {
+      HOME: workspace.localEnv.HOME,
+      TMPDIR: workspace.localEnv.TMPDIR,
+      LANG: "C.UTF-8",
+    },
+    stdin,
+    timeoutMs,
+    idleTimeoutMs,
+    keepStdinOpen,
+    onChunk,
+    onControl,
+    watchdogMemoryKb: workspace.memoryLimitMb * 1024,
+  });
+}
+
+function isBuildFailure(result) {
+  return Boolean(
+    result.timedOut ||
+      result.idleTimedOut ||
+      result.memoryExceeded ||
+      result.outputLimitExceeded ||
+      result.exitCode !== 0
+  );
+}
+
+function exitFields(result) {
+  return {
+    exitCode: result.exitCode ?? null,
+    signal: result.signal ?? null,
+    timedOut: Boolean(result.timedOut),
+    idleTimedOut: Boolean(result.idleTimedOut),
+    memoryExceeded: Boolean(result.memoryExceeded),
+    outputLimitExceeded: Boolean(result.outputLimitExceeded),
+  };
+}
+
+let buildQueue = Promise.resolve();
+
+function serializeBuild(task) {
+  const result = buildQueue.then(task, task);
+  buildQueue = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
+}
+
+async function executeGoProgram({ code, stdin = "" }) {
+  const workspace = await prepareWorkspace({ code });
+  try {
+    const buildResult = await serializeBuild(() => buildWorkspace(workspace));
+    if (isBuildFailure(buildResult)) return buildResult;
+    return await runWorkspace(workspace, {
+      stdin,
+      timeoutMs: workspace.runTimeoutMs,
+    });
+  } finally {
+    cleanupWorkspace(workspace);
+  }
+}
+
+export async function buildGoProgram({ code }) {
+  const workspace = await prepareWorkspace({ code });
+  try {
+    return await serializeBuild(() => buildWorkspace(workspace));
+  } finally {
+    cleanupWorkspace(workspace);
   }
 }
 
@@ -553,4 +715,164 @@ export function runGoProgram(options) {
     () => undefined
   );
   return result;
+}
+
+let activeInteractiveSessions = 0;
+
+export function startInteractiveGoProgram({ code, onEvent }) {
+  const maxSessions = numberEnv(
+    "ONSITE_RUNNER_MAX_SESSIONS",
+    DEFAULT_MAX_INTERACTIVE_SESSIONS
+  );
+  const emit = (event) => {
+    try {
+      onEvent?.(event);
+    } catch {
+      // abaikan error observer
+    }
+  };
+
+  if (activeInteractiveSessions >= maxSessions) {
+    queueMicrotask(() =>
+      emit({
+        type: "error",
+        message: "Terlalu banyak sesi terminal aktif. Coba lagi sebentar.",
+      })
+    );
+    return {
+      write: () => false,
+      stop: () => {},
+      isRunning: () => false,
+    };
+  }
+
+  activeInteractiveSessions += 1;
+  const startedAt = Date.now();
+  let finished = false;
+  let cancelled = false;
+  let state = "starting";
+  let control = null;
+  let workspace = null;
+  const pendingInput = [];
+  let pendingInputBytes = 0;
+
+  const finish = (event) => {
+    if (finished) return;
+    finished = true;
+    activeInteractiveSessions = Math.max(0, activeInteractiveSessions - 1);
+    control = null;
+    emit(event);
+  };
+
+  const write = (data) => {
+    if (finished) return false;
+    const text = String(data ?? "");
+    if (!text) return true;
+    if (state === "running" && control) {
+      return control.write(text);
+    }
+    const bytes = Buffer.byteLength(text);
+    if (pendingInputBytes + bytes > MAX_INTERACTIVE_PENDING_INPUT_BYTES) return false;
+    pendingInput.push(text);
+    pendingInputBytes += bytes;
+    return true;
+  };
+
+  const stop = () => {
+    if (finished) return;
+    cancelled = true;
+    if (control) control.kill();
+  };
+
+  const run = async () => {
+    try {
+      emit({ type: "state", state: "building" });
+      workspace = await prepareWorkspace({ code });
+      if (cancelled) {
+        finish({
+          type: "exit",
+          phase: "build",
+          ...exitFields({ exitCode: null, signal: null }),
+          stopped: true,
+          durationMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
+      const buildResult = await serializeBuild(async () => {
+        if (cancelled) return null;
+        return buildWorkspace(workspace, {
+          onChunk: (stream, data) => emit({ type: "output", stream, data }),
+          onControl: (nextControl) => {
+            control = nextControl;
+            if (cancelled) nextControl.kill();
+          },
+        });
+      });
+
+      if (!buildResult || cancelled) {
+        finish({
+          type: "exit",
+          phase: "build",
+          ...exitFields({ exitCode: null, signal: null }),
+          stopped: true,
+          durationMs: Date.now() - startedAt,
+        });
+        return;
+      }
+      if (isBuildFailure(buildResult)) {
+        finish({
+          type: "exit",
+          phase: "build",
+          ...exitFields(buildResult),
+          stopped: false,
+          durationMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
+      state = "running";
+      emit({ type: "state", state: "running" });
+      const runResult = await runWorkspace(workspace, {
+        keepStdinOpen: true,
+        timeoutMs: workspace.interactiveTimeoutMs,
+        idleTimeoutMs: workspace.interactiveIdleTimeoutMs,
+        onChunk: (stream, data) => emit({ type: "output", stream, data }),
+        onControl: (nextControl) => {
+          control = nextControl;
+          if (cancelled) {
+            nextControl.kill();
+            return;
+          }
+          for (const chunk of pendingInput.splice(0)) nextControl.write(chunk);
+          pendingInputBytes = 0;
+        },
+      });
+      finish({
+        type: "exit",
+        phase: "run",
+        ...exitFields(runResult),
+        stopped: Boolean(cancelled),
+        durationMs: Date.now() - startedAt,
+      });
+    } catch (err) {
+      if (!finished) {
+        if (err instanceof RunnerUnavailableError) {
+          finish({ type: "error", message: err.message });
+        } else {
+          console.warn("[onsite] interactive runner error:", err);
+          finish({ type: "error", message: "Runner Go gagal dijalankan." });
+        }
+      }
+    } finally {
+      cleanupWorkspace(workspace);
+    }
+  };
+
+  void run();
+  return {
+    write,
+    stop,
+    isRunning: () => !finished && state === "running",
+  };
 }
