@@ -120,6 +120,9 @@ export default function App() {
   const [submitError, setSubmitError] = useState("");
   const [successModalData, setSuccessModalData] = useState<any | null>(null);
   const [isTaskPreviewOpen, setIsTaskPreviewOpen] = useState(false);
+  // Lampiran soal hanya dimuat setelah identitas terverifikasi (NIM + PIN lewat body, bukan URL).
+  const [attachment, setAttachment] = useState<{ url: string; type: string } | null>(null);
+  const [attachmentError, setAttachmentError] = useState("");
   const [isResubmitConfirmOpen, setIsResubmitConfirmOpen] = useState(false);
 
   // Asprak Modals State
@@ -370,6 +373,38 @@ export default function App() {
   }, [availableAssignments, selectedAssignmentId]);
 
   const currentActiveAssignment = availableAssignments.find((a) => a.id === selectedAssignmentId);
+
+  const attachmentRoute = currentActiveAssignment?.attachmentUrl || "";
+  useEffect(() => {
+    setAttachment(null);
+    setAttachmentError("");
+    if (!attachmentRoute || !verifiedStudent) return;
+    let objectUrl = "";
+    let cancelled = false;
+    fetch(attachmentRoute, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nim: verifiedStudent.nim, pin: studentPin }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || "Lampiran soal tidak dapat dimuat.");
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setAttachment({ url: objectUrl, type: blob.type });
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setAttachmentError(err.message);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+    // PIN sengaja tidak jadi dependensi: lampiran dimuat ulang saat identitas atau tugas berganti.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachmentRoute, verifiedStudent]);
 
   // Pengumpulan sendiri (dari lookup server) untuk tugas terpilih
   const existingSubmission = ownSubmission;
@@ -917,7 +952,15 @@ export default function App() {
                       {currentActiveAssignment.description}
                     </div>
 
-                    {currentActiveAssignment.attachmentUrl && (
+                    {currentActiveAssignment.attachmentUrl && !verifiedStudent && (
+                      <p className="text-[11px] text-slate-500 pt-1">
+                        Verifikasi NIM dan PIN di bawah untuk melihat lembar soal asli.
+                      </p>
+                    )}
+                    {currentActiveAssignment.attachmentUrl && verifiedStudent && attachmentError && (
+                      <p role="alert" className="text-[11px] text-rose-600 pt-1">{attachmentError}</p>
+                    )}
+                    {currentActiveAssignment.attachmentUrl && verifiedStudent && attachment && (
                       <div className="space-y-2 pt-1">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <button
@@ -930,7 +973,7 @@ export default function App() {
                           </button>
 
                           <a
-                            href={currentActiveAssignment.attachmentUrl}
+                            href={attachment.url}
                             target="_blank"
                             rel="noreferrer"
                             className="text-[11px] font-mono text-slate-500 hover:text-slate-900 flex items-center gap-1 underline"
@@ -940,10 +983,10 @@ export default function App() {
                           </a>
                         </div>
 
-                        {isTaskPreviewOpen && (
+                        {isTaskPreviewOpen && attachment.type.startsWith("image/") && (
                           <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-xs animate-in fade-in duration-150">
                             <img
-                              src={currentActiveAssignment.attachmentUrl}
+                              src={attachment.url}
                               alt="Lembar Soal Praktikum"
                               className="w-full max-h-96 object-contain rounded-lg border border-slate-100 mx-auto"
                             />

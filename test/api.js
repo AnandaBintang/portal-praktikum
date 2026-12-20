@@ -1857,6 +1857,170 @@ test("terminal WebSocket: Origin harus sama, token Percobaan wajib, pesan besar 
   }
 });
 
+const PDF_BYTES = "%PDF-1.4\nISI-RAHASIA-LAPORAN\n%%EOF";
+const PNG_BYTES = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("ISI-SOAL")]);
+const QUESTIONS_UPLOAD_DIR = path.join(ROOT, "uploads/questions");
+
+/** Taruh berkas uji di folder unggahan dan kaitkan ke submission/tugas di database. */
+function plantUpload(dir, name, content) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, name), content);
+  return () => fs.rmSync(path.join(dir, name), { force: true });
+}
+
+test("unggahan tidak lagi disajikan statis; laporan hanya lewat route berotorisasi per kelas dan pemilik", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  await givePin("9900000002", "222222");
+  const cleanup = plantUpload(SUBMISSIONS_DIR, "lap_uji_unduh.pdf", PDF_BYTES);
+  await sql("UPDATE submissions SET file_path='/uploads/submissions/lap_uji_unduh.pdf', file_name='laporan-saya.pdf' WHERE id='sub-if'");
+  const server = await startServer(testDbEnv);
+  try {
+    const direct = await client(server).request("GET", "/uploads/submissions/lap_uji_unduh.pdf");
+    assert.ok(!direct.text.includes("ISI-RAHASIA-LAPORAN"), "mount statis /uploads harus hilang");
+
+    const anon = client(server);
+    assert.equal((await anon.request("GET", "/api/submissions/sub-if/file")).status, 401);
+    const asprakBd = await loginReady(server, "asprak.bd");
+    assert.equal((await asprakBd.request("GET", "/api/submissions/sub-if/file")).status, 403, "kelas lain");
+    const asprakIf = await loginReady(server, "asprak.if");
+    const ok = await asprakIf.request("GET", "/api/submissions/sub-if/file");
+    assert.equal(ok.status, 200);
+    assert.match(ok.headers.get("content-type"), /application\/pdf/);
+    assert.ok(ok.text.includes("ISI-RAHASIA-LAPORAN"));
+    assert.equal((await asprakIf.request("GET", "/api/submissions/tidak-ada/file")).status, 404);
+
+    // Daftar pengelola memuat tautan route, bukan path mentah di disk.
+    const list = await asprakIf.request("GET", "/api/submissions");
+    assert.equal(list.body.data[0].filePath, "/api/submissions/sub-if/file");
+    assert.ok(!list.text.includes("lap_uji_unduh"));
+
+    // Mahasiswa: hanya laporannya sendiri, dengan NIM + PIN di body (bukan URL).
+    const own = (pin, nim = "9900000001") => anon.request("POST", "/api/submissions/sub-if/file", { nim, pin });
+    assert.equal((await own(undefined)).status, 401);
+    assert.equal((await own("000000")).status, 401);
+    assert.equal((await own("222222", "9900000002")).status, 404, "laporan milik mahasiswa lain");
+    const mine = await own("123456");
+    assert.equal(mine.status, 200);
+    assert.ok(mine.text.includes("ISI-RAHASIA-LAPORAN"));
+
+    // Path di database tidak boleh keluar dari folder unggahan.
+    await sql("UPDATE submissions SET file_path='/uploads/submissions/../../.env' WHERE id='sub-if'");
+    assert.equal((await asprakIf.request("GET", "/api/submissions/sub-if/file")).status, 404);
+  } finally {
+    cleanup();
+    await server.stop();
+  }
+});
+
+test("lampiran soal: manager sesuai wewenang, mahasiswa hanya peserta tugas dengan PIN; tautan publik tak memuat path disk", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  await givePin("9900000002", "222222");
+  const cleanup = plantUpload(QUESTIONS_UPLOAD_DIR, "soal_uji_lampiran.png", PNG_BYTES);
+  await sql("UPDATE assignments SET attachment_url='/uploads/questions/soal_uji_lampiran.png' WHERE id='asg-if'");
+  const server = await startServer(testDbEnv);
+  try {
+    const anon = client(server);
+    const listed = await anon.request("GET", "/api/assignments");
+    const asg = listed.body.data.find((a) => a.id === "asg-if");
+    assert.equal(asg.attachmentUrl, "/api/assignments/asg-if/attachment");
+    assert.ok(!listed.text.includes("soal_uji_lampiran"));
+    assert.equal((await anon.request("GET", "/api/assignments/asg-bd")).body.data.attachmentUrl || "", "", "tanpa lampiran tetap kosong");
+
+    assert.equal((await anon.request("GET", "/api/assignments/asg-if/attachment")).status, 401);
+    assert.equal((await (await loginReady(server, "asprak.bd")).request("GET", "/api/assignments/asg-if/attachment")).status, 403);
+    const manager = await (await loginReady(server, "asprak.if")).request("GET", "/api/assignments/asg-if/attachment");
+    assert.equal(manager.status, 200);
+    assert.match(manager.headers.get("content-type"), /image\/png/);
+
+    const student = (nim, pin) => anon.request("POST", "/api/assignments/asg-if/attachment", { nim, pin });
+    assert.equal((await student("9900000001", undefined)).status, 401);
+    assert.equal((await student("9900000001", "000000")).status, 401);
+    assert.equal((await student("9900000002", "222222")).status, 403, "bukan kelas target");
+    assert.equal((await student("9900000001", "123456")).status, 200);
+  } finally {
+    cleanup();
+    await server.stop();
+  }
+});
+
+test("unggahan laporan: nama acak tak tertebak, isi diverifikasi signature, berkas lama dihapus saat resubmit", async () => {
+  await seedClasses();
+  await sql("DELETE FROM submissions");
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const send = async (fileName, content) => {
+      const form = new FormData();
+      form.append("assignmentId", "asg-if");
+      form.append("studentNim", "9900000001");
+      form.append("studentPin", "123456");
+      form.append("pdfFile", new Blob([content]), fileName);
+      const res = await fetch(`${server.url}/api/submissions`, { method: "POST", body: form, signal: AbortSignal.timeout(15000) });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    };
+    const before = countSubmissionFiles();
+    for (const [name, content] of [["palsu.pdf", "ini bukan pdf"], ["palsu.zip", PDF_BYTES], ["kosong.zip", ""]]) {
+      const res = await send(name, content);
+      assert.equal(res.status, 400, `${name}: ${JSON.stringify(res.body)}`);
+      assert.match(res.body.message, /PDF atau ZIP/);
+    }
+    assert.equal(countSubmissionFiles(), before, "berkas palsu dibuang");
+
+    const first = await send("pertama.zip", "PK\x03\x04 isi pertama");
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const [row1] = await sql("SELECT file_path FROM submissions WHERE student_nim='9900000001'");
+    assert.match(row1.file_path, /^\/uploads\/submissions\/lap_[0-9a-f]{32}\.zip$/);
+    const firstOnDisk = path.join(SUBMISSIONS_DIR, path.basename(row1.file_path));
+    assert.ok(fs.existsSync(firstOnDisk));
+
+    const second = await send("kedua.zip", "PK\x03\x04 isi kedua");
+    assert.equal(second.status, 200, JSON.stringify(second.body));
+    const [row2] = await sql("SELECT file_path, file_name FROM submissions WHERE student_nim='9900000001'");
+    assert.notEqual(row2.file_path, row1.file_path);
+    assert.equal(row2.file_name, "kedua.zip");
+    assert.ok(!fs.existsSync(firstOnDisk), "berkas lama dihapus setelah record baru tersimpan");
+    assert.ok(fs.existsSync(path.join(SUBMISSIONS_DIR, path.basename(row2.file_path))));
+  } finally {
+    await server.stop();
+  }
+});
+
+test("lampiran soal baru: tipe diverifikasi signature dan nama berkas acak; generate-details tidak menyimpan berkas", async () => {
+  await seedClasses();
+  const server = await startServer({ ...testDbEnv, NINE_ROUTER_URL: "http://127.0.0.1:1/v1/chat/completions" }); // layanan AI mati: hermetik
+  try {
+    const manager = await loginReady(server, "asprak.if");
+    const create = async (fileName, content) => {
+      const form = new FormData();
+      for (const [k, v] of Object.entries({ title: "Tugas Lampiran", description: "Deskripsi", deadline: "2099-01-01T00:00:00Z", prodi: "informatika", targetClasses: JSON.stringify(["IF-50-REG-04"]), week: "3" })) form.append(k, v);
+      form.append("attachment", new Blob([content]), fileName);
+      const res = await fetch(`${server.url}/api/assignments`, { method: "POST", headers: { Cookie: manager.cookie }, body: form, signal: AbortSignal.timeout(15000) });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    };
+    const before = countQuestionFiles();
+    assert.equal((await create("soal.png", "bukan png")).status, 400);
+    assert.equal((await create("soal.exe", PNG_BYTES)).status, 400, "ekstensi di luar daftar");
+    assert.equal(countQuestionFiles(), before, "berkas ditolak dibuang");
+
+    const ok = await create("soal.png", PNG_BYTES);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const [row] = await sql("SELECT id, attachment_url FROM assignments WHERE title='Tugas Lampiran'");
+    assert.match(row.attachment_url, /^\/uploads\/questions\/soal_[0-9a-f]{32}\.png$/);
+    assert.equal(ok.body.data.attachmentUrl, `/api/assignments/${row.id}/attachment`);
+
+    const form = new FormData();
+    form.append("week", "1");
+    form.append("attachment", new Blob([PNG_BYTES]), "analisis.png");
+    const gen = await fetch(`${server.url}/api/assignments/generate-details`, { method: "POST", headers: { Cookie: manager.cookie }, body: form, signal: AbortSignal.timeout(60000) });
+    assert.ok(!(await gen.text()).includes("/uploads/"), "respons tidak memuat path disk");
+    assert.equal(countQuestionFiles(), before + 1, "berkas analisis sekali pakai dibuang");
+  } finally {
+    await server.stop();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

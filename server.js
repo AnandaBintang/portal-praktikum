@@ -26,7 +26,8 @@ import {
 import { mirrorToMysql } from "./server/mysqlMirror.js";
 import { lockLegacyPasswords } from "./server/userStore.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions } from "./server/mysqlRead.js";
-import { buildStudentCheck } from "./server/studentCheck.js";
+import { buildStudentCheck, prodiForClass } from "./server/studentCheck.js";
+import { extOf, hasExpectedSignature, MIME_BY_EXT, QUESTION_EXTS, randomUploadName, storedFileName, SUBMISSION_EXTS } from "./server/uploads.js";
 import * as onsiteStore from "./server/onsiteStore.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
 import { attachOnsiteTerminal } from "./server/onsiteTerminal.js";
@@ -87,8 +88,7 @@ const SUBMISSIONS_DIR = path.join(UPLOADS_DIR, "submissions");
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 });
 
-// Serve uploaded files statically
-app.use("/uploads", express.static(UPLOADS_DIR));
+// Unggahan sengaja tidak disajikan statis: unduhan lewat route berotorisasi (lihat /file dan /attachment).
 
 // Serve public directory (templates, static assets)
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -99,26 +99,51 @@ if (fs.existsSync(PUBLIC_DIR)) {
 // Configure Multer for File Uploads
 const questionStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, QUESTIONS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const safeName = `soal_${Date.now()}_${Math.random().toString(36).substring(2, 7)}${ext}`;
-    cb(null, safeName);
-  },
+  filename: (_req, file, cb) => cb(null, randomUploadName("soal", file.originalname)),
 });
 
 const submissionStorage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, SUBMISSIONS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const safeName = `lap_${Date.now()}_${Math.random().toString(36).substring(2, 7)}${ext}`;
-    cb(null, safeName);
-  },
+  filename: (_req, file, cb) => cb(null, randomUploadName("lap", file.originalname)),
 });
 
 const uploadQuestion = multer({
   storage: questionStorage,
   limits: { fileSize: 15 * 1024 * 1024 }, // 15MB limit
+  fileFilter: (_req, file, cb) => {
+    if (QUESTION_EXTS.has(extOf(file.originalname))) cb(null, true);
+    else cb(Object.assign(new Error("Lampiran soal harus berupa PDF atau gambar (PNG, JPG, GIF, WebP)!"), { status: 400 }));
+  },
 });
+
+/** Setelah multer: isi berkas harus cocok dengan ekstensinya (signature), kalau tidak dibuang dengan 400. */
+const verifyUploadContent = (message) => async (req, res, next) => {
+  if (req.file && !(await hasExpectedSignature(req.file.path, extOf(req.file.originalname)))) {
+    fs.unlink(req.file.path, () => {});
+    return res.status(400).json({ success: false, message });
+  }
+  next();
+};
+const verifySubmissionContent = verifyUploadContent("Isi berkas tidak sesuai formatnya. Unggah PDF atau ZIP yang valid!");
+const verifyQuestionContent = verifyUploadContent("Isi lampiran tidak sesuai formatnya. Unggah PDF atau gambar yang valid!");
+
+/** Kirim berkas dari folder unggahan; path di database hanya dipakai sebagai nama (tak bisa keluar folder). */
+function sendStoredFile(res, dir, storedPath, downloadName) {
+  const name = storedFileName(storedPath);
+  const full = name && path.join(dir, name);
+  if (!full || !fs.existsSync(full)) {
+    return res.status(404).json({ success: false, message: "Berkas tidak ditemukan." });
+  }
+  const ext = extOf(name);
+  res.setHeader("Content-Type", MIME_BY_EXT[ext] || "application/octet-stream");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Content-Disposition", `${ext === ".zip" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(downloadName || name)}`);
+  return res.sendFile(full);
+}
+
+/** Respons ke klien memuat rute unduhan, bukan path di disk. */
+const presentAssignment = (a) => (a?.attachmentUrl ? { ...a, attachmentUrl: `/api/assignments/${a.id}/attachment` } : a);
+const presentSubmission = (s) => (s?.filePath ? { ...s, filePath: `/api/submissions/${s.id}/file` } : s);
 
 const uploadSubmission = multer({
   storage: submissionStorage,
@@ -387,7 +412,7 @@ app.get("/api/assignments", loadOptionalManager, async (req, res) => {
     assignments = filterAssignmentsForStudent(assignments, prodi, studentClass);
   }
 
-  if (!manager) return res.json({ success: true, data: assignments });
+  if (!manager) return res.json({ success: true, data: assignments.map(presentAssignment) });
 
   // Enrich with stats
   const enriched = assignments.map((asg) => {
@@ -404,7 +429,7 @@ app.get("/api/assignments", loadOptionalManager, async (req, res) => {
     }
 
     return {
-      ...asg,
+      ...presentAssignment(asg),
       totalSubmitted: asgSubs.length,
       totalGraded: gradedCount,
       totalStudents: eligibleStudents.length,
@@ -418,11 +443,15 @@ app.get("/api/assignments/:id", async (req, res) => {
   const assignments = await loadAssignmentsForRead();
   const asg = assignments.find((a) => a.id === req.params.id);
   if (!asg) return res.status(404).json({ success: false, message: "Tugas tidak ditemukan" });
-  res.json({ success: true, data: asg });
+  res.json({ success: true, data: presentAssignment(asg) });
 });
 
 // Auto-generate Title & Description from Uploaded Question File
-app.post("/api/assignments/generate-details", requireManager, uploadQuestion.single("attachment"), async (req, res) => {
+app.post("/api/assignments/generate-details", requireManager, uploadQuestion.single("attachment"), verifyQuestionContent, async (req, res) => {
+  // Berkas hanya untuk dianalisis; tidak disimpan.
+  res.on("finish", () => {
+    if (req.file) fs.unlink(req.file.path, () => {});
+  });
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: "Berkas soal tidak ditemukan!" });
@@ -430,20 +459,14 @@ app.post("/api/assignments/generate-details", requireManager, uploadQuestion.sin
     const weekNum = parseInt(req.body.week, 10) || 1;
     const filePath = path.join(QUESTIONS_DIR, req.file.filename);
     const details = await generateAssignmentDetailsFromFile(filePath, req.file.mimetype, weekNum);
-    res.json({
-      success: true,
-      title: details.title,
-      description: details.description,
-      fileName: req.file.filename,
-      attachmentUrl: `/uploads/questions/${req.file.filename}`,
-    });
+    res.json({ success: true, title: details.title, description: details.description });
   } catch (err) {
     console.error(`[${req.id}] Generate details error:`, err);
     res.status(500).json({ success: false, message: "Gagal menganalisis berkas soal!" });
   }
 });
 
-app.post("/api/assignments", requireManager, uploadQuestion.single("attachment"), async (req, res) => {
+app.post("/api/assignments", requireManager, uploadQuestion.single("attachment"), verifyQuestionContent, async (req, res) => {
   const { title, course, description, deadline, week, prodi, targetClasses, isGroupTask } = req.body;
 
   if (!deadline) {
@@ -502,10 +525,10 @@ app.post("/api/assignments", requireManager, uploadQuestion.single("attachment")
   assignments.push(newAssignment);
   await writeJson("assignments.json", assignments);
 
-  res.json({ success: true, data: newAssignment });
+  res.json({ success: true, data: presentAssignment(newAssignment) });
 });
 
-app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachment"), async (req, res) => {
+app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachment"), verifyQuestionContent, async (req, res) => {
   const assignments = await loadAssignmentsForRead();
   const index = assignments.findIndex((a) => a.id === req.params.id);
 
@@ -560,7 +583,7 @@ app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachmen
   };
 
   await writeJson("assignments.json", assignments);
-  res.json({ success: true, data: assignments[index] });
+  res.json({ success: true, data: presentAssignment(assignments[index]) });
 });
 
 app.delete("/api/assignments/:id", requireManager, async (req, res) => {
@@ -576,6 +599,25 @@ app.delete("/api/assignments/:id", requireManager, async (req, res) => {
 
   await writeJson("assignments.json", assignments);
   res.json({ success: true, message: "Tugas berhasil dihapus!" });
+});
+
+// Lampiran soal: pengelola sesuai wewenang (sesi) atau peserta tugas dengan NIM + PIN (body, bukan URL).
+app.get("/api/assignments/:id/attachment", requireManager, async (req, res) => {
+  const asg = (await loadAssignmentsForRead()).find((a) => a.id === req.params.id);
+  if (!asg?.attachmentUrl) return res.status(404).json({ success: false, message: "Lampiran tidak ditemukan." });
+  if (filterAssignmentsForUser([asg], req.user).length === 0) return forbidScope(res, "membuka lampiran tugas ini");
+  sendStoredFile(res, QUESTIONS_DIR, asg.attachmentUrl);
+});
+
+app.post("/api/assignments/:id/attachment", async (req, res) => {
+  const student = await authenticateStudent(req, res, req.body?.nim, req.body?.pin);
+  if (!student) return;
+  const asg = (await loadAssignmentsForRead()).find((a) => a.id === req.params.id);
+  if (!asg?.attachmentUrl) return res.status(404).json({ success: false, message: "Lampiran tidak ditemukan." });
+  if (filterAssignmentsForStudent([asg], prodiForClass(student.class), student.class).length === 0) {
+    return forbidScope(res, "membuka lampiran tugas ini");
+  }
+  sendStoredFile(res, QUESTIONS_DIR, asg.attachmentUrl);
 });
 
 // ── CEK TUGAS MAHASISWA ──
@@ -799,11 +841,27 @@ app.get("/api/submissions", requireManager, async (req, res) => {
     submissions = submissions.filter((s) => s.studentNim === studentNim);
   }
 
-  res.json({ success: true, data: submissions });
+  res.json({ success: true, data: submissions.map(presentSubmission) });
+});
+
+// Berkas laporan: pengelola sesuai kelas (sesi) atau pemiliknya dengan NIM + PIN (body, bukan URL).
+app.get("/api/submissions/:id/file", requireManager, async (req, res) => {
+  const sub = (await loadSubmissionsForRead()).find((s) => s.id === req.params.id);
+  if (!sub?.filePath) return res.status(404).json({ success: false, message: "Berkas tidak ditemukan." });
+  if (!isClassAuthorized(req.user, sub.studentClass)) return forbidScope(res, "membuka berkas ini");
+  sendStoredFile(res, SUBMISSIONS_DIR, sub.filePath, sub.fileName);
+});
+
+app.post("/api/submissions/:id/file", async (req, res) => {
+  const student = await authenticateStudent(req, res, req.body?.nim, req.body?.pin);
+  if (!student) return;
+  const sub = (await loadSubmissionsForRead()).find((s) => s.id === req.params.id && s.studentNim === student.nim);
+  if (!sub?.filePath) return res.status(404).json({ success: false, message: "Berkas tidak ditemukan." });
+  sendStoredFile(res, SUBMISSIONS_DIR, sub.filePath, sub.fileName);
 });
 
 // Student Submission Endpoint (Public)
-app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res, next) => {
+app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissionContent, async (req, res, next) => {
   // Berkas hanya dipertahankan untuk pengumpulan yang berhasil; jalur penolakan mana pun membuangnya.
   res.on("finish", () => {
     if (req.file && res.statusCode >= 400) fs.unlink(req.file.path, () => {});
@@ -921,6 +979,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       : [student];
 
     const touchedIds = [];
+    const replacedFiles = [];
     let anyResubmission = false;
 
     for (const member of targets) {
@@ -935,6 +994,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
 
       if (isResubmission) {
         const prev = submissions[existingIndex];
+        replacedFiles.push(prev.filePath);
         previousSubmissionInfo = {
           previousSubmittedAt: prev.submittedAt,
           previousFileName: prev.fileName,
@@ -1024,6 +1084,13 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     }
 
     await writeJson("submissions.json", submissions);
+
+    // Berkas lama dibuang setelah record baru tersimpan, kecuali masih dipakai submission lain (berkas kelompok).
+    const stillUsed = new Set(submissions.map((s) => storedFileName(s.filePath)));
+    for (const oldPath of replacedFiles) {
+      const oldName = storedFileName(oldPath);
+      if (oldName && !stillUsed.has(oldName)) fs.unlink(path.join(SUBMISSIONS_DIR, oldName), () => {});
+    }
 
     // Respond to student cleanly WITHOUT exposing autograding score
     res.json({
@@ -1130,7 +1197,7 @@ app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
   }
 
   await writeJson("submissions.json", submissions);
-  res.json({ success: true, data: submissions[index], groupPropagated });
+  res.json({ success: true, data: presentSubmission(submissions[index]), groupPropagated });
 });
 
 /** Pengumpulan VALIDATED yang belum dibuka kuncinya oleh pengelola. */
@@ -1153,7 +1220,7 @@ app.post("/api/submissions/:id/unlock-resubmit", requireManager, async (req, res
     submissions[i] = { ...s, resubmitUnlockedBy: req.user.name || "Pengajar", resubmitUnlockedAt: unlockedAt };
   }
   await writeJson("submissions.json", submissions);
-  res.json({ success: true, data: submissions.find((s) => s.id === target.id) });
+  res.json({ success: true, data: presentSubmission(submissions.find((s) => s.id === target.id)) });
 });
 
 /**
@@ -1180,7 +1247,7 @@ app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
   };
 
   await writeJson("submissions.json", submissions);
-  res.json({ success: true, data: submissions[index] });
+  res.json({ success: true, data: presentSubmission(submissions[index]) });
 });
 
 // ── REKAP CSV EXPORT ──
