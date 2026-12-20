@@ -2021,6 +2021,113 @@ test("lampiran soal baru: tipe diverifikasi signature dan nama berkas acak; gene
   }
 });
 
+test("ID tugas tidak bertabrakan setelah penghapusan, juga untuk pembuatan bersamaan; ID lama tetap valid", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const create = async (title) => {
+      const res = await admin.request("POST", "/api/assignments", { ...newAssignment("informatika", ["IF-50-REG-04"]), title });
+      assert.equal(res.status, 200, res.text);
+      return res.body.data.id;
+    };
+    const [a, b, c] = [await create("A"), await create("B"), await create("C")];
+    assert.equal((await admin.request("DELETE", `/api/assignments/${b}`)).status, 200);
+    const [d, e] = await Promise.all([create("D"), create("E")]);
+
+    const ids = [a, c, d, e];
+    assert.equal(new Set(ids).size, 4, `ID tabrakan: ${ids}`);
+    assert.ok(!ids.includes(b) && d !== b && e !== b, "ID yang sudah dihapus tidak dipakai ulang");
+    const list = (await admin.request("GET", "/api/assignments")).body.data;
+    const titles = Object.fromEntries(list.map((x) => [x.id, x.title]));
+    assert.deepEqual([titles[a], titles[c], titles[d], titles[e]], ["A", "C", "D", "E"], "tidak ada tugas yang tertimpa");
+    assert.equal((await admin.request("GET", "/api/assignments/asg-if")).status, 200, "ID lama tetap valid");
+    assert.equal((await admin.request("GET", `/api/assignments/${b}`)).status, 404);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("hapus tugas atau mahasiswa yang masih dirujuk ditolak 409 dan data tetap ada; yang tak dirujuk benar-benar terhapus", async () => {
+  await seedClasses();
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000009', 'Mhs Quiz Saja', 'IF-50-REG-04'), ('9900000010', 'Mhs Bebas', 'IF-50-REG-04')");
+  await sql("INSERT INTO quiz_bonus_entries (id, quiz_bonus_id, rank_no, student_nim, behavior, points) VALUES ('qe-uji', 'qb-if', 1, '9900000009', 'points', 5)");
+  await sql("INSERT INTO assignments (id, week, title, prodi, target_classes, deadline) VALUES ('asg-bebas', 9, 'Tugas Bebas', 'informatika', '[\"IF-50-REG-04\"]', '2099-01-01 00:00:00')");
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const hasNim = async (nim) => (await admin.request("GET", "/api/students")).body.data.some((s) => s.nim === nim);
+    const hasAsg = async (id) => (await admin.request("GET", "/api/assignments")).body.data.some((a) => a.id === id);
+
+    for (const nim of ["9900000001", "9900000009"]) {
+      const res = await admin.request("DELETE", `/api/students/${nim}`);
+      assert.equal(res.status, 409, `${nim}: ${res.text}`);
+      assert.match(res.body.message, /tidak dapat dihapus/);
+      assert.ok(await hasNim(nim), `${nim} harus tetap ada`);
+    }
+    for (const id of ["asg-if"]) {
+      const res = await admin.request("DELETE", `/api/assignments/${id}`);
+      assert.equal(res.status, 409, res.text);
+      assert.ok(await hasAsg(id));
+    }
+    await sql("INSERT INTO quiz_bonus (id, assignment_id, week, student_class, prodi) VALUES ('qb-bebas', 'asg-bebas', 9, 'IF-50-REG-04', 'informatika')");
+    assert.equal((await admin.request("DELETE", "/api/assignments/asg-bebas")).status, 409, "dirujuk bonus quiz");
+    await sql("DELETE FROM quiz_bonus WHERE id='qb-bebas'");
+
+    assert.equal((await admin.request("DELETE", "/api/students/9900000010")).status, 200);
+    assert.ok(!(await hasNim("9900000010")), "respons sukses harus sesuai keadaan tersimpan");
+    assert.equal((await admin.request("DELETE", "/api/assignments/asg-bebas")).status, 200);
+    assert.ok(!(await hasAsg("asg-bebas")));
+    assert.equal((await admin.request("DELETE", "/api/students/9900000010")).status, 404, "sudah hilang");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("impor mahasiswa massal atomik; NIM dan data tak valid ditolak; NIM ganda dari dua permintaan bersamaan hanya satu yang lolos", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const nims = async () => (await sql("SELECT nim FROM students")).map((r) => r.nim).sort();
+    const before = await nims();
+
+    // Kegagalan di tengah operasi (trigger uji) membatalkan seluruh impor.
+    await sql("DROP TRIGGER IF EXISTS trg_uji_gagal");
+    await sql("CREATE TRIGGER trg_uji_gagal BEFORE INSERT ON students FOR EACH ROW BEGIN IF NEW.nim = '9999999999' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'gagal uji'; END IF; END");
+    try {
+      const failed = await admin.request("POST", "/api/students/bulk", { csvText: "9900000011,Satu,IF-50-REG-04\n9999999999,Dua,IF-50-REG-04\n9900000012,Tiga,IF-50-REG-04" });
+      assert.equal(failed.status, 500);
+      assert.deepEqual(await nims(), before, "tidak ada baris yang tersisa dari impor yang gagal");
+    } finally {
+      await sql("DROP TRIGGER IF EXISTS trg_uji_gagal");
+    }
+
+    const ok = await admin.request("POST", "/api/students/bulk", { csvText: "9900000011,Satu,IF-50-REG-04\n9900000012,Dua,IF-50-REG-04\n9900000001,Sudah Ada,IF-50-REG-04" });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(ok.body.addedCount, 2, "NIM yang sudah ada dilewati");
+    assert.equal((await sql("SELECT name FROM students WHERE nim='9900000001'"))[0].name, "Mhs Informatika", "tidak menimpa data lama");
+
+    for (const csvText of ["abc,Nama,IF-50-REG-04", "９９００００００２０,Nama,IF-50-REG-04", `99000000${"1".repeat(30)},Nama,IF-50-REG-04`]) {
+      assert.equal((await admin.request("POST", "/api/students/bulk", { csvText })).status, 400, csvText);
+    }
+    assert.equal((await admin.request("POST", "/api/students", { nim: "12", name: "Pendek" })).status, 400);
+
+    const [one, two] = await Promise.all([1, 2].map((i) => admin.request("POST", "/api/students", { nim: "9900000030", name: `Ganda ${i}`, studentClass: "IF-50-REG-04" })));
+    assert.deepEqual([one.status, two.status].sort(), [200, 400], "satu berhasil, satu ditolak sebagai NIM ganda");
+    assert.equal((await sql("SELECT nim FROM students WHERE nim='9900000030'")).length, 1);
+
+    // PUT hanya mengubah baris itu; PIN tidak ikut tersentuh.
+    await givePin("9900000011", "123456");
+    assert.equal((await admin.request("PUT", "/api/students/9900000011", { name: "Satu Baru" })).status, 200);
+    const [row] = await sql("SELECT name, pin_hash FROM students WHERE nim='9900000011'");
+    assert.equal(row.name, "Satu Baru");
+    assert.ok(row.pin_hash, "PIN tetap ada setelah edit nama");
+  } finally {
+    await server.stop();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

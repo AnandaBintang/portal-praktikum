@@ -15,6 +15,7 @@ import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import {
   authenticateStudent,
+  NIM_FORMAT,
   findStudent,
   generatePin,
   nimsWithPin,
@@ -24,6 +25,7 @@ import {
   validateNewPin,
 } from "./server/studentPins.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
+import * as repo from "./server/repo.js";
 import { lockLegacyPasswords } from "./server/userStore.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions } from "./server/mysqlRead.js";
 import { buildStudentCheck, prodiForClass } from "./server/studentCheck.js";
@@ -505,11 +507,7 @@ app.post("/api/assignments", requireManager, uploadQuestion.single("attachment")
     finalDescription = `Tugas Mandiri Week ${weekNum}: Kerjakan instruksi sesuai berkas lampiran praktikum.`;
   }
 
-  const assignments = await loadAssignmentsForRead();
-  const newId = `week-${String(assignments.length + 1).padStart(2, "0")}`;
-
   const newAssignment = {
-    id: newId,
     week: weekNum,
     title: finalTitle,
     course: (course || "Algoritma & Pemrograman 1").trim(),
@@ -518,14 +516,11 @@ app.post("/api/assignments", requireManager, uploadQuestion.single("attachment")
     description: finalDescription,
     deadline: new Date(deadline).toISOString(),
     attachmentUrl,
-    createdAt: new Date().toISOString(),
     isGroupTask: isGroupTask === true || isGroupTask === "true",
   };
 
-  assignments.push(newAssignment);
-  await writeJson("assignments.json", assignments);
-
-  res.json({ success: true, data: presentAssignment(newAssignment) });
+  const created = await repo.insertAssignment(newAssignment);
+  res.json({ success: true, data: presentAssignment(created) });
 });
 
 app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachment"), verifyQuestionContent, async (req, res) => {
@@ -582,22 +577,20 @@ app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachmen
       : (current.isGroupTask || false),
   };
 
-  await writeJson("assignments.json", assignments);
+  await repo.updateAssignment(assignments[index]);
   res.json({ success: true, data: presentAssignment(assignments[index]) });
 });
 
 app.delete("/api/assignments/:id", requireManager, async (req, res) => {
-  let assignments = await loadAssignmentsForRead();
-  const target = assignments.find((a) => a.id === req.params.id);
-  if (target && !canManageAssignment(req.user, target)) return forbidScope(res, "menghapus tugas ini");
-  const initialLen = assignments.length;
-  assignments = assignments.filter((a) => a.id !== req.params.id);
+  const target = (await loadAssignmentsForRead()).find((x) => x.id === req.params.id);
+  if (!target) return res.status(404).json({ success: false, message: "Tugas tidak ditemukan!" });
+  if (!canManageAssignment(req.user, target)) return forbidScope(res, "menghapus tugas ini");
 
-  if (assignments.length === initialLen) {
+  if (!(await repo.deleteAssignment(target.id))) {
     return res.status(404).json({ success: false, message: "Tugas tidak ditemukan!" });
   }
-
-  await writeJson("assignments.json", assignments);
+  const attachment = storedFileName(target.attachmentUrl);
+  if (attachment) fs.unlink(path.join(QUESTIONS_DIR, attachment), () => {});
   res.json({ success: true, message: "Tugas berhasil dihapus!" });
 });
 
@@ -667,70 +660,60 @@ app.get("/api/students", requireManager, async (req, res) => {
   res.json({ success: true, data: students.map((s) => ({ ...s, hasPin: withPin.has(s.nim) })) });
 });
 
+/** Mengembalikan pesan galat untuk data mahasiswa yang tak valid, atau null. */
+function studentDataProblem({ nim, name, class: cls }) {
+  if (!NIM_FORMAT.test(nim)) return `NIM ${String(nim).slice(0, 40)} tidak valid: harus 6-20 digit angka.`;
+  if (!name || name.length > 255) return "Nama wajib diisi (maksimal 255 karakter).";
+  if (!cls || cls.length > 32) return "Kelas wajib diisi (maksimal 32 karakter).";
+  return null;
+}
+
 app.post("/api/students", requireManager, async (req, res) => {
   const { nim, name, studentClass } = req.body;
   if (!nim || !name) {
     return res.status(400).json({ success: false, message: "NIM dan Nama wajib diisi!" });
   }
-  const newClass = (studentClass || "IF-50-REG-04").trim();
-  if (!isClassAuthorized(req.user, newClass)) return forbidScope(res, "menambah mahasiswa di kelas ini");
+  const newStudent = { nim: String(nim).trim(), name: String(name).trim(), class: (studentClass || "IF-50-REG-04").trim() };
+  const problem = studentDataProblem(newStudent);
+  if (problem) return res.status(400).json({ success: false, message: problem });
+  if (!isClassAuthorized(req.user, newStudent.class)) return forbidScope(res, "menambah mahasiswa di kelas ini");
 
-  const students = await loadStudentsForRead();
-  const cleanNim = nim.trim();
-
-  if (students.some((s) => s.nim === cleanNim)) {
-    return res.status(400).json({ success: false, message: `NIM ${cleanNim} sudah terdaftar!` });
+  if (!(await repo.insertStudent(newStudent))) {
+    return res.status(400).json({ success: false, message: `NIM ${newStudent.nim} sudah terdaftar!` });
   }
-
-  const newStudent = {
-    nim: cleanNim,
-    name: name.trim(),
-    class: newClass,
-  };
-
-  students.push(newStudent);
-  // Sort alphabetically by name
-  students.sort((a, b) => a.name.localeCompare(b.name));
-  await writeJson("students.json", students);
-
   res.json({ success: true, data: newStudent });
 });
 
 app.put("/api/students/:nim", requireManager, async (req, res) => {
-  const students = await loadStudentsForRead();
-  const index = students.findIndex((s) => s.nim === req.params.nim);
-
-  if (index === -1) {
+  const current = (await loadStudentsForRead()).find((s) => s.nim === req.params.nim);
+  if (!current) {
     return res.status(404).json({ success: false, message: "Mahasiswa tidak ditemukan!" });
   }
 
   const { name, studentClass } = req.body;
-  const nextClass = studentClass ? studentClass.trim() : students[index].class;
-  if (!isClassAuthorized(req.user, students[index].class) || !isClassAuthorized(req.user, nextClass)) {
+  const next = {
+    nim: current.nim,
+    name: name ? String(name).trim() : current.name,
+    class: studentClass ? String(studentClass).trim() : current.class,
+  };
+  if (!isClassAuthorized(req.user, current.class) || !isClassAuthorized(req.user, next.class)) {
     return forbidScope(res, "mengubah mahasiswa ini");
   }
-  students[index] = {
-    ...students[index],
-    name: name ? name.trim() : students[index].name,
-    class: nextClass,
-  };
+  const problem = studentDataProblem(next);
+  if (problem) return res.status(400).json({ success: false, message: problem });
 
-  await writeJson("students.json", students);
-  res.json({ success: true, data: students[index] });
+  await repo.updateStudent(next.nim, next);
+  res.json({ success: true, data: next });
 });
 
 app.delete("/api/students/:nim", requireManager, async (req, res) => {
-  let students = await loadStudentsForRead();
-  const target = students.find((s) => s.nim === req.params.nim);
-  if (target && !isClassAuthorized(req.user, target.class)) return forbidScope(res, "menghapus mahasiswa ini");
-  const initialLen = students.length;
-  students = students.filter((s) => s.nim !== req.params.nim);
+  const target = (await loadStudentsForRead()).find((s) => s.nim === req.params.nim);
+  if (!target) return res.status(404).json({ success: false, message: "Mahasiswa tidak ditemukan!" });
+  if (!isClassAuthorized(req.user, target.class)) return forbidScope(res, "menghapus mahasiswa ini");
 
-  if (students.length === initialLen) {
+  if (!(await repo.deleteStudent(target.nim))) {
     return res.status(404).json({ success: false, message: "Mahasiswa tidak ditemukan!" });
   }
-
-  await writeJson("students.json", students);
   res.json({ success: true, message: "Mahasiswa berhasil dihapus!" });
 });
 
@@ -741,29 +724,25 @@ app.post("/api/students/bulk", requireManager, async (req, res) => {
   }
 
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  const students = await loadStudentsForRead();
-  let addedCount = 0;
 
   // Format: NIM, Nama, [Kelas]. Satu baris di luar wewenang menolak seluruh impor.
   const rows = lines
     .map((line) => line.split(/[,;\t]/).map((p) => p.trim()))
     .filter((parts) => parts.length >= 2 && parts[0] && parts[1])
-    .map(([nim, name, cls]) => ({ nim, name, class: cls || defaultClass || "IF-50-REG-04" }));
+    .map(([nim, name, cls]) => ({ nim, name, class: String(cls || defaultClass || "IF-50-REG-04").trim() }));
   if (rows.some((r) => !isClassAuthorized(req.user, r.class))) {
     return forbidScope(res, "menambah mahasiswa di kelas pada daftar ini");
   }
 
+  // Satu baris tak valid menolak seluruh impor; baris ganda dalam CSV memakai kemunculan pertama.
   for (const row of rows) {
-    if (!students.some((s) => s.nim === row.nim)) {
-      students.push(row);
-      addedCount++;
-    }
+    const problem = studentDataProblem(row);
+    if (problem) return res.status(400).json({ success: false, message: problem });
   }
+  const unique = [...new Map(rows.map((r) => [r.nim, r])).values()];
+  const addedCount = await repo.insertStudentsIfAbsent(unique);
 
-  students.sort((a, b) => a.name.localeCompare(b.name));
-  await writeJson("students.json", students);
-
-  res.json({ success: true, addedCount, totalStudents: students.length });
+  res.json({ success: true, addedCount, totalStudents: (await loadStudentsForRead()).length });
 });
 
 // ── PIN MAHASISWA (pengelola) ──

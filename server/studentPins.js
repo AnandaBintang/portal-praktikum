@@ -18,7 +18,7 @@ export const PIN_MAX_LENGTH = 64;
 const WRONG = "NIM atau PIN salah. Jika belum menerima PIN, hubungi asisten praktikum.";
 // \d di JS hanya cocok digit ASCII; kolasi MySQL menyamakan NIM fullwidth dengan ASCII, jadi
 // bentuk lain ditolak sebelum throttle agar satu NIM tidak punya banyak kunci throttle.
-const NIM_FORMAT = /^\d{6,20}$/;
+export const NIM_FORMAT = /^\d{6,20}$/;
 
 const throttlePerNimIp = createLoginThrottle({ maxPerAccount: 5, maxPerIp: 100 });
 const throttlePerNim = createLoginThrottle({ maxPerAccount: 20, maxPerIp: Infinity });
