@@ -59,13 +59,13 @@ async function run() {
       );
     }
 
-    // 3. users
+    // 3. users (password hanya untuk akun baru; yang sudah ada tidak ditimpa, server menghash-nya saat start)
     const users = readJson("users.json");
     for (const u of users) {
       await conn.execute(
         `INSERT INTO users (id, username, password, name, role, prodi, assigned_classes)
          VALUES (?,?,?,?,?,?,?)
-         ON DUPLICATE KEY UPDATE password=VALUES(password), name=VALUES(name), role=VALUES(role),
+         ON DUPLICATE KEY UPDATE name=VALUES(name), role=VALUES(role),
            prodi=VALUES(prodi), assigned_classes=VALUES(assigned_classes)`,
         [
           str(u.id), str(u.username), str(u.password), str(u.name),

@@ -159,7 +159,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       const response = await fetch(`/api/submissions/${sub.id}/on-time`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ asprakName: currentUser?.name, note }),
+        body: JSON.stringify({ note }),
       });
       const data = await response.json();
       if (!response.ok || !data.success) {
@@ -213,6 +213,18 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const totalAiIndicated = monitoringRows.filter((r) => r.submission?.isAiIndicated).length;
   const totalGroup = monitoringRows.filter((r) => r.submission?.groupId).length;
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
+
+  // fetch (bukan <a download>) agar sesi yang berakhir tampil sebagai layar login, bukan berkas JSON galat.
+  const downloadRekapCsv = async () => {
+    const res = await fetch(`/api/rekap/csv?prodi=${currentProdi}&class=${selectedClass}`);
+    if (!res.ok) return;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] ?? "rekap-nilai.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-6">
@@ -268,14 +280,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <span>Kelola Mahasiswa ({classStudents.length})</span>
           </button>
 
-          <a
-            href={`/api/rekap/csv?prodi=${currentProdi}&class=${selectedClass}`}
-            download
+          <button
+            type="button"
+            onClick={downloadRekapCsv}
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <DownloadSimple size={16} weight="bold" />
             <span>Unduh Rekap CSV</span>
-          </a>
+          </button>
         </div>
       </div>
 
@@ -799,7 +811,6 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
         studentClass={selectedClass}
         students={classStudents}
         existingRecord={activeQuizRecord}
-        asprakName={currentUser?.name}
         onSaved={onRefresh}
       />
     </div>

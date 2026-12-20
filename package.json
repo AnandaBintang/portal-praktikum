@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "server": "node server.js",
     "start": "NODE_ENV=production node server.js",
+    "set-passwords": "node scripts/set_initial_passwords.js",
     "test": "node test/runner.js && node test/api.js"
   },
   "dependencies": {

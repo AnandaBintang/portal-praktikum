@@ -87,23 +87,6 @@ async function mirrorAssignments(rows) {
   }
 }
 
-async function mirrorUsers(rows) {
-  const pool = getPool();
-  await deleteStaleIds(pool, "users", "username", rows.map((u) => u.username));
-  for (const u of rows) {
-    await pool.execute(
-      `INSERT INTO users (id, username, password, name, role, prodi, assigned_classes)
-       VALUES (?,?,?,?,?,?,?)
-       ON DUPLICATE KEY UPDATE password=VALUES(password), name=VALUES(name), role=VALUES(role),
-         prodi=VALUES(prodi), assigned_classes=VALUES(assigned_classes)`,
-      [
-        str(u.id), str(u.username), str(u.password), str(u.name),
-        str(u.role || "asprak"), jstr(u.prodi), jstr(u.assignedClasses),
-      ]
-    );
-  }
-}
-
 async function mirrorSubmissions(rows) {
   const pool = getPool();
   await deleteStaleIds(pool, "submissions", "id", rows.map((s) => s.id));
@@ -210,7 +193,6 @@ export async function mirrorToMysql(fileName, data) {
   if (!Array.isArray(data)) return;
   if (fileName === "students.json") await mirrorStudents(data);
   else if (fileName === "assignments.json") await mirrorAssignments(data);
-  else if (fileName === "users.json") await mirrorUsers(data);
   else if (fileName === "quiz-bonus.json") await mirrorQuizBonus(data);
   else if (fileName === "submissions.json") await mirrorSubmissions(data);
 }

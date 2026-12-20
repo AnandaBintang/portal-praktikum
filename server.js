@@ -10,12 +10,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, normalizeQuizBonusEntries, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
-import {
-  authenticateUser,
-  filterAssignmentsForStudent,
-} from "./server/authLogic.js";
+import { filterAssignmentsForStudent } from "./server/authLogic.js";
+import authRouter from "./server/authRoutes.js";
+import { requireManager } from "./server/sessions.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
-import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions, loadUsers } from "./server/mysqlRead.js";
+import { lockLegacyPasswords } from "./server/userStore.js";
+import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions } from "./server/mysqlRead.js";
 import { buildStudentCheck } from "./server/studentCheck.js";
 import * as onsiteStore from "./server/onsiteStore.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
@@ -29,6 +29,11 @@ export const app = express();
 const PORT = process.env.PORT || 5230;
 
 wrapAsyncRoutes(app);
+if (process.env.TRUST_PROXY) {
+  const v = process.env.TRUST_PROXY;
+  // "true"/"false" -> boolean, "1" -> jumlah hop, selain itu daftar IP/subnet Express.
+  app.set("trust proxy", v === "true" ? true : v === "false" ? false : /^\d+$/.test(v) ? Number(v) : v);
+}
 
 // Middleware
 app.use(requestId);
@@ -153,16 +158,6 @@ async function loadSubmissionsForRead() {
   }
 }
 
-async function loadUsersForRead() {
-  try {
-    return await loadUsers();
-  } catch (err) {
-    if (!ALLOW_JSON_FALLBACK) throw err;
-    console.error("MySQL read users gagal, fallback JSON (darurat):", err.message);
-    return readJson("users.json", []);
-  }
-}
-
 async function loadQuizBonusForRead() {
   try {
     return await loadQuizBonus();
@@ -186,21 +181,7 @@ app.get("/api/health", (_req, res) => {
 });
 
 // ── AUTH ENDPOINTS ──
-app.post("/api/auth/login", async (req, res) => {
-  const { username, password } = req.body;
-  const users = await loadUsersForRead();
-  const authResult = authenticateUser(users, username, password);
-
-  if (authResult) {
-    return res.json({
-      success: true,
-      token: authResult.token,
-      user: authResult.user,
-    });
-  }
-
-  return res.status(401).json({ success: false, message: "Kredensial login salah!" });
-});
+app.use("/api/auth", authRouter);
 
 // ── HEALTH CHECK ── (didefinisikan di atas bersama writeJson, sudah termasuk status mysql)
 
@@ -291,8 +272,8 @@ app.get("/api/quiz-bonus", async (req, res) => {
   res.json({ success: true, data: records });
 });
 
-app.post("/api/quiz-bonus", async (req, res) => {
-  const { assignmentId, studentClass, entries, asprakName } = req.body || {};
+app.post("/api/quiz-bonus", requireManager, async (req, res) => {
+  const { assignmentId, studentClass, entries } = req.body || {};
 
   const assignments = await loadAssignmentsForRead();
   const asg = assignments.find((a) => a.id === assignmentId);
@@ -310,7 +291,7 @@ app.post("/api/quiz-bonus", async (req, res) => {
   }
 
   const now = new Date().toISOString();
-  const quizBy = (asprakName || "Pengajar").trim() || "Pengajar";
+  const quizBy = req.user.name || "Pengajar";
   const normalizedEntries = check.entries;
 
   let records = await loadQuizBonusForRead();
@@ -397,7 +378,7 @@ app.get("/api/assignments/:id", async (req, res) => {
 });
 
 // Auto-generate Title & Description from Uploaded Question File
-app.post("/api/assignments/generate-details", uploadQuestion.single("attachment"), async (req, res) => {
+app.post("/api/assignments/generate-details", requireManager, uploadQuestion.single("attachment"), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: "Berkas soal tidak ditemukan!" });
@@ -418,7 +399,7 @@ app.post("/api/assignments/generate-details", uploadQuestion.single("attachment"
   }
 });
 
-app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, res) => {
+app.post("/api/assignments", requireManager, uploadQuestion.single("attachment"), async (req, res) => {
   const { title, course, description, deadline, week, prodi, targetClasses, isGroupTask } = req.body;
 
   if (!deadline) {
@@ -488,7 +469,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
   res.json({ success: true, data: newAssignment });
 });
 
-app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req, res) => {
+app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachment"), async (req, res) => {
   const assignments = await loadAssignmentsForRead();
   const index = assignments.findIndex((a) => a.id === req.params.id);
 
@@ -552,7 +533,7 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
   res.json({ success: true, data: assignments[index] });
 });
 
-app.delete("/api/assignments/:id", async (req, res) => {
+app.delete("/api/assignments/:id", requireManager, async (req, res) => {
   let assignments = await loadAssignmentsForRead();
   const initialLen = assignments.length;
   assignments = assignments.filter((a) => a.id !== req.params.id);
@@ -612,7 +593,7 @@ app.get("/api/students", async (_req, res) => {
   res.json({ success: true, data: students });
 });
 
-app.post("/api/students", async (req, res) => {
+app.post("/api/students", requireManager, async (req, res) => {
   const { nim, name, studentClass } = req.body;
   if (!nim || !name) {
     return res.status(400).json({ success: false, message: "NIM dan Nama wajib diisi!" });
@@ -639,7 +620,7 @@ app.post("/api/students", async (req, res) => {
   res.json({ success: true, data: newStudent });
 });
 
-app.put("/api/students/:nim", async (req, res) => {
+app.put("/api/students/:nim", requireManager, async (req, res) => {
   const students = await loadStudentsForRead();
   const index = students.findIndex((s) => s.nim === req.params.nim);
 
@@ -658,7 +639,7 @@ app.put("/api/students/:nim", async (req, res) => {
   res.json({ success: true, data: students[index] });
 });
 
-app.delete("/api/students/:nim", async (req, res) => {
+app.delete("/api/students/:nim", requireManager, async (req, res) => {
   let students = await loadStudentsForRead();
   const initialLen = students.length;
   students = students.filter((s) => s.nim !== req.params.nim);
@@ -671,7 +652,7 @@ app.delete("/api/students/:nim", async (req, res) => {
   res.json({ success: true, message: "Mahasiswa berhasil dihapus!" });
 });
 
-app.post("/api/students/bulk", async (req, res) => {
+app.post("/api/students/bulk", requireManager, async (req, res) => {
   const { csvText, defaultClass } = req.body;
   if (!csvText) {
     return res.status(400).json({ success: false, message: "Data teks CSV tidak boleh kosong!" });
@@ -948,8 +929,8 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
 });
 
 // Asprak Override / Regrade & Validation Endpoint
-app.put("/api/submissions/:id/grade", async (req, res) => {
-  const { finalScore, feedback, asprakName, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
+app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
+  const { finalScore, feedback, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
   const submissions = await loadSubmissionsForRead();
   const index = submissions.findIndex((s) => s.id === req.params.id);
 
@@ -962,7 +943,7 @@ app.put("/api/submissions/:id/grade", async (req, res) => {
     return res.status(400).json({ success: false, message: "Nilai harus berada di rentang 0-100!" });
   }
 
-  const grader = asprakName || "Pengajar";
+  const grader = req.user.name || "Pengajar";
 
   submissions[index] = {
     ...submissions[index],
@@ -1033,8 +1014,8 @@ app.put("/api/submissions/:id/grade", async (req, res) => {
  * Dipakai ketika mahasiswa terlanjur dianggap terlambat padahal pengajar
  * mengizinkan pengumpulan ulang tanpa potongan waktu.
  */
-app.post("/api/submissions/:id/on-time", async (req, res) => {
-  const { asprakName, note } = req.body || {};
+app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
+  const { note } = req.body || {};
   const submissions = await loadSubmissionsForRead();
   const index = submissions.findIndex((s) => s.id === req.params.id);
 
@@ -1045,7 +1026,7 @@ app.post("/api/submissions/:id/on-time", async (req, res) => {
   const cleared = clearLatePenalty(submissions[index]);
   submissions[index] = {
     ...cleared,
-    lateOverrideBy: asprakName || "Pengajar",
+    lateOverrideBy: req.user.name || "Pengajar",
     lateOverrideAt: new Date().toISOString(),
     lateOverrideNote: note ? String(note).trim() : "Ditandai tepat waktu oleh pengajar.",
   };
@@ -1055,7 +1036,7 @@ app.post("/api/submissions/:id/on-time", async (req, res) => {
 });
 
 // ── REKAP CSV EXPORT ──
-app.get("/api/rekap/csv", async (req, res) => {
+app.get("/api/rekap/csv", requireManager, async (req, res) => {
   const { prodi, class: targetClass } = req.query;
   let students = await loadStudentsForRead();
   let assignments = await loadAssignmentsForRead();
@@ -1157,6 +1138,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.on("unhandledRejection", (reason) => {
     console.error("Unhandled rejection:", reason);
   });
+  // Password plaintext lama di-hash sebelum menerima login; DB mati tidak boleh menahan start.
+  try {
+    const locked = await lockLegacyPasswords();
+    if (locked > 0) {
+      console.warn(`${locked} akun masih berpassword plaintext lama dan sudah dikunci. Jalankan \`pnpm set-passwords\` untuk membagikan password awal per akun.`);
+    }
+  } catch (err) {
+    console.warn("Migrasi password lama dilewati:", err.message);
+  }
   const server = http.createServer(app);
   attachOnsiteTerminal(server);
   server.listen(PORT, "0.0.0.0", () => {

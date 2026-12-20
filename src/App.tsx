@@ -49,18 +49,6 @@ function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: strin
   return allowed.includes("bisnis-digital") ? "bisnis-digital" : "informatika";
 }
 
-function getInitialPortal(): "mahasiswa" | "asprak" {
-  if (typeof window === "undefined") return "mahasiswa";
-  try {
-    return new URLSearchParams(window.location.search).get("view") === "dashboard" &&
-      Boolean(localStorage.getItem("asprak_auth_user"))
-      ? "asprak"
-      : "mahasiswa";
-  } catch {
-    return "mahasiswa";
-  }
-}
-
 function getProdiFromPath(): ProdiType | null {
   if (typeof window !== "undefined") {
     const path = window.location.pathname.toLowerCase();
@@ -77,7 +65,7 @@ function getProdiFromPath(): ProdiType | null {
 export default function App() {
   const [currentProdi, setCurrentProdi] = useState<ProdiType | null>(getProdiFromPath);
   const prodiConfig = currentProdi ? PRODI_CONFIGS[currentProdi] : null;
-  const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">(getInitialPortal());
+  const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">("mahasiswa");
   const [dashboardView, setDashboardView] = useState<"tugas" | "onsite">("tugas");
 
   // Auth State
@@ -87,14 +75,7 @@ export default function App() {
     role: string;
     assignedClasses?: string[];
     prodi?: string[];
-  } | null>(() => {
-    try {
-      const saved = localStorage.getItem("asprak_auth_user");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  } | null>(null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
   // App Data State
@@ -157,6 +138,41 @@ export default function App() {
       setIsLoadingData(false);
     }
   };
+
+  // Pulihkan sesi dari cookie server (satu-satunya sumber identitas pengelola).
+  useEffect(() => {
+    localStorage.removeItem("asprak_auth_token");
+    localStorage.removeItem("asprak_auth_user");
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data?.user || data.user.mustChangePassword) return;
+        setAsprakUser(data.user);
+        if (new URLSearchParams(window.location.search).get("view") === "dashboard") {
+          setActivePortal("asprak");
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Sesi berakhir di tengah pemakaian: server menjawab 401 di route pengelola.
+  // Kembalikan pengguna ke layar login alih-alih membiarkan dashboard yang sudah tak berfungsi.
+  useEffect(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await originalFetch(...args);
+      const url = args[0] instanceof Request ? args[0].url : String(args[0]);
+      if (res.status === 401 && url.includes("/api/") && !url.includes("/api/auth/")) {
+        setAsprakUser(null);
+        setActivePortal("mahasiswa");
+        setIsLoginModalOpen(true);
+      }
+      return res;
+    };
+    return () => {
+      window.fetch = originalFetch;
+    };
+  }, []);
 
   useEffect(() => {
     fetchData();
@@ -386,7 +402,6 @@ export default function App() {
         body: JSON.stringify({
           finalScore,
           feedback,
-          asprakName: asprakUser?.name || "Asprak",
           isAiIndicated,
           aiIndicatedReason,
           rubricScores,
@@ -413,8 +428,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("asprak_auth_token");
-    localStorage.removeItem("asprak_auth_user");
+    void fetch("/api/auth/logout", { method: "POST" });
     setAsprakUser(null);
     navigate(currentProdi, "mahasiswa");
   };

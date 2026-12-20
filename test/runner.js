@@ -18,7 +18,6 @@ import {
   reconcileQuizBonusSubmissions,
 } from "../server/gradingLogic.js";
 import {
-  authenticateUser,
   isClassAuthorized,
   isProdiAuthorized,
   filterAssignmentsForStudent,
@@ -171,59 +170,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   
   assert.strictEqual(detectAiIndicators(aiText).isAiIndicated, true);
   assert.strictEqual(detectAiIndicators(humanText).isAiIndicated, false);
-}
-
-// Test 6: RBAC Authenticate User against users list
-{
-  const mockUsers = [
-    {
-      id: "usr-admin",
-      username: "admin",
-      password: "***REMOVED***",
-      name: "Administrator",
-      role: "admin",
-      prodi: ["informatika", "bisnis-digital"],
-      assignedClasses: ["*"],
-    },
-    {
-      id: "usr-asprak-if",
-      username: "asprak.if",
-      password: "***REMOVED***",
-      name: "Asprak IF",
-      role: "asprak",
-      prodi: ["informatika"],
-      assignedClasses: ["IF-50-REG-04"],
-    },
-    {
-      id: "usr-asprak-bd",
-      username: "asprak.bd",
-      password: "***REMOVED***",
-      name: "Asprak BD",
-      role: "asprak",
-      prodi: ["bisnis-digital"],
-      assignedClasses: ["05-01", "05-02", "05-05"],
-    },
-  ];
-
-  // Success admin
-  const authAdmin = authenticateUser(mockUsers, "admin", "***REMOVED***");
-  assert.ok(authAdmin);
-  assert.strictEqual(authAdmin.user.role, "admin");
-  assert.deepStrictEqual(authAdmin.user.assignedClasses, ["*"]);
-
-  // Success asprak.if (case-insensitive username)
-  const authIf = authenticateUser(mockUsers, "ASPRAK.IF", "***REMOVED***");
-  assert.ok(authIf);
-  assert.strictEqual(authIf.user.role, "asprak");
-  assert.deepStrictEqual(authIf.user.assignedClasses, ["IF-50-REG-04"]);
-
-  // Wrong password
-  const failPass = authenticateUser(mockUsers, "admin", "wrong_password");
-  assert.strictEqual(failPass, null);
-
-  // Unknown user
-  const failUnknown = authenticateUser(mockUsers, "unknown_user", "***REMOVED***");
-  assert.strictEqual(failUnknown, null);
 }
 
 // Test 7: Authorization checking (isClassAuthorized & isProdiAuthorized)
@@ -380,64 +326,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   );
   assert.strictEqual(res.rawScore, 88, "Respons holistik BD harus memakai rawScore model apa adanya");
   assert.strictEqual(res.rubricScores, undefined, "Respons holistik tidak membawa rubricScores");
-}
-
-// Test 12: Production users.json RBAC integrity
-{
-  const fs = await import("node:fs");
-  const users = JSON.parse(fs.readFileSync("./data/users.json", "utf-8"));
-  const passwordFor = (username) =>
-    users.find((u) => u.username === username)?.password;
-
-  // 1. Admin
-  const admin = authenticateUser(users, "admin", passwordFor("admin"));
-  assert.ok(admin);
-  assert.strictEqual(admin.user.role, "admin");
-  assert.deepStrictEqual(admin.user.assignedClasses, ["*"]);
-
-  // 2. Asprak per class
-  const asprakIf = authenticateUser(users, "asprak.if", passwordFor("asprak.if"));
-  assert.ok(asprakIf);
-  assert.deepStrictEqual(asprakIf.user.assignedClasses, ["IF-50-REG-04"]);
-
-  const asprakBd01 = authenticateUser(users, "asprak.bd01", passwordFor("asprak.bd01"));
-  assert.ok(asprakBd01);
-  assert.deepStrictEqual(asprakBd01.user.assignedClasses, ["05-01"]);
-
-  const asprakBd02 = authenticateUser(users, "asprak.bd02", passwordFor("asprak.bd02"));
-  assert.ok(asprakBd02);
-  assert.deepStrictEqual(asprakBd02.user.assignedClasses, ["05-02"]);
-
-  const asprakBd05 = authenticateUser(users, "asprak.bd05", passwordFor("asprak.bd05"));
-  assert.ok(asprakBd05);
-  assert.deepStrictEqual(asprakBd05.user.assignedClasses, ["05-05"]);
-
-  // 3. Dosen per class
-  const dosenIf = authenticateUser(users, "dosen.if", passwordFor("dosen.if"));
-  assert.ok(dosenIf);
-  assert.strictEqual(dosenIf.user.role, "dosen");
-  assert.deepStrictEqual(dosenIf.user.assignedClasses, ["IF-50-REG-04"]);
-
-  const dosenBd01 = authenticateUser(users, "dosen.bd01", passwordFor("dosen.bd01"));
-  assert.ok(dosenBd01);
-  assert.strictEqual(dosenBd01.user.role, "dosen");
-  assert.deepStrictEqual(dosenBd01.user.assignedClasses, ["05-01"]);
-
-  const dosenBd02 = authenticateUser(users, "dosen.bd02", passwordFor("dosen.bd02"));
-  assert.ok(dosenBd02);
-  assert.strictEqual(dosenBd02.user.role, "dosen");
-  assert.deepStrictEqual(dosenBd02.user.assignedClasses, ["05-02"]);
-
-  const dosenBd05 = authenticateUser(users, "dosen.bd05", passwordFor("dosen.bd05"));
-  assert.ok(dosenBd05);
-  assert.strictEqual(dosenBd05.user.role, "dosen");
-  assert.deepStrictEqual(dosenBd05.user.assignedClasses, ["05-05"]);
-
-  // 4. Dosen Koordinator
-  const dosenKoor = authenticateUser(users, "dosen.koordinator", passwordFor("dosen.koordinator"));
-  assert.ok(dosenKoor);
-  assert.strictEqual(dosenKoor.user.role, "dosen");
-  assert.deepStrictEqual(dosenKoor.user.assignedClasses, ["*"]);
 }
 
 // Test 13: Official Informatika Rubric classification

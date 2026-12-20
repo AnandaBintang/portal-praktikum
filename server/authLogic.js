@@ -2,28 +2,6 @@
  * Role-Based Access Control (RBAC) & Authentication Logic
  */
 
-export function authenticateUser(users, username, password) {
-  if (!username || !password) return null;
-  const user = users.find(
-    (u) =>
-      u.username.toLowerCase() === username.trim().toLowerCase() &&
-      u.password === password
-  );
-  if (!user) return null;
-
-  return {
-    token: `auth_token_${user.id}_${Date.now()}`,
-    user: {
-      id: user.id,
-      username: user.username,
-      name: user.name,
-      role: user.role,
-      prodi: user.prodi,
-      assignedClasses: user.assignedClasses,
-    },
-  };
-}
-
 export function isClassAuthorized(user, targetClass) {
   if (!user || !user.assignedClasses) return false;
   if (user.assignedClasses.includes("*")) return true;

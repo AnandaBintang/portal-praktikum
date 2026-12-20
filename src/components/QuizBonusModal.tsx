@@ -31,7 +31,6 @@ interface QuizBonusModalProps {
   studentClass: string;
   students: Student[];
   existingRecord?: QuizBonusRecord | null;
-  asprakName?: string;
   onSaved: () => void;
 }
 
@@ -166,7 +165,6 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
   studentClass,
   students,
   existingRecord,
-  asprakName,
   onSaved,
 }) => {
   const [entries, setEntries] = useState<EditableEntry[]>(() =>
@@ -241,7 +239,6 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
             behavior: entry.behavior,
             points: entry.behavior === "points" ? Number(entry.points) : 0,
           })),
-          asprakName: asprakName || "Pengajar",
         }),
       });
       const data = await res.json();

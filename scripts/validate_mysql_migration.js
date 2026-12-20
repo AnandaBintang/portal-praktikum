@@ -171,7 +171,7 @@ async function run() {
     console.log(`OK submissions detail: ${checked}`);
   }
 
-  // 5. Users (tanpa print password)
+  // 5. Users (password tidak dibandingkan: di MySQL sudah ter-hash)
   {
     const js = readJson("users.json");
     const [rows] = await pool.query("SELECT * FROM users");
@@ -179,7 +179,6 @@ async function run() {
     for (const u of js) {
       const r = m.get(u.username);
       if (!r) { fail(`user hilang ${u.username}`); continue; }
-      if (r.password !== u.password) fail(`user password ${u.username}`);
       if (r.role !== u.role) fail(`user role ${u.username}`);
       const pDb = r.prodi ? stable(typeof r.prodi === "string" ? JSON.parse(r.prodi) : r.prodi) : null;
       const pJs = u.prodi ? stable(u.prodi) : null;

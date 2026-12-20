@@ -12,7 +12,7 @@
  */
 import { getPool } from "./db.js";
 
-const parseJson = (v, fallback = null) => {
+export const parseJson = (v, fallback = null) => {
   if (v === null || v === undefined) return fallback;
   if (typeof v !== "string") return v;
   try {
@@ -54,15 +54,16 @@ function assignmentFromRow(r) {
   };
 }
 
-function userFromRow(r) {
+/** Pengguna tanpa kredensial: hash password hanya dibaca userStore. */
+export function userFromRow(r) {
   return {
     id: r.id,
     username: r.username,
-    password: r.password,
     name: r.name,
     role: r.role,
     prodi: parseJson(r.prodi, null),
     assignedClasses: parseJson(r.assigned_classes, []),
+    mustChangePassword: Boolean(r.must_change_password),
   };
 }
 

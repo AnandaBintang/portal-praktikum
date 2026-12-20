@@ -1,6 +1,7 @@
 import express from "express";
 import { asyncHandler as wrap } from "./http.js";
 import { loadStudents, loadUsers } from "./mysqlRead.js";
+import { MANAGER_ROLES } from "./sessions.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
 import { runGoProgram, RunnerUnavailableError } from "./onsiteRunner.js";
@@ -124,7 +125,7 @@ async function resolveManager(actor) {
   const user = users.find(
     (u) => String(u.username).toLowerCase() === username.toLowerCase()
   );
-  if (!user || !["admin", "asprak", "dosen"].includes(user.role)) {
+  if (!user || !MANAGER_ROLES.has(user.role)) {
     throw httpError(403, "Akses pengelola asesmen ditolak.");
   }
   return user;
