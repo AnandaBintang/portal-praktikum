@@ -7,12 +7,15 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
 import { WebSocket } from "ws";
 import { hashPassword } from "../server/passwords.js";
+import { createBackup, restoreBackup } from "../server/backup.js";
+import { connect, listMigrations, migrate, migrationStatus, splitStatements } from "../server/migrate.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -1777,6 +1780,8 @@ test("runner: production menolak start dengan mode local atau tak dikenal; mode 
   const safe = await startServer({ ...testDbEnv, NODE_ENV: "production", ONSITE_RUNNER_MODE: "disabled" });
   try {
     assert.match(safe.log(), /Runner Go: mode=disabled/);
+    assert.match(safe.log(), /DB_USER=root di production/, "peringatan hak database berlebih");
+    assert.match(safe.log(), /\d+ migrasi belum terpasang/, "database uji tak punya catatan versi: dilaporkan tertunda");
   } finally {
     await safe.stop();
   }
@@ -2242,6 +2247,127 @@ test("waktu simpan nilai tidak bergantung pada jumlah total submission", async (
     assert.equal(Number((await sql("SELECT final_score FROM submissions WHERE id='sub-if'"))[0].final_score), 88);
   } finally {
     await server.stop();
+  }
+});
+
+const scratchConfig = (name) => {
+  assert.ok(/_test$/.test(name), "database sementara harus berakhiran _test");
+  return { host: TEST_DB.host, port: TEST_DB.port, user: TEST_DB.user, password: TEST_DB.password, database: name };
+};
+/** Database kosong baru (dihapus dulu bila ada); mengembalikan koneksi ke database itu. */
+async function emptyDatabase(name) {
+  const admin = await connect({ ...scratchConfig(name), database: undefined });
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS \`${name}\``);
+    await admin.query(`CREATE DATABASE \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  } finally {
+    await admin.end();
+  }
+  return connect(scratchConfig(name));
+}
+const columnsOf = async (conn, table) => (await conn.query(`SHOW COLUMNS FROM \`${table}\``))[0].map((c) => c.Field);
+
+test("migrasi: database kosong dibuat dari skema terkini, dijalankan sekali, status terlihat, perubahan tak sengaja terdeteksi", async () => {
+  const conn = await emptyDatabase("praktikum_migrate_test");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "migrasi-"));
+  try {
+    const real = listMigrations();
+    assert.ok(real.length >= 10);
+    const first = await migrate(conn);
+    assert.equal(first.mode, "fresh");
+    assert.deepEqual(first.applied, real.map((m) => m.version));
+    assert.ok((await columnsOf(conn, "students")).includes("pin_hash"), "skema terkini terbentuk");
+
+    const again = await migrate(conn);
+    assert.deepEqual([again.mode, again.applied, again.skipped], ["upgrade", [], []], "tidak mengulang yang sudah terpasang");
+    let status = await migrationStatus(conn);
+    assert.deepEqual([status.current, status.pending, status.modified], [real.at(-1).version, [], []]);
+
+    // Migrasi baru: diterapkan tepat sekali.
+    for (const m of real) fs.writeFileSync(path.join(tmp, m.file), m.sql);
+    fs.writeFileSync(path.join(tmp, "0011_uji-kolom.sql"), "-- uji\nALTER TABLE students ADD COLUMN catatan_uji VARCHAR(20) NULL;\n");
+    assert.deepEqual((await migrationStatus(conn, { dir: tmp })).pending, ["0011_uji-kolom.sql"]);
+    assert.deepEqual((await migrate(conn, { dir: tmp })).applied, ["0011"]);
+    assert.ok((await columnsOf(conn, "students")).includes("catatan_uji"));
+    assert.deepEqual((await migrate(conn, { dir: tmp })).applied, []);
+
+    // Berkas yang diedit setelah terpasang dilaporkan.
+    fs.writeFileSync(path.join(tmp, "0011_uji-kolom.sql"), "ALTER TABLE students ADD COLUMN lain INT NULL;\n");
+    status = await migrationStatus(conn, { dir: tmp });
+    assert.deepEqual(status.modified, ["0011_uji-kolom.sql"]);
+
+    // Migrasi rusak menghentikan runner dengan pesan jelas dan tidak dicatat.
+    fs.writeFileSync(path.join(tmp, "0012_rusak.sql"), "ALTER TABLE tabel_tidak_ada ADD COLUMN x INT;\n");
+    await assert.rejects(migrate(conn, { dir: tmp }), /0012_rusak\.sql gagal/);
+    assert.ok(!(await migrationStatus(conn, { dir: tmp })).applied.some((a) => a.version === "0012"));
+  } finally {
+    await conn.end();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("migrasi: database lama tanpa catatan versi diadopsi; perubahan yang belum ada tetap diterapkan", async () => {
+  const conn = await emptyDatabase("praktikum_adopt_test");
+  try {
+    for (const statement of splitStatements(fs.readFileSync(path.join(ROOT, "db/schema.sql"), "utf8"))) await conn.query(statement);
+    // Meniru server lama: kolom dari tiga migrasi terakhir belum ada.
+    await conn.query("ALTER TABLE students DROP COLUMN pin_hash");
+    await conn.query("ALTER TABLE submissions DROP COLUMN resubmit_unlocked_by, DROP COLUMN resubmit_unlocked_at");
+    await conn.query("ALTER TABLE onsite_attempts DROP COLUMN token_hash");
+
+    const result = await migrate(conn);
+    assert.equal(result.mode, "adopt");
+    const versions = listMigrations().map((m) => m.version);
+    assert.deepEqual([...result.applied, ...result.skipped].sort(), versions, "semua versi tercatat");
+    assert.ok((await columnsOf(conn, "students")).includes("pin_hash"), "kolom yang hilang diterapkan");
+    assert.ok((await columnsOf(conn, "submissions")).includes("resubmit_unlocked_at"));
+    assert.ok((await columnsOf(conn, "onsite_attempts")).includes("token_hash"));
+    assert.ok(result.skipped.length > 0, "migrasi yang perubahannya sudah berlaku ditandai diadopsi");
+    assert.deepEqual((await migrationStatus(conn)).pending, []);
+  } finally {
+    await conn.end();
+  }
+});
+
+test("backup menghasilkan arsip DB dan unggahan, membuang yang lama, dan restore ke database kosong cocok barisnya", async () => {
+  await seedClasses();
+  await sql("UPDATE submissions SET feedback='catatan \u00e9\u00fc \u4e2d' WHERE id='sub-if'");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "backup-"));
+  const uploads = path.join(tmp, "uploads");
+  fs.mkdirSync(path.join(uploads, "submissions"), { recursive: true });
+  fs.writeFileSync(path.join(uploads, "submissions", "lap_uji.zip"), "PK isi uji");
+  const dbConfig = scratchConfig(TEST_DB.name);
+  const conn = await emptyDatabase("praktikum_restore_test");
+  try {
+    // Backup gagal tidak meninggalkan folder yang tampak valid.
+    await assert.rejects(createBackup({ outDir: path.join(tmp, "gagal"), dbConfig: { ...dbConfig, database: "tidak_ada_test" }, uploadsDir: uploads }));
+    assert.deepEqual(fs.readdirSync(path.join(tmp, "gagal")), []);
+
+    const out = path.join(tmp, "backups");
+    const dirs = [];
+    for (let i = 0; i < 3; i += 1) dirs.push(await createBackup({ outDir: out, dbConfig, uploadsDir: uploads, keep: 2 }));
+    assert.equal(fs.readdirSync(out).length, 2, "hanya 2 backup terbaru disimpan");
+    const latest = dirs.at(-1);
+    assert.deepEqual(fs.readdirSync(latest).sort(), ["db.sql.gz", "manifest.json", "uploads.tar.gz"]);
+
+    // Restore diuji sekali pada database kosong dan folder unggahan baru.
+    const restoreUploads = path.join(tmp, "uploads-pulih");
+    const target = scratchConfig("praktikum_restore_test");
+    await restoreBackup({ backupDir: latest, dbConfig: target, uploadsDir: restoreUploads });
+    for (const table of ["students", "assignments", "submissions", "quiz_bonus", "users"]) {
+      const [[src]] = [await sql(`SELECT COUNT(*) n FROM ${table}`)];
+      const [[dst]] = await conn.query(`SELECT COUNT(*) n FROM ${table}`);
+      assert.equal(dst.n, src.n, `jumlah baris ${table}`);
+    }
+    assert.equal((await conn.query("SELECT feedback FROM submissions WHERE id='sub-if'"))[0][0].feedback, "catatan \u00e9\u00fc \u4e2d", "karakter non-ASCII utuh");
+    assert.equal(fs.readFileSync(path.join(restoreUploads, "submissions", "lap_uji.zip"), "utf8"), "PK isi uji");
+
+    // Tujuan yang sudah berisi tidak ditimpa tanpa force.
+    await assert.rejects(restoreBackup({ backupDir: latest, dbConfig: target, uploadsDir: path.join(tmp, "lain") }), /sudah berisi/);
+    await assert.rejects(restoreBackup({ backupDir: latest, dbConfig: scratchConfig("praktikum_restore_test"), uploadsDir: restoreUploads }), /sudah berisi|tidak kosong/);
+  } finally {
+    await conn.end();
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 

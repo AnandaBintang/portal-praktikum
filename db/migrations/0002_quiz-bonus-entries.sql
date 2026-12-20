@@ -1,6 +1,6 @@
 -- Normalisasi bonus quiz: peringkat disimpan di quiz_bonus_entries (top-N, behavior custom).
 -- Migrasi dari kolom legacy rank1_nim/rank2_nim/rank3_nim dan/atau entries JSON,
--- lalu hapus kolom legacy. Jalankan sekali pada database existing.
+-- lalu hapus kolom legacy.
 
 CREATE TABLE IF NOT EXISTS quiz_bonus_entries (
   id VARCHAR(80) PRIMARY KEY,

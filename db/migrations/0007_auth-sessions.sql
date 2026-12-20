@@ -1,5 +1,4 @@
 -- Sesi pengelola dan password ter-hash (hardening-audit#02).
--- Jalankan sekali pada database existing sebelum menjalankan server baru.
 -- Password plaintext lama di-hash otomatis saat server start dan akun
 -- ditandai wajib ganti password pada login pertama.
 ALTER TABLE users

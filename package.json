@@ -9,7 +9,11 @@
     "server": "node server.js",
     "start": "NODE_ENV=production node server.js",
     "set-passwords": "node scripts/set_initial_passwords.js",
-    "test": "node test/runner.js && node test/api.js"
+    "test": "node test/runner.js && node test/api.js",
+    "migrate": "node scripts/migrate.js",
+    "migrate:status": "node scripts/migrate.js --status",
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore.js"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

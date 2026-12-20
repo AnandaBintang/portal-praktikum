@@ -34,6 +34,7 @@ import * as onsiteStore from "./server/onsiteStore.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
 import { attachOnsiteTerminal } from "./server/onsiteTerminal.js";
 import { runnerConfigProblem, runnerSelfCheck } from "./server/onsiteRunner.js";
+import { connect as connectAdmin, migrationStatus } from "./server/migrate.js";
 import { requestId, wrapAsyncRoutes, errorHandler } from "./server/http.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1273,6 +1274,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   for (const line of await runnerSelfCheck()) console.log(line);
+  if (process.env.NODE_ENV === "production" && process.env.DB_USER === "root") {
+    console.warn("PERINGATAN: DB_USER=root di production. Pakai user dengan hak minimum (lihat docs/operasi.md).");
+  }
+  try {
+    const conn = await connectAdmin();
+    try {
+      const status = await migrationStatus(conn);
+      if (status.pending.length > 0) {
+        console.warn(`PERINGATAN skema: ${status.pending.length} migrasi belum terpasang (${status.pending[0]} dst). Jalankan pnpm migrate sebelum melayani pengguna.`);
+      } else {
+        console.log(`Skema MySQL versi ${status.current}`);
+      }
+    } finally {
+      await conn.end();
+    }
+  } catch (err) {
+    console.warn("Pemeriksaan versi skema dilewati:", err.message);
+  }
   // Password plaintext lama di-hash sebelum menerima login; DB mati tidak boleh menahan start.
   try {
     const locked = await lockLegacyPasswords();
