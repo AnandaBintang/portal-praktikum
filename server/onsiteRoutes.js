@@ -1,4 +1,3 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import express from "express";
 import { asyncHandler as wrap } from "./http.js";
 import { loadStudents } from "./mysqlRead.js";
@@ -8,6 +7,8 @@ import { createLoginThrottle } from "./loginThrottle.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
 import { runGoProgram, RunnerUnavailableError } from "./onsiteRunner.js";
+import { attemptRunRate, RunnerBusyError } from "./runnerLimits.js";
+import { issueAttemptToken, verifyAttemptToken } from "./attemptTokens.js";
 import { stopAssessmentTerminals, stopAttemptTerminals } from "./onsiteTerminal.js";
 import {
   analyzeExplanationStyle,
@@ -58,23 +59,9 @@ function guardCodeGuess(req) {
   if (wait > 0) throw httpError(429, "Terlalu banyak percobaan kode. Coba lagi beberapa menit lagi.");
 }
 
-const hashAttemptToken = (token) => createHash("sha256").update(token).digest("hex");
-
-/** Token baru menggantikan yang lama; hanya hash-nya yang disimpan. */
-async function issueAttemptToken(attemptId) {
-  const token = randomBytes(32).toString("base64url");
-  await store.setAttemptTokenHash(attemptId, hashAttemptToken(token));
-  return token;
-}
-
 /** Aksi mahasiswa pada Percobaan wajib membawa token (header X-Attempt-Token) yang diterbitkan saat join. */
 async function requireAttemptToken(req, _res, next) {
-  const token = req.get("x-attempt-token");
-  const expected = await store.getAttemptTokenHash(req.params.attemptId);
-  const valid =
-    Boolean(token && expected) &&
-    timingSafeEqual(Buffer.from(hashAttemptToken(token)), Buffer.from(expected));
-  if (!valid) {
+  if (!(await verifyAttemptToken(req.params.attemptId, req.get("x-attempt-token")))) {
     throw httpError(401, "Sesi Percobaan tidak valid. Masuk ulang dengan Kode Asesmen, NIM, dan PIN.");
   }
   req.attempt = await store.getAttemptById(req.params.attemptId);
@@ -530,6 +517,11 @@ router.post(
   wrap(requireAttemptToken),
   wrap(async (req, res) => {
     const attempt = req.attempt;
+    const wait = attemptRunRate.hit(attempt.id);
+    if (wait > 0) {
+      res.setHeader("Retry-After", String(wait));
+      throw httpError(429, "Terlalu banyak permintaan jalankan kode. Tunggu sebentar.");
+    }
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
     if (attempt.status !== "IN_PROGRESS") {
@@ -571,6 +563,10 @@ router.post(
         },
       });
     } catch (err) {
+      if (err instanceof RunnerBusyError) {
+        res.setHeader("Retry-After", "5");
+        throw httpError(503, err.message);
+      }
       if (err instanceof RunnerUnavailableError) {
         console.warn("[onsite] student run unavailable:", err.message);
         throw httpError(503, "Runner Go sedang tidak tersedia.");

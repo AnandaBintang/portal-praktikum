@@ -1,5 +1,16 @@
 import assert from "node:assert";
-import { buildGoProgram, runGoProgram, startInteractiveGoProgram } from "../server/onsiteRunner.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  buildGoProgram,
+  limitedCommand,
+  runGoProgram,
+  runnerConfigProblem,
+  startInteractiveGoProgram,
+} from "../server/onsiteRunner.js";
+import { createAttemptRateLimiter, createRunLimiter, RunnerBusyError } from "../server/runnerLimits.js";
 import {
   calculateLatePenalty,
   clampGrade,
@@ -1289,6 +1300,65 @@ func main() {
     if (previous === undefined) delete process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS;
     else process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS = previous;
   }
+}
+
+// --- Runner: konfigurasi production, antrean, rate limit, dan batas sumber daya ---
+{
+  // Production hanya boleh memakai sandbox (bwrap) atau runner nonaktif.
+  assert.match(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "local" }), /production/);
+  assert.match(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "ngawur" }), /ngawur/);
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "bwrap" }), null);
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "disabled" }), null);
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "development", ONSITE_RUNNER_MODE: "local" }), null);
+  assert.match(runnerConfigProblem({ NODE_ENV: "production" }, "darwin"), /production/, "bawaan macOS adalah local");
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "production" }, "linux"), null, "bawaan Linux adalah bwrap");
+
+  // Satu program lambat tidak memblokir yang lain saat concurrency > 1; antrean penuh ditolak jelas.
+  const limiter = createRunLimiter({ concurrency: 2, maxQueue: 1 });
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const slow = limiter.run(() => gate.then(() => "slow"));
+  assert.strictEqual(await limiter.run(async () => "fast"), "fast", "tugas cepat selesai walau yang lambat masih jalan");
+  const slow2 = limiter.run(() => gate.then(() => "slow2"));
+  const queued = limiter.run(async () => "queued");
+  await assert.rejects(limiter.run(async () => "x"), (err) => err instanceof RunnerBusyError && /sibuk/i.test(err.message));
+  release();
+  assert.deepStrictEqual(await Promise.all([slow, slow2, queued]), ["slow", "slow2", "queued"]);
+  assert.strictEqual(await limiter.run(async () => "pulih"), "pulih", "antrean pulih setelah kosong");
+
+  // Concurrency 1 tetap berurutan.
+  const serial = createRunLimiter({ concurrency: 1, maxQueue: 5 });
+  const order = [];
+  await Promise.all([1, 2, 3].map((n) => serial.run(async () => { order.push(`mulai${n}`); await new Promise((r) => setTimeout(r, 10)); order.push(`selesai${n}`); })));
+  assert.deepStrictEqual(order, ["mulai1", "selesai1", "mulai2", "selesai2", "mulai3", "selesai3"]);
+
+  // Rate limit per kunci (Percobaan).
+  const rate = createAttemptRateLimiter({ max: 3, windowMs: 60000 });
+  assert.deepStrictEqual([rate.hit("a"), rate.hit("a"), rate.hit("a")], [0, 0, 0]);
+  assert.ok(rate.hit("a") > 0, "ke-4 diblokir");
+  assert.strictEqual(rate.hit("b"), 0, "kunci lain tidak terdampak");
+
+  // Pembungkus batas sumber daya: CPU dan ukuran berkas ditegakkan oleh shell, bukan oleh program mahasiswa.
+  const spin = limitedCommand("/bin/sh", ["-c", "while :; do :; done"], { procs: 0, cpuSeconds: 1, fileBytes: 1 << 20 });
+  const startedAt = Date.now();
+  const spun = spawnSync(spin.command, spin.args, { timeout: 15000 });
+  assert.notStrictEqual(spun.error?.code, "ETIMEDOUT", "loop CPU harus dihentikan oleh batas CPU");
+  assert.ok(spun.status !== 0 && Date.now() - startedAt < 12000, `status=${spun.status} signal=${spun.signal}`);
+
+  const tmpFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "runner-limit-")), "besar.bin");
+  const fill = limitedCommand(
+    "/bin/sh",
+    ["-c", 'dd if=/dev/zero of="$1" bs=1048576 count=8 2>/dev/null', "sh", tmpFile],
+    { procs: 0, cpuSeconds: 10, fileBytes: 1 << 20 }
+  );
+  const filled = spawnSync(fill.command, fill.args, { timeout: 15000 });
+  assert.ok(filled.status !== 0, "penulisan melebihi batas berkas dihentikan");
+  assert.ok(fs.statSync(tmpFile).size <= 1 << 20, "ukuran berkas tak melewati batas");
+  fs.rmSync(path.dirname(tmpFile), { recursive: true, force: true });
+
+  const echo = limitedCommand("/bin/sh", ["-c", "echo ok"], { procs: 0, cpuSeconds: 5, fileBytes: 1 << 20 });
+  const echoed = spawnSync(echo.command, echo.args, { encoding: "utf8" });
+  assert.deepStrictEqual([echoed.status, echoed.stdout], [0, "ok\n"], "perintah normal berjalan utuh");
 }
 
 console.log("All unit tests passed successfully!");

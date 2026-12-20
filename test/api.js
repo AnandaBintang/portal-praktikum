@@ -11,6 +11,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
+import { WebSocket } from "ws";
 import { hashPassword } from "../server/passwords.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -143,7 +144,7 @@ function client(server, cookie = "") {
       } catch {
         // bukan JSON; json tetap null
       }
-      return { status: res.status, body: json, setCookie, text };
+      return { status: res.status, body: json, setCookie, text, headers: res.headers };
     },
   };
 }
@@ -1760,6 +1761,97 @@ test("onsite: tebakan kode dibatasi per IP, pencarian kode yang benar tidak meng
     assert.equal(guesses[30], 429);
     assert.equal((await c.request("GET", "/api/onsite/code/AAAAAA")).status, 429, "kode benar pun diblokir selama terkunci");
     assert.equal((await joinOnsite(c, "9900000001", "123456")).status, 429);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("runner: production menolak start dengan mode local atau tak dikenal; mode aktif dilaporkan di log", async () => {
+  for (const mode of ["local", "ngawur"]) {
+    await assert.rejects(
+      startServer({ ...testDbEnv, NODE_ENV: "production", ONSITE_RUNNER_MODE: mode }),
+      (err) => /ONSITE_RUNNER_MODE/.test(err.message) && /server gagal start/.test(err.message),
+      `mode ${mode}`
+    );
+  }
+  const safe = await startServer({ ...testDbEnv, NODE_ENV: "production", ONSITE_RUNNER_MODE: "disabled" });
+  try {
+    assert.match(safe.log(), /Runner Go: mode=disabled/);
+  } finally {
+    await safe.stop();
+  }
+  const dev = await startServer({ ...testDbEnv, ONSITE_RUNNER_MODE: "local" });
+  try {
+    assert.match(dev.log(), /Runner Go: mode=local.*TANPA sandbox/);
+  } finally {
+    await dev.stop();
+  }
+});
+
+test("runner: run tanpa token ditolak dan melebihi rate limit per Percobaan mengembalikan 429", async () => {
+  await seedLiveOnsite();
+  const server = await startServer({ ...testDbEnv, ONSITE_RUN_RATE_PER_MIN: "5" });
+  try {
+    const c = client(server);
+    const a = (await joinOnsite(c, "9900000001", "123456")).body.data;
+    const b = (await joinOnsite(c, "9900000003", "333333")).body.data;
+    const run = (att, token) => c.request("POST", `/api/onsite/attempts/${att.attempt.id}/run`, { questionId: "q-on-if", code: "" }, token ? withToken(token) : {});
+    assert.equal((await run(a)).status, 401);
+    for (let i = 0; i < 5; i += 1) assert.equal((await run(a, a.attemptToken)).status, 400, `run ke-${i}`);
+    const limited = await run(a, a.attemptToken);
+    assert.equal(limited.status, 429, limited.text);
+    assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+    assert.equal((await run(b, b.attemptToken)).status, 400, "Percobaan lain tidak terdampak");
+  } finally {
+    await server.stop();
+  }
+});
+
+/** Buka WebSocket terminal; resolve {ws} bila terhubung atau {status} bila upgrade ditolak. */
+function openTerminal(server, options = {}) {
+  const url = `${server.url.replace("http", "ws")}/api/onsite/terminal`;
+  return new Promise((resolve) => {
+    const ws = new WebSocket(url, options);
+    ws.on("open", () => resolve({ ws }));
+    ws.on("unexpected-response", (_req, res) => {
+      res.resume();
+      resolve({ status: res.statusCode });
+    });
+    ws.on("error", () => resolve({ status: 0 }));
+  });
+}
+const nextMessage = (ws) => new Promise((resolve) => ws.once("message", (raw) => resolve(JSON.parse(String(raw)))));
+
+test("terminal WebSocket: Origin harus sama, token Percobaan wajib, pesan besar ditolak, rate limit berlaku", async () => {
+  await seedLiveOnsite();
+  const server = await startServer({ ...testDbEnv, ONSITE_RUN_RATE_PER_MIN: "3" });
+  try {
+    const c = client(server);
+    const a = (await joinOnsite(c, "9900000001", "123456")).body.data;
+    const b = (await joinOnsite(c, "9900000003", "333333")).body.data;
+
+    assert.equal((await openTerminal(server)).status, 403, "tanpa Origin");
+    assert.equal((await openTerminal(server, { origin: "https://evil.example" })).status, 403, "Origin asing");
+
+    const { ws } = await openTerminal(server, { origin: server.url });
+    assert.ok(ws, "Origin yang sama diterima");
+    const start = async (message) => {
+      const reply = nextMessage(ws);
+      ws.send(JSON.stringify({ type: "start", attemptId: a.attempt.id, questionId: "q-on-if", code: "", ...message }));
+      return reply;
+    };
+    for (const attemptToken of [undefined, "salah", b.attemptToken]) {
+      const reply = await start({ attemptToken });
+      assert.equal(reply.type, "error");
+      assert.match(reply.message, /Sesi Percobaan tidak valid/, `token=${attemptToken}`);
+    }
+    // Token benar lolos autentikasi dan berhenti di validasi kode kosong; tiga kali habis jatah, keempat 429-setara.
+    for (let i = 0; i < 3; i += 1) assert.match((await start({ attemptToken: a.attemptToken })).message, /Tulis kode/);
+    assert.match((await start({ attemptToken: a.attemptToken })).message, /Terlalu banyak/);
+
+    const closed = new Promise((resolve) => ws.once("close", (code) => resolve(code)));
+    ws.send("x".repeat(600 * 1024));
+    assert.equal(await closed, 1009, "pesan terlalu besar menutup koneksi");
   } finally {
     await server.stop();
   }

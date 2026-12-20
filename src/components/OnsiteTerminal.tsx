@@ -17,6 +17,7 @@ interface TerminalExit {
 
 interface OnsiteTerminalProps {
   attemptId: string;
+  attemptToken: string;
   questionId: string;
   code: string;
   disabled?: boolean;
@@ -65,6 +66,7 @@ function isSuccessfulExit(exit: TerminalExit): boolean {
 
 export default function OnsiteTerminal({
   attemptId,
+  attemptToken,
   questionId,
   code,
   disabled = false,
@@ -150,7 +152,7 @@ export default function OnsiteTerminal({
 
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
-      ws.send(JSON.stringify({ type: "start", attemptId, questionId, code }));
+      ws.send(JSON.stringify({ type: "start", attemptId, attemptToken, questionId, code }));
     };
 
     ws.onmessage = (event) => {

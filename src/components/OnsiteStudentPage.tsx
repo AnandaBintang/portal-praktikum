@@ -1042,6 +1042,7 @@ export default function OnsiteStudentPage() {
                       <OnsiteTerminal
                         key={`${attemptId}-${currentQuestion.id}`}
                         attemptId={attemptId}
+                        attemptToken={attemptTokenRef.current}
                         questionId={currentQuestion.id}
                         code={currentCode}
                         disabled={isSubmitting || remaining <= 0}

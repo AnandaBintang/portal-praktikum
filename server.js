@@ -30,6 +30,7 @@ import { buildStudentCheck } from "./server/studentCheck.js";
 import * as onsiteStore from "./server/onsiteStore.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
 import { attachOnsiteTerminal } from "./server/onsiteTerminal.js";
+import { runnerConfigProblem, runnerSelfCheck } from "./server/onsiteRunner.js";
 import { requestId, wrapAsyncRoutes, errorHandler } from "./server/http.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1288,6 +1289,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.on("unhandledRejection", (reason) => {
     console.error("Unhandled rejection:", reason);
   });
+  // Kode mahasiswa tidak boleh berjalan tanpa sandbox di production; laporkan mode runner aktif.
+  const runnerProblem = runnerConfigProblem();
+  if (runnerProblem) {
+    console.error(`Konfigurasi runner tidak aman: ${runnerProblem}`);
+    process.exit(1);
+  }
+  for (const line of await runnerSelfCheck()) console.log(line);
   // Password plaintext lama di-hash sebelum menerima login; DB mati tidak boleh menahan start.
   try {
     const locked = await lockLegacyPasswords();
