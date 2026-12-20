@@ -369,6 +369,16 @@ export async function getAttemptById(id) {
   return row ? mapAttempt(row) : null;
 }
 
+/** Hash token Percobaan (SHA-256 hex) atau null; sengaja tidak ikut mapAttempt agar tak pernah terkirim ke klien. */
+export async function getAttemptTokenHash(id) {
+  const [[row]] = await getPool().query("SELECT token_hash FROM onsite_attempts WHERE id = ?", [id]);
+  return row?.token_hash ?? null;
+}
+
+export async function setAttemptTokenHash(id, tokenHash) {
+  await getPool().execute("UPDATE onsite_attempts SET token_hash = ? WHERE id = ?", [tokenHash, id]);
+}
+
 export async function getAttemptByStudent(assessmentId, studentNim) {
   const [[row]] = await getPool().query(
     "SELECT * FROM onsite_attempts WHERE assessment_id = ? AND student_nim = ?",

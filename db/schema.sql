@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS onsite_attempts (
   validated_at DATETIME NULL,
   validated_by VARCHAR(255) NULL,
   integrity_events JSON NULL,
+  token_hash CHAR(64) NULL,
   UNIQUE KEY uq_onsite_attempt_student (assessment_id, student_nim),
   INDEX idx_onsite_attempt_assessment (assessment_id),
   CONSTRAINT fk_onsite_attempt_assessment FOREIGN KEY (assessment_id)

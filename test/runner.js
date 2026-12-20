@@ -645,6 +645,14 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.strictEqual(generateJoinCode(["AAAAAA"], () => 1 / 32), "BBBBBB");
   assert.strictEqual(normalizeJoinCode(" ab-c 23 "), "ABC23");
   assert.strictEqual(generateJoinCode([], () => 0).length, 6);
+  // Kode asesmen berasal dari sumber acak aman, bukan Math.random.
+  const realRandom = Math.random;
+  Math.random = () => assert.fail("generateJoinCode memakai Math.random");
+  try {
+    assert.match(generateJoinCode([]), /^[A-Z0-9]{6}$/);
+  } finally {
+    Math.random = realRandom;
+  }
 
   // Validasi input asesmen dan soal.
   const validInput = {

@@ -1,7 +1,10 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import express from "express";
 import { asyncHandler as wrap } from "./http.js";
 import { loadStudents } from "./mysqlRead.js";
 import { requireManager } from "./sessions.js";
+import { authenticateStudent } from "./studentPins.js";
+import { createLoginThrottle } from "./loginThrottle.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
 import { runGoProgram, RunnerUnavailableError } from "./onsiteRunner.js";
@@ -44,6 +47,38 @@ function httpError(status, message) {
   const err = new Error(message);
   err.status = status;
   return err;
+}
+
+// Tebakan Kode Asesmen: 30 kode salah per IP per 15 menit. Pencarian yang benar tidak dihitung
+// (satu lab bisa berbagi satu IP).
+const codeGuessThrottle = createLoginThrottle({ maxPerAccount: Infinity, maxPerIp: 30 });
+
+function guardCodeGuess(req) {
+  const wait = codeGuessThrottle.attempt("kode", req.ip);
+  if (wait > 0) throw httpError(429, "Terlalu banyak percobaan kode. Coba lagi beberapa menit lagi.");
+}
+
+const hashAttemptToken = (token) => createHash("sha256").update(token).digest("hex");
+
+/** Token baru menggantikan yang lama; hanya hash-nya yang disimpan. */
+async function issueAttemptToken(attemptId) {
+  const token = randomBytes(32).toString("base64url");
+  await store.setAttemptTokenHash(attemptId, hashAttemptToken(token));
+  return token;
+}
+
+/** Aksi mahasiswa pada Percobaan wajib membawa token (header X-Attempt-Token) yang diterbitkan saat join. */
+async function requireAttemptToken(req, _res, next) {
+  const token = req.get("x-attempt-token");
+  const expected = await store.getAttemptTokenHash(req.params.attemptId);
+  const valid =
+    Boolean(token && expected) &&
+    timingSafeEqual(Buffer.from(hashAttemptToken(token)), Buffer.from(expected));
+  if (!valid) {
+    throw httpError(401, "Sesi Percobaan tidak valid. Masuk ulang dengan Kode Asesmen, NIM, dan PIN.");
+  }
+  req.attempt = await store.getAttemptById(req.params.attemptId);
+  next();
 }
 
 const nowWholeSecond = () => new Date(Math.floor(Date.now() / 1000) * 1000);
@@ -283,20 +318,16 @@ router.get(
   wrap(async (req, res) => {
     const code = normalizeJoinCode(req.params.code);
     if (!code) throw httpError(400, "Kode asesmen wajib diisi.");
+    guardCodeGuess(req);
     const assessment = await store.getAssessmentByCode(code);
     if (!assessment) throw httpError(404, "Kode asesmen tidak ditemukan.");
+    codeGuessThrottle.success("kode", req.ip);
     if (assessment.status === "DRAFT") throw httpError(409, "Asesmen belum dimulai.");
     if (assessment.status === "CLOSED") throw httpError(409, "Asesmen sudah ditutup.");
     const now = new Date();
     if (!isAssessmentActive(assessment, now)) {
       throw httpError(410, "Waktu asesmen telah habis.");
     }
-
-    const students = await loadStudents();
-    const roster = students
-      .filter((s) => isStudentEligible(s, assessment))
-      .map((s) => ({ nim: s.nim, name: s.name, class: s.class }))
-      .sort((a, b) => a.class.localeCompare(b.class) || a.name.localeCompare(b.name));
 
     res.json({
       success: true,
@@ -313,7 +344,6 @@ router.get(
           endsAt: assessment.endsAt,
           serverNow: now.toISOString(),
         },
-        students: roster,
       },
     });
   })
@@ -323,15 +353,19 @@ router.post(
   "/join",
   wrap(async (req, res) => {
     const code = normalizeJoinCode(req.body?.code);
-    const nim = String(req.body?.nim || "").trim();
-    if (!code || !nim) throw httpError(400, "Kode asesmen dan NIM wajib diisi.");
+    if (!code) throw httpError(400, "Kode asesmen wajib diisi.");
 
+    guardCodeGuess(req);
     const assessment = await store.getAssessmentByCode(code);
     if (!assessment) throw httpError(404, "Kode asesmen tidak ditemukan.");
+    codeGuessThrottle.success("kode", req.ip);
 
+    // Identitas dibuktikan dengan NIM + PIN (throttle dan pesan galat sama dengan route mahasiswa lain).
+    const verified = await authenticateStudent(req, res, req.body?.nim, req.body?.pin);
+    if (!verified) return;
     const students = await loadStudents();
-    const student = students.find((s) => String(s.nim) === nim);
-    if (!student) throw httpError(404, "NIM tidak terdaftar pada praktikum ini.");
+    const student = students.find((s) => String(s.nim) === verified.nim);
+    if (!student) throw httpError(401, "NIM atau PIN salah. Jika belum menerima PIN, hubungi asisten praktikum.");
     if (!isStudentEligible(student, assessment)) {
       throw httpError(403, "NIM Anda tidak termasuk kelas target asesmen ini.");
     }
@@ -364,26 +398,44 @@ router.post(
     if (!attempt) throw httpError(500, "Gagal membuat percobaan asesmen.");
 
     attempt = await finalizeAttemptIfNeeded(assessment, attempt, now);
+    const attemptToken = await issueAttemptToken(attempt.id);
     if (attempt.status === "IN_PROGRESS") {
       const answers = await store.listAnswersByAttempt(attempt.id);
       return res.json({
         success: true,
-        data: liveAttemptPayload(assessment, attempt, answers, now),
+        data: { ...liveAttemptPayload(assessment, attempt, answers, now), attemptToken },
       });
     }
 
     return res.json({
       success: true,
-      data: submittedAttemptPayload(assessment, attempt, now),
+      data: { ...submittedAttemptPayload(assessment, attempt, now), attemptToken },
     });
+  })
+);
+
+// Lanjutkan Percobaan (muat ulang halaman) dengan token yang sama; tidak menerbitkan token baru.
+router.post(
+  "/attempts/:attemptId/resume",
+  wrap(requireAttemptToken),
+  wrap(async (req, res) => {
+    const assessment = await store.getAssessmentById(req.attempt.assessmentId);
+    if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
+    const now = new Date();
+    const attempt = await finalizeAttemptIfNeeded(assessment, req.attempt, now);
+    if (attempt.status === "IN_PROGRESS") {
+      const answers = await store.listAnswersByAttempt(attempt.id);
+      return res.json({ success: true, data: liveAttemptPayload(assessment, attempt, answers, now) });
+    }
+    return res.json({ success: true, data: submittedAttemptPayload(assessment, attempt, now) });
   })
 );
 
 router.put(
   "/attempts/:attemptId/answers/:questionId",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
 
@@ -475,9 +527,9 @@ router.put(
 
 router.post(
   "/attempts/:attemptId/run",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
     if (attempt.status !== "IN_PROGRESS") {
@@ -530,9 +582,9 @@ router.post(
 
 router.post(
   "/attempts/:attemptId/submit",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
 
@@ -559,9 +611,9 @@ router.post(
 
 router.post(
   "/attempts/:attemptId/events",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
     if (attempt.status !== "IN_PROGRESS") {
       return res.json({ success: true, data: { ignored: true } });
     }

@@ -1032,12 +1032,13 @@ test("pencatat asesmen dan validator diambil dari sesi, bukan dari body actor", 
 
 test("soal DRAFT tidak bocor lewat route publik: kode, join, dan cek NIM", async () => {
   await seedOnsite();
+  await givePin("9900000001", "123456");
   const server = await startServer(testDbEnv);
   try {
     const anon = client(server);
     const byCode = await anon.request("GET", "/api/onsite/code/AAAAAA");
     assert.equal(byCode.status, 409);
-    const join = await anon.request("POST", "/api/onsite/join", { code: "AAAAAA", nim: "9900000001" });
+    const join = await anon.request("POST", "/api/onsite/join", { code: "AAAAAA", nim: "9900000001", pin: "123456" });
     assert.equal(join.status, 409, join.text);
     const check = await anon.request("GET", "/api/check?nim=9900000001");
     assert.ok(!check.text.includes("SOAL-RAHASIA"));
@@ -1623,6 +1624,142 @@ test("prodi pengumpulan ditentukan server dari tugas, nilai prodi dari form diab
     const res = await submitReport(server, { nim: "9900000001", pin: "123456", fields: { prodi: "bisnis-digital" } });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal((await sql("SELECT prodi FROM submissions WHERE student_nim='9900000001'"))[0].prodi, "informatika");
+  } finally {
+    await server.stop();
+  }
+});
+
+/** Asesmen on-if LIVE 60 menit; tiga mahasiswa IF ber-PIN dan satu mahasiswa Bisdig (bukan kelas target). */
+async function seedLiveOnsite() {
+  await seedOnsite();
+  await sql("UPDATE onsite_assessments SET status='LIVE', started_at=UTC_TIMESTAMP(), ends_at=DATE_ADD(UTC_TIMESTAMP(), INTERVAL 60 MINUTE) WHERE id='on-if'");
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000003', 'Mhs IF Tiga', 'IF-50-REG-04')");
+  await givePin("9900000001", "123456");
+  await givePin("9900000002", "222222");
+  await givePin("9900000003", "333333");
+}
+
+const joinOnsite = (c, nim, pin, code = "AAAAAA") => c.request("POST", "/api/onsite/join", { code, nim, pin });
+const withToken = (token) => ({ "X-Attempt-Token": token });
+
+test("onsite: pencarian kode hanya memuat metadata asesmen, tanpa NIM atau nama mahasiswa", async () => {
+  await seedLiveOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const res = await client(server).request("GET", "/api/onsite/code/AAAAAA");
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.body.data.assessment.title, "Asesmen on-if");
+    assert.ok(!("students" in res.body.data));
+    for (const secret of ["9900000001", "9900000003", "Mhs Informatika", "Mhs IF Tiga"]) {
+      assert.ok(!res.text.includes(secret), `bocor: ${secret}`);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test("onsite: join wajib NIM + PIN yang benar dan mahasiswa di kelas target", async () => {
+  await seedLiveOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    for (const [nim, pin] of [["9900000001", undefined], ["9900000001", "000000"], ["9900000099", "123456"], ["9900000001", "222222"]]) {
+      const res = await joinOnsite(c, nim, pin);
+      assert.equal(res.status, 401, `nim=${nim} pin=${pin}: ${res.text}`);
+      assert.match(res.body.message, /NIM atau PIN salah/);
+    }
+    assert.equal((await sql("SELECT id FROM onsite_attempts WHERE assessment_id='on-if'")).length, 0, "join gagal tidak membuat percobaan");
+
+    const wrongClass = await joinOnsite(c, "9900000002", "222222");
+    assert.equal(wrongClass.status, 403, wrongClass.text);
+
+    const ok = await joinOnsite(c, "9900000001", "123456");
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(ok.body.data.submitted, false);
+    assert.match(ok.body.data.attemptToken, /^[A-Za-z0-9_-]{32,}$/);
+    assert.ok(!ok.text.includes("token_hash") && !ok.text.includes("tokenHash"));
+  } finally {
+    await server.stop();
+  }
+});
+
+test("onsite: autosave, run, submit, dan events wajib token Percobaan miliknya", async () => {
+  await seedLiveOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const a = (await joinOnsite(c, "9900000001", "123456")).body.data;
+    const b = (await joinOnsite(c, "9900000003", "333333")).body.data;
+    const saveUrl = (att) => `/api/onsite/attempts/${att.attempt.id}/answers/q-on-if`;
+    const body = { code: "package main // punya A", explanation: "x" };
+
+    // Tanpa token, token salah, dan token Percobaan lain: ditolak untuk keempat aksi.
+    const actions = [
+      (att, h) => c.request("PUT", saveUrl(att), body, h),
+      (att, h) => c.request("POST", `/api/onsite/attempts/${att.attempt.id}/run`, { questionId: "q-on-if", code: "" }, h),
+      (att, h) => c.request("POST", `/api/onsite/attempts/${att.attempt.id}/submit`, {}, h),
+      (att, h) => c.request("POST", `/api/onsite/attempts/${att.attempt.id}/events`, { type: "tab_hidden" }, h),
+    ];
+    for (const [i, act] of actions.entries()) {
+      assert.equal((await act(a, {})).status, 401, `aksi ${i} tanpa token`);
+      assert.equal((await act(a, withToken("salah"))).status, 401, `aksi ${i} token salah`);
+      assert.equal((await act(a, withToken(b.attemptToken))).status, 401, `aksi ${i} token Percobaan lain`);
+    }
+    const [row] = await sql("SELECT code FROM onsite_answers WHERE attempt_id=?", [a.attempt.id]);
+    assert.equal(row.code, "", "penolakan tidak menyimpan jawaban");
+    assert.equal((await sql("SELECT status FROM onsite_attempts WHERE id=?", [a.attempt.id]))[0].status, "IN_PROGRESS");
+
+    assert.equal((await actions[0](a, withToken(a.attemptToken))).status, 200);
+    assert.equal((await sql("SELECT code FROM onsite_answers WHERE attempt_id=?", [a.attempt.id]))[0].code, body.code);
+    assert.equal((await actions[1](a, withToken(a.attemptToken))).status, 400, "lolos autentikasi, kode kosong ditolak");
+    assert.equal((await actions[3](a, withToken(a.attemptToken))).status, 200);
+    const submit = await actions[2](a, withToken(a.attemptToken));
+    assert.equal(submit.status, 200, submit.text);
+    assert.equal(submit.body.data.status, "SUBMITTED");
+    assert.equal((await sql("SELECT status FROM onsite_attempts WHERE id=?", [b.attempt.id]))[0].status, "IN_PROGRESS", "Percobaan lain tidak tersentuh");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("onsite: join ulang menerbitkan token baru; resume memakai token tanpa PIN", async () => {
+  await seedLiveOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const first = (await joinOnsite(c, "9900000001", "123456")).body.data;
+    const second = (await joinOnsite(c, "9900000001", "123456")).body.data;
+    assert.equal(second.attempt.id, first.attempt.id, "satu Percobaan per mahasiswa");
+    assert.notEqual(second.attemptToken, first.attemptToken);
+
+    const resumeUrl = `/api/onsite/attempts/${first.attempt.id}/resume`;
+    assert.equal((await c.request("POST", resumeUrl, {}, withToken(first.attemptToken))).status, 401, "token lama tidak berlaku");
+    assert.equal((await c.request("POST", resumeUrl, {})).status, 401);
+    const resumed = await c.request("POST", resumeUrl, {}, withToken(second.attemptToken));
+    assert.equal(resumed.status, 200, resumed.text);
+    assert.equal(resumed.body.data.attempt.id, first.attempt.id);
+    assert.ok(Array.isArray(resumed.body.data.questions));
+    assert.equal(resumed.body.data.attemptToken, undefined, "resume tidak menerbitkan token baru");
+    assert.equal((await c.request("POST", resumeUrl, {}, withToken(second.attemptToken))).status, 200, "token tetap berlaku setelah resume");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("onsite: tebakan kode dibatasi per IP, pencarian kode yang benar tidak menghabiskan jatah", async () => {
+  await seedLiveOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    for (let i = 0; i < 40; i += 1) {
+      assert.equal((await c.request("GET", "/api/onsite/code/AAAAAA")).status, 200, `kode benar ke-${i}`);
+    }
+    const guesses = [];
+    for (let i = 0; i < 31; i += 1) guesses.push((await c.request("GET", `/api/onsite/code/ZZZ${String(100 + i)}`)).status);
+    assert.equal(guesses.filter((s) => s === 404).length, 30, `statuses: ${guesses}`);
+    assert.equal(guesses[30], 429);
+    assert.equal((await c.request("GET", "/api/onsite/code/AAAAAA")).status, 429, "kode benar pun diblokir selama terkunci");
+    assert.equal((await joinOnsite(c, "9900000001", "123456")).status, 429);
   } finally {
     await server.stop();
   }

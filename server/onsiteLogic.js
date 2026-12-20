@@ -2,6 +2,7 @@
  * Logika murni Asesmen Onsite: kode, validasi, timer, skor, integritas.
  * Tidak menyentuh database agar mudah diuji unit.
  */
+import { randomInt } from "node:crypto";
 import { isProdiAuthorized } from "./authLogic.js";
 
 export const EDITOR_LANGUAGES = [
@@ -71,7 +72,8 @@ export function normalizeJoinCode(raw) {
   return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-export function generateJoinCode(existingCodes = [], rng = Math.random) {
+// rng (uji unit) mengembalikan [0,1); bawaannya sumber acak aman karena kode adalah satu-satunya kunci masuk asesmen.
+export function generateJoinCode(existingCodes = [], rng = () => randomInt(0, 2 ** 32) / 2 ** 32) {
   const taken = new Set((existingCodes || []).map(normalizeJoinCode).filter(Boolean));
   for (let attempt = 0; attempt < 200; attempt += 1) {
     let code = "";

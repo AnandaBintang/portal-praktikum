@@ -21,13 +21,6 @@ import {
 import OnsiteCodeEditor from "./OnsiteCodeEditor";
 import { OnsitePrompt } from "./OnsitePrompt";
 import OnsiteTerminal from "./OnsiteTerminal";
-import { StudentSearchSelect } from "./StudentSearchSelect";
-
-interface RosterStudent {
-  nim: string;
-  name: string;
-  class: string;
-}
 
 interface LookupData {
   assessment: {
@@ -42,7 +35,6 @@ interface LookupData {
     endsAt: string;
     serverNow: string;
   };
-  students: RosterStudent[];
 }
 
 interface AnswerState {
@@ -124,8 +116,8 @@ export default function OnsiteStudentPage() {
   const [stage, setStage] = useState<"join" | "live" | "submitted">("join");
   const [codeInput, setCodeInput] = useState("");
   const [lookup, setLookup] = useState<LookupData | null>(null);
-  const [selectedClass, setSelectedClass] = useState("");
-  const [selectedNim, setSelectedNim] = useState("");
+  const [nimInput, setNimInput] = useState("");
+  const [pinInput, setPinInput] = useState("");
   const [error, setError] = useState("");
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
@@ -151,6 +143,7 @@ export default function OnsiteStudentPage() {
   const questionsRef = useRef<StudentOnsiteQuestion[]>([]);
   const activeIndexRef = useRef(0);
   const attemptIdRef = useRef("");
+  const attemptTokenRef = useRef("");
   const endsAtRef = useRef("");
   const stageRef = useRef(stage);
   const submittedRef = useRef(false);
@@ -161,13 +154,20 @@ export default function OnsiteStudentPage() {
   const finishRef = useRef<(flushActive: boolean) => Promise<void>>(async () => {});
   const burstRef = useRef<Record<string, InsertionBurstState>>({});
 
+  /** fetch ke route Percobaan: selalu membawa token yang diterbitkan saat join. */
+  const attemptFetch = (url: string, init: RequestInit = {}) =>
+    fetch(url, {
+      ...init,
+      headers: { ...(init.headers as Record<string, string>), "X-Attempt-Token": attemptTokenRef.current },
+    });
+
   const reportIntegrityEvent = (
     payload: Record<string, unknown>,
     warning?: string
   ) => {
     const id = attemptIdRef.current;
     if (!id || submittedRef.current) return;
-    fetch(`/api/onsite/attempts/${id}/events`, {
+    attemptFetch(`/api/onsite/attempts/${id}/events`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -313,28 +313,52 @@ export default function OnsiteStudentPage() {
     setStage("submitted");
   };
 
-  const joinByCodeAndNim = async (code: string, nim: string, isAutoResume = false) => {
+  const showPayload = (data: StudentOnsiteLivePayload | StudentOnsiteSubmittedPayload) => {
+    if (data.submitted) applySubmittedPayload(data);
+    else applyLivePayload(data);
+  };
+
+  /** Masuk dengan Kode Asesmen + NIM + PIN; server menerbitkan token Percobaan. PIN tidak disimpan di browser. */
+  const joinWithPin = async (code: string, nim: string, pin: string) => {
     setIsJoining(true);
     setError("");
     try {
       const res = await fetch("/api/onsite/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, nim }),
+        body: JSON.stringify({ code, nim, pin }),
       });
       const payload = await res.json();
       if (!res.ok || !payload.success) {
         throw new Error(payload.message || "Gagal bergabung ke asesmen.");
       }
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, nim }));
-      if (payload.data.submitted) {
-        applySubmittedPayload(payload.data as StudentOnsiteSubmittedPayload);
-      } else {
-        applyLivePayload(payload.data as StudentOnsiteLivePayload);
-      }
+      const { attemptToken, ...data } = payload.data;
+      attemptTokenRef.current = attemptToken;
+      sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({ attemptId: data.attempt.id, attemptToken })
+      );
+      setPinInput("");
+      showPayload(data);
     } catch (err) {
-      if (isAutoResume) sessionStorage.removeItem(SESSION_KEY);
       setError(err instanceof Error ? err.message : "Gagal bergabung ke asesmen.");
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  /** Muat ulang halaman: lanjutkan Percobaan dengan token tersimpan (tab ini saja). */
+  const resumeAttempt = async (attemptId: string, token: string) => {
+    setIsJoining(true);
+    try {
+      attemptTokenRef.current = token;
+      const res = await attemptFetch(`/api/onsite/attempts/${attemptId}/resume`, { method: "POST" });
+      const payload = await res.json();
+      if (!res.ok || !payload.success) throw new Error(payload.message);
+      showPayload(payload.data);
+    } catch {
+      attemptTokenRef.current = "";
+      sessionStorage.removeItem(SESSION_KEY);
     } finally {
       setIsJoining(false);
     }
@@ -347,9 +371,10 @@ export default function OnsiteStudentPage() {
       const raw = sessionStorage.getItem(SESSION_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
-      if (saved && typeof saved.code === "string" && typeof saved.nim === "string") {
-        setCodeInput(saved.code);
-        void joinByCodeAndNim(saved.code, saved.nim, true);
+      if (saved && typeof saved.attemptId === "string" && typeof saved.attemptToken === "string") {
+        void resumeAttempt(saved.attemptId, saved.attemptToken);
+      } else {
+        sessionStorage.removeItem(SESSION_KEY);
       }
     } catch {
       sessionStorage.removeItem(SESSION_KEY);
@@ -370,7 +395,7 @@ export default function OnsiteStudentPage() {
     }
     setSaveState("saving");
     try {
-      const res = await fetch(`/api/onsite/attempts/${id}/answers/${questionId}`, {
+      const res = await attemptFetch(`/api/onsite/attempts/${id}/answers/${questionId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -440,7 +465,7 @@ export default function OnsiteStudentPage() {
         }
       }
       const id = attemptIdRef.current;
-      const res = await fetch(`/api/onsite/attempts/${id}/submit`, { method: "POST" });
+      const res = await attemptFetch(`/api/onsite/attempts/${id}/submit`, { method: "POST" });
       const payload = await res.json();
       if (!res.ok || !payload.success) {
         throw new Error(payload.message || "Gagal mengumpulkan jawaban.");
@@ -487,7 +512,7 @@ export default function OnsiteStudentPage() {
   useEffect(() => {
     if (stage !== "live" || !attemptId) return;
     const postEvent = (type: "tab_hidden" | "fullscreen_exit") => {
-      fetch(`/api/onsite/attempts/${attemptId}/events`, {
+      attemptFetch(`/api/onsite/attempts/${attemptId}/events`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type }),
@@ -526,7 +551,7 @@ export default function OnsiteStudentPage() {
       const answer = q ? answersRef.current[q.id] : null;
       if (!id || !q || !answer) return;
       // ponytail: flush best-effort saat tab ditutup; autosave 3 detik tetap jalur utama.
-      void fetch(`/api/onsite/attempts/${id}/answers/${q.id}`, {
+      void attemptFetch(`/api/onsite/attempts/${id}/answers/${q.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(answer),
@@ -554,8 +579,6 @@ export default function OnsiteStudentPage() {
     setIsLookingUp(true);
     setError("");
     setLookup(null);
-    setSelectedClass("");
-    setSelectedNim("");
     try {
       const res = await fetch(`/api/onsite/code/${encodeURIComponent(code)}`);
       const payload = await res.json();
@@ -564,9 +587,6 @@ export default function OnsiteStudentPage() {
       }
       const data = payload.data as LookupData;
       setLookup(data);
-      if (data.assessment.classes.length === 1) {
-        setSelectedClass(data.assessment.classes[0]);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memeriksa kode asesmen.");
     } finally {
@@ -577,15 +597,11 @@ export default function OnsiteStudentPage() {
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
     if (!lookup) return;
-    if (!selectedClass) {
-      setError("Pilih kelas praktikum Anda terlebih dahulu.");
+    if (!nimInput.trim() || !pinInput) {
+      setError("Isi NIM dan PIN Anda terlebih dahulu.");
       return;
     }
-    if (!selectedNim) {
-      setError("Pilih NIM Anda terlebih dahulu.");
-      return;
-    }
-    await joinByCodeAndNim(codeInput.trim(), selectedNim);
+    await joinWithPin(codeInput.trim(), nimInput.trim(), pinInput);
   };
 
   const switchQuestion = (nextIndex: number) => {
@@ -616,10 +632,11 @@ export default function OnsiteStudentPage() {
 
   const resetToJoin = () => {
     sessionStorage.removeItem(SESSION_KEY);
+    attemptTokenRef.current = "";
     setStage("join");
     setLookup(null);
-    setSelectedClass("");
-    setSelectedNim("");
+    setNimInput("");
+    setPinInput("");
     setCodeInput("");
     setSubmittedInfo(null);
     setError("");
@@ -634,9 +651,6 @@ export default function OnsiteStudentPage() {
       ? currentAnswer.code
       : currentAnswer.code || currentQuestion?.starterCode || "";
   const isCurrentGo = currentQuestion?.language?.toLowerCase() === "go";
-  const classStudents = lookup
-    ? lookup.students.filter((s) => s.class === selectedClass)
-    : [];
   const timerDanger = remaining <= 300;
   const answeredCount = questions.filter((q) => {
     const a = answers[q.id];
@@ -666,7 +680,7 @@ export default function OnsiteStudentPage() {
                 Masuk Asesmen Onsite
               </h1>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Masukkan kode asesmen dari asisten praktikum, lalu pilih kelas dan NIM Anda.
+                Masukkan kode asesmen dari asisten praktikum, lalu NIM dan PIN Anda.
               </p>
             </div>
 
@@ -722,55 +736,38 @@ export default function OnsiteStudentPage() {
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-900">
-                    Kelas Praktikum <span className="text-[#8a0b26]">*</span>
-                  </label>
-                  <div className="flex gap-2 flex-wrap">
-                    {lookup.assessment.classes.map((cls) => (
-                      <button
-                        key={cls}
-                        type="button"
-                        onClick={() => {
-                          setSelectedClass(cls);
-                          setSelectedNim("");
-                        }}
-                        className={`px-4 py-2.5 rounded-xl border text-xs font-mono font-bold cursor-pointer transition-colors ${
-                          selectedClass === cls
-                            ? "bg-[#fdf2f4] border-[#8a0b26] text-[#8a0b26]"
-                            : "bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300"
-                        }`}
-                      >
-                        {cls}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <p className="text-[11px] font-mono text-slate-500">
+                  Kelas target: {lookup.assessment.classes.join(", ")}
+                </p>
 
-                <div className="space-y-2">
-                  <label
-                    htmlFor="onsite-student-picker"
-                    className="block text-xs font-bold text-slate-900"
-                  >
-                    NIM & Nama Mahasiswa <span className="text-[#8a0b26]">*</span>
-                  </label>
-                  <StudentSearchSelect
-                    key={selectedClass}
-                    students={classStudents}
-                    value={selectedNim}
-                    onChange={setSelectedNim}
-                    disabled={!selectedClass}
-                    inputId="onsite-student-picker"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="username"
+                    value={nimInput}
+                    onChange={(e) => setNimInput(e.target.value)}
+                    placeholder="NIM"
+                    aria-label="NIM"
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-[#8a0b26] focus:bg-white"
                   />
-                  <p className="text-[11px] text-slate-500">
-                    Cari berdasarkan NIM atau nama. Pastikan NIM dan nama yang dipilih benar. Satu
-                    NIM hanya punya satu percobaan.
-                  </p>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value)}
+                    placeholder="PIN"
+                    aria-label="PIN"
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-[#8a0b26] focus:bg-white"
+                  />
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  PIN dibagikan oleh asisten praktikum. Satu NIM hanya punya satu percobaan.
+                </p>
 
                 <button
                   type="submit"
-                  disabled={isJoining || !selectedClass || !selectedNim}
+                  disabled={isJoining || !nimInput.trim() || !pinInput}
                   className="w-full py-3 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white text-sm font-bold disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2"
                 >
                   <LockKey size={17} weight="bold" />
