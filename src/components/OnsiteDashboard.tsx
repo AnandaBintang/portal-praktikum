@@ -41,7 +41,6 @@ interface OnsiteDashboardProps {
 
 export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardProps) {
   const prodiConfig = PRODI_CONFIGS[currentProdi];
-  const actor = currentUser.username;
 
   const userAuthorizedClasses = useMemo(() => {
     if (!currentUser.assignedClasses || currentUser.assignedClasses.includes("*")) {
@@ -72,15 +71,12 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
     attempt: OnsiteAttempt;
   } | null>(null);
 
-  const managerUrl = (path: string) =>
-    `${path}${path.includes("?") ? "&" : "?"}actor=${encodeURIComponent(actor)}`;
-
   const fetchAssessments = useCallback(async () => {
     setIsLoading(true);
     setErrorMsg("");
     try {
       const res = await fetch(
-        managerUrl(`/api/onsite?prodi=${encodeURIComponent(currentProdi)}`)
+        `/api/onsite?prodi=${encodeURIComponent(currentProdi)}`
       );
       const payload = await res.json();
       if (!res.ok || !payload.success) {
@@ -96,7 +92,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
     } finally {
       setIsLoading(false);
     }
-  }, [actor, currentProdi]);
+  }, [currentProdi]);
 
   useEffect(() => {
     void fetchAssessments();
@@ -118,7 +114,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
       if (!silent) setAttemptsLoading(true);
       setAttemptsError("");
       try {
-        const res = await fetch(managerUrl(`/api/onsite/${assessmentId}/attempts`));
+        const res = await fetch(`/api/onsite/${assessmentId}/attempts`);
         const payload = await res.json();
         if (!res.ok || !payload.success) {
           throw new Error(payload.message || "Gagal memuat percobaan mahasiswa.");
@@ -130,7 +126,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
         setAttemptsLoading(false);
       }
     },
-    [actor]
+    []
   );
 
   const refreshAll = async () => {
@@ -196,8 +192,8 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
       return;
     }
     await runAction(
-      managerUrl(`/api/onsite/${assessment.id}/start`),
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actor }) },
+      `/api/onsite/${assessment.id}/start`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
       "Gagal memulai asesmen."
     );
   };
@@ -211,11 +207,11 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
       return;
     }
     await runAction(
-      managerUrl(`/api/onsite/${assessment.id}/extend`),
+      `/api/onsite/${assessment.id}/extend`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ actor, extraMinutes }),
+        body: JSON.stringify({ extraMinutes }),
       },
       "Gagal menambah waktu asesmen."
     );
@@ -230,8 +226,8 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
       return;
     }
     await runAction(
-      managerUrl(`/api/onsite/${assessment.id}/close`),
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actor }) },
+      `/api/onsite/${assessment.id}/close`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
       "Gagal menutup asesmen."
     );
   };
@@ -249,7 +245,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
       return;
     }
     const result = await runAction(
-      managerUrl(`/api/onsite/${assessment.id}`),
+      `/api/onsite/${assessment.id}`,
       { method: "DELETE" },
       "Gagal menghapus asesmen."
     );
@@ -262,8 +258,8 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   const handleRegenerateCode = async (assessment: OnsiteAssessment) => {
     if (!window.confirm("Acak ulang kode asesmen? Kode lama tidak berlaku lagi.")) return;
     await runAction(
-      managerUrl(`/api/onsite/${assessment.id}/regenerate-code`),
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actor }) },
+      `/api/onsite/${assessment.id}/regenerate-code`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
       "Gagal mengacak ulang kode."
     );
   };
@@ -281,8 +277,8 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
       return;
     }
     await runAction(
-      managerUrl(`/api/onsite/${assessment.id}/attempts/${attempt.id}/reset`),
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ actor }) },
+      `/api/onsite/${assessment.id}/attempts/${attempt.id}/reset`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
       "Gagal me-reset percobaan."
     );
   };
@@ -808,7 +804,6 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
         assessment={editingAssessment}
         currentProdi={currentProdi}
         availableClasses={userAuthorizedClasses}
-        actor={actor}
         onSaved={() => void fetchAssessments()}
       />
 
@@ -816,7 +811,6 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
         isOpen={Boolean(reviewTarget)}
         onClose={() => setReviewTarget(null)}
         assessmentId={reviewTarget?.assessmentId || ""}
-        actor={actor}
         attemptSummary={reviewTarget?.attempt || null}
         onSaved={() => {
           void fetchAssessments();

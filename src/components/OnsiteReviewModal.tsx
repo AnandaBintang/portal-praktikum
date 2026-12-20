@@ -42,7 +42,6 @@ interface OnsiteReviewModalProps {
   isOpen: boolean;
   onClose: () => void;
   assessmentId: string;
-  actor: string;
   attemptSummary: OnsiteAttempt | null;
   onSaved: () => void;
 }
@@ -51,7 +50,6 @@ export function OnsiteReviewModal({
   isOpen,
   onClose,
   assessmentId,
-  actor,
   attemptSummary,
   onSaved,
 }: OnsiteReviewModalProps) {
@@ -75,9 +73,7 @@ export function OnsiteReviewModal({
     setDetail(null);
     setEventsOpen(true);
     setSelectedEventIndex(null);
-    fetch(
-      `/api/onsite/${assessmentId}/attempts/${attemptId}?actor=${encodeURIComponent(actor)}`
-    )
+    fetch(`/api/onsite/${assessmentId}/attempts/${attemptId}`)
       .then(async (res) => {
         const payload = await res.json();
         if (!res.ok || !payload.success) {
@@ -112,7 +108,7 @@ export function OnsiteReviewModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, assessmentId, attemptId, actor]);
+  }, [isOpen, assessmentId, attemptId]);
 
   const finalPreview = useMemo(() => {
     if (!detail) return null;
@@ -182,7 +178,7 @@ export function OnsiteReviewModal({
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ actor, validate, answers: answersPayload }),
+          body: JSON.stringify({ validate, answers: answersPayload }),
         }
       );
       const payload = await res.json();

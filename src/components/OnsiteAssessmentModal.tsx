@@ -19,7 +19,6 @@ interface OnsiteAssessmentModalProps {
   assessment: OnsiteAssessment | null;
   currentProdi: ProdiType;
   availableClasses?: string[];
-  actor: string;
   onSaved: () => void;
 }
 
@@ -55,7 +54,6 @@ export function OnsiteAssessmentModal({
   assessment,
   currentProdi,
   availableClasses,
-  actor,
   onSaved,
 }: OnsiteAssessmentModalProps) {
   const classesList = useMemo(() => {
@@ -169,8 +167,7 @@ export function OnsiteAssessmentModal({
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            actor,
-            title: title.trim(),
+                      title: title.trim(),
             instructions,
             ...(canEditDeadline
               ? { deadlineAt: new Date(deadlineInput).toISOString() }
@@ -224,8 +221,7 @@ export function OnsiteAssessmentModal({
     setErrorMsg("");
     try {
       const payload = {
-        actor,
-        title: title.trim(),
+              title: title.trim(),
         instructions,
         prodi: currentProdi,
         targetClasses,

@@ -1,6 +1,5 @@
 import "./server/env.js";
 import express from "express";
-import cors from "cors";
 import compression from "compression";
 import http from "node:http";
 import fs from "node:fs";
@@ -12,6 +11,7 @@ import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
+import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
 import { lockLegacyPasswords } from "./server/userStore.js";
@@ -60,7 +60,9 @@ function parseTargetClasses(raw, fallback) {
 // Middleware
 app.use(requestId);
 app.use(compression());
-app.use(cors());
+app.disable("x-powered-by");
+app.use(securityHeaders);
+app.use(corsMiddleware());
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
 

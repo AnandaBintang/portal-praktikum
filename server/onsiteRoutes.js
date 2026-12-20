@@ -1,7 +1,7 @@
 import express from "express";
 import { asyncHandler as wrap } from "./http.js";
-import { loadStudents, loadUsers } from "./mysqlRead.js";
-import { MANAGER_ROLES } from "./sessions.js";
+import { loadStudents } from "./mysqlRead.js";
+import { requireManager } from "./sessions.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
 import { runGoProgram, RunnerUnavailableError } from "./onsiteRunner.js";
@@ -118,26 +118,12 @@ function withRapidInsertEvent(
   });
 }
 
-async function resolveManager(actor) {
-  const username = String(actor || "").trim();
-  if (!username) throw httpError(401, "Identitas pengelola wajib disertakan.");
-  const users = await loadUsers();
-  const user = users.find(
-    (u) => String(u.username).toLowerCase() === username.toLowerCase()
-  );
-  if (!user || !MANAGER_ROLES.has(user.role)) {
-    throw httpError(403, "Akses pengelola asesmen ditolak.");
-  }
-  return user;
-}
-
-async function resolveManagerForAssessment(req, assessment) {
-  const actor = req.query.actor ?? req.body?.actor;
-  const user = await resolveManager(actor);
-  if (!canManageAssessment(user, assessment)) {
+/** Pengelola dari sesi (req.user, diisi requireManager) harus berwenang atas asesmen ini. */
+function assertCanManage(req, assessment) {
+  if (!canManageAssessment(req.user, assessment)) {
     throw httpError(403, "Anda tidak berwenang mengelola asesmen ini.");
   }
-  return user;
+  return req.user;
 }
 
 function buildAssessmentPayload(assessmentLikeInput, questionIds = null) {
@@ -603,8 +589,9 @@ router.post(
 
 router.get(
   "/",
+  wrap(requireManager),
   wrap(async (req, res) => {
-    const user = await resolveManager(req.query.actor);
+    const user = req.user;
     const now = new Date();
     let assessments = await store.listAssessments();
     assessments = assessments.filter((a) => canManageAssessment(user, a));
@@ -625,8 +612,9 @@ router.get(
 
 router.post(
   "/",
+  wrap(requireManager),
   wrap(async (req, res) => {
-    const user = await resolveManager(req.body?.actor);
+    const user = req.user;
     const payload = buildAssessmentPayload(req.body || {});
     if (!canManageClasses(user, payload.prodi, payload.targetClasses)) {
       throw httpError(403, "Anda tidak berwenang membuat asesmen untuk prodi/kelas tersebut.");
@@ -646,20 +634,22 @@ router.post(
 
 router.get(
   "/:id",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, assessment);
+    assertCanManage(req, assessment);
     res.json({ success: true, data: await assessmentWithStats(assessment, new Date()) });
   })
 );
 
 router.put(
   "/:id",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    const user = await resolveManagerForAssessment(req, current);
+    const user = assertCanManage(req, current);
     if (current.status !== "DRAFT") {
       throw httpError(409, "Asesmen yang sudah live atau selesai tidak dapat diedit.");
     }
@@ -683,10 +673,11 @@ router.put(
 
 router.put(
   "/:id/metadata",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     const parsed = validateAssessmentMetadataInput(req.body || {});
     if (!parsed.ok) throw httpError(400, parsed.message);
 
@@ -713,10 +704,11 @@ router.put(
 
 router.delete(
   "/:id",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     const result = await store.deleteAssessment(current.id);
     if (!result.deleted) {
       if (result.reason === "HAS_ATTEMPTS") {
@@ -733,10 +725,11 @@ router.delete(
 
 router.post(
   "/:id/regenerate-code",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     if (current.status !== "DRAFT") {
       throw httpError(409, "Kode asesmen hanya dapat diacak ulang saat draft.");
     }
@@ -748,10 +741,11 @@ router.post(
 
 router.post(
   "/:id/start",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    const user = await resolveManagerForAssessment(req, current);
+    const user = assertCanManage(req, current);
     if (current.status !== "DRAFT") throw httpError(409, "Asesmen tidak berstatus draft.");
     if (!canManageClasses(user, current.prodi, current.targetClasses)) {
       throw httpError(403, "Anda tidak berwenang menjalankan asesmen ini.");
@@ -784,10 +778,11 @@ router.post(
 
 router.post(
   "/:id/extend",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     if (current.status !== "LIVE") throw httpError(409, "Asesmen tidak sedang live.");
     const now = new Date();
     if (isAssessmentExpired(current, now)) {
@@ -806,10 +801,11 @@ router.post(
 
 router.post(
   "/:id/close",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     if (current.status !== "LIVE") throw httpError(409, "Asesmen tidak sedang live.");
     const now = new Date();
     await finalizeExpiredAttemptsForAssessment(current, now);
@@ -823,10 +819,11 @@ router.post(
 
 router.get(
   "/:id/attempts",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, assessment);
+    assertCanManage(req, assessment);
     const now = new Date();
     await finalizeExpiredAttemptsForAssessment(assessment, now);
     const attempts = await store.listAttemptsByAssessment(assessment.id);
@@ -840,10 +837,11 @@ router.get(
 
 router.post(
   "/:id/attempts/:attemptId/reset",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    const actor = await resolveManagerForAssessment(req, assessment);
+    const actor = assertCanManage(req, assessment);
     const attempt = await store.getAttemptById(req.params.attemptId);
     if (!attempt || attempt.assessmentId !== assessment.id) {
       throw httpError(404, "Percobaan tidak ditemukan pada asesmen ini.");
@@ -872,10 +870,11 @@ router.post(
 
 router.get(
   "/:id/attempts/:attemptId",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, assessment);
+    assertCanManage(req, assessment);
     let attempt = await store.getAttemptById(req.params.attemptId);
     if (!attempt || attempt.assessmentId !== assessment.id) {
       throw httpError(404, "Percobaan tidak ditemukan pada asesmen ini.");
@@ -901,10 +900,11 @@ router.get(
 
 router.put(
   "/:id/attempts/:attemptId/review",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    const actor = await resolveManagerForAssessment(req, assessment);
+    const actor = assertCanManage(req, assessment);
     let attempt = await store.getAttemptById(req.params.attemptId);
     if (!attempt || attempt.assessmentId !== assessment.id) {
       throw httpError(404, "Percobaan tidak ditemukan pada asesmen ini.");

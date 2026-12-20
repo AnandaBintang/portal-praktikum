@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -870,6 +871,285 @@ test("CSV rekap terfilter sesuai kelas berwenang", async () => {
     const admin = await loginReady(server, "admin");
     const all = await admin.request("GET", "/api/rekap/csv?class=ALL");
     assert.ok(all.text.includes("9900000001") && all.text.includes("9900000002") && all.text.includes("9900000003"));
+  } finally {
+    await server.stop();
+  }
+});
+
+/** Dua asesmen onsite DRAFT (satu per prodi) dengan satu soal, untuk menguji wewenang pengelola. */
+async function seedOnsite() {
+  await seedUsers();
+  for (const table of ["onsite_assessments", "quiz_bonus_entries", "quiz_bonus", "submissions", "students"]) {
+    await sql(`DELETE FROM ${table}`); // onsite_assessments menghapus soal dan percobaan lewat CASCADE
+  }
+  const make = (id, prodi, classes, code) =>
+    sql("INSERT INTO onsite_assessments (id, title, instructions, prodi, target_classes, mode, duration_minutes, join_code, status) VALUES (?, ?, 'Petunjuk', ?, ?, 'onsite', 60, ?, 'DRAFT')", [id, `Asesmen ${id}`, prodi, JSON.stringify(classes), code]);
+  await make("on-if", "informatika", ["IF-50-REG-04"], "AAAAAA");
+  await make("on-bd", "bisnis-digital", ["05-01"], "BBBBBB");
+  for (const id of ["on-if", "on-bd"]) {
+    await sql("INSERT INTO onsite_questions (id, assessment_id, position, prompt, starter_code) VALUES (?, ?, 1, 'SOAL-RAHASIA', 'package main')", [`q-${id}`, id]);
+  }
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000001', 'Mhs Informatika', 'IF-50-REG-04'), ('9900000002', 'Mhs Bisdig 1', '05-01')");
+  await sql("INSERT INTO onsite_attempts (id, assessment_id, student_nim, student_name, student_class, prodi, status, started_at, submitted_at) VALUES ('att-bd', 'on-bd', '9900000002', 'Mhs Bisdig 1', '05-01', 'bisnis-digital', 'SUBMITTED', UTC_TIMESTAMP(), UTC_TIMESTAMP())");
+  await sql("INSERT INTO onsite_answers (id, attempt_id, question_id, code, explanation) VALUES ('ans-bd', 'att-bd', 'q-on-bd', 'package main', 'penjelasan')");
+}
+
+const ONSITE_MANAGER_ROUTES = [
+  ["GET", "/api/onsite"],
+  ["POST", "/api/onsite"],
+  ["GET", "/api/onsite/on-bd"],
+  ["PUT", "/api/onsite/on-bd"],
+  ["PUT", "/api/onsite/on-bd/metadata"],
+  ["DELETE", "/api/onsite/on-bd"],
+  ["POST", "/api/onsite/on-bd/regenerate-code"],
+  ["POST", "/api/onsite/on-bd/start"],
+  ["POST", "/api/onsite/on-bd/extend"],
+  ["POST", "/api/onsite/on-bd/close"],
+  ["GET", "/api/onsite/on-bd/attempts"],
+  ["POST", "/api/onsite/on-bd/attempts/att-bd/reset"],
+  ["GET", "/api/onsite/on-bd/attempts/att-bd"],
+  ["PUT", "/api/onsite/on-bd/attempts/att-bd/review"],
+];
+
+test("route pengelola onsite menolak 401 tanpa sesi, termasuk bila actor admin disertakan", async () => {
+  await seedOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    for (const [method, urlPath] of ONSITE_MANAGER_ROUTES) {
+      for (const [path2, body] of [[urlPath, {}], [`${urlPath}?actor=admin`, { actor: "admin" }]]) {
+        const res = await c.request(method, path2, method === "GET" ? undefined : body);
+        assert.equal(res.status, 401, `${method} ${path2} harus 401, dapat ${res.status}: ${res.text}`);
+        assert.ok(!res.text.includes("SOAL-RAHASIA"));
+      }
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test("soal asesmen DRAFT hanya terbaca oleh pengelola berwenang; actor tidak berpengaruh", async () => {
+  await seedOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const asprakBd = await loginReady(server, "asprak.bd");
+    const own = await asprakBd.request("GET", "/api/onsite/on-bd");
+    assert.equal(own.status, 200);
+    assert.ok(own.text.includes("SOAL-RAHASIA"));
+
+    // Asprak BD mengaku sebagai admin lewat actor: tetap ditolak untuk asesmen informatika.
+    for (const urlPath of ["/api/onsite/on-if?actor=admin", "/api/onsite/on-if?actor=dosen.koordinator"]) {
+      const res = await asprakBd.request("GET", urlPath);
+      assert.equal(res.status, 403, urlPath);
+      assert.ok(!res.text.includes("SOAL-RAHASIA"));
+    }
+    assert.equal((await asprakBd.request("POST", "/api/onsite/on-if/start", { actor: "admin" })).status, 403);
+    assert.equal((await asprakBd.request("DELETE", "/api/onsite/on-if?actor=admin")).status, 403);
+    assert.equal((await sql("SELECT status FROM onsite_assessments WHERE id='on-if'"))[0].status, "DRAFT");
+    assert.equal((await sql("SELECT id FROM onsite_assessments")).length, 2);
+
+    // Daftar hanya memuat asesmen berwenang; Admin melihat semuanya.
+    const list = await asprakBd.request("GET", "/api/onsite?actor=admin");
+    assert.deepEqual(list.body.data.map((a) => a.id), ["on-bd"]);
+    const admin = await loginReady(server, "admin");
+    assert.deepEqual((await admin.request("GET", "/api/onsite")).body.data.map((a) => a.id).sort(), ["on-bd", "on-if"]);
+    assert.equal((await admin.request("GET", "/api/onsite/on-if")).status, 200);
+
+    // Siswa (tanpa sesi) tetap dapat memakai route publik; soal tidak ikut sebelum asesmen live.
+    const byCode = await client(server).request("GET", "/api/onsite/code/AAAAAA");
+    assert.equal(byCode.status, 409);
+    assert.ok(!byCode.text.includes("SOAL-RAHASIA"));
+  } finally {
+    await server.stop();
+  }
+});
+
+/** Isi body yang valid untuk route onsite (supaya 403 berasal dari wewenang, bukan validasi). */
+const ONSITE_BODY = {
+  title: "Judul Baru",
+  instructions: "Petunjuk baru",
+  prodi: "bisnis-digital",
+  targetClasses: ["05-01"],
+  mode: "onsite",
+  durationMinutes: 60,
+  questions: [{ prompt: "Soal baru", language: "go", starterCode: "package main", points: 10 }],
+  extraMinutes: 5,
+  validate: false,
+  answers: [],
+};
+
+test("setiap route pengelola onsite memberi 403 untuk asesmen di luar wewenang, juga dengan actor admin", async () => {
+  await seedOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const asprakIf = await loginReady(server, "asprak.if");
+    // Semua route yang menyentuh on-bd (prodi bisnis-digital) harus ditolak untuk Asprak informatika.
+    const targeted = ONSITE_MANAGER_ROUTES.filter(([, urlPath]) => urlPath.includes("/on-bd"));
+    assert.equal(targeted.length, 12, "semua route /:id tercakup");
+    for (const [method, urlPath] of targeted) {
+      for (const [path2, body] of [[urlPath, { ...ONSITE_BODY }], [`${urlPath}?actor=admin`, { ...ONSITE_BODY, actor: "admin" }]]) {
+        const res = await asprakIf.request(method, path2, method === "GET" ? undefined : body);
+        assert.equal(res.status, 403, `${method} ${path2} harus 403, dapat ${res.status}: ${res.text}`);
+      }
+    }
+    // Membuat asesmen untuk prodi/kelas lain juga ditolak.
+    const create = await asprakIf.request("POST", "/api/onsite", { ...ONSITE_BODY, actor: "admin" });
+    assert.equal(create.status, 403, create.text);
+
+    // Tidak ada efek samping dari permintaan yang ditolak.
+    const [a] = await sql("SELECT title, status, join_code FROM onsite_assessments WHERE id='on-bd'");
+    assert.deepEqual([a.title, a.status, a.join_code], ["Asesmen on-bd", "DRAFT", "BBBBBB"]);
+    assert.equal((await sql("SELECT id FROM onsite_assessments")).length, 2);
+    assert.equal((await sql("SELECT status FROM onsite_attempts WHERE id='att-bd'"))[0].status, "SUBMITTED");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("pencatat asesmen dan validator diambil dari sesi, bukan dari body actor", async () => {
+  await seedOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const asprakBd = await loginReady(server, "asprak.bd");
+    const created = await asprakBd.request("POST", "/api/onsite", { ...ONSITE_BODY, actor: "admin", createdBy: "Nama Palsu" });
+    assert.equal(created.status, 201, created.text);
+    assert.equal(created.body.data.createdBy, "Asprak BD Uji");
+
+    const review = await asprakBd.request("PUT", "/api/onsite/on-bd/attempts/att-bd/review", {
+      actor: "admin",
+      validatedBy: "Nama Palsu",
+      validate: true,
+      answers: [{ id: "ans-bd", codeScore: 80, explanationScore: 90 }],
+    });
+    assert.equal(review.status, 200, review.text);
+    assert.equal((await sql("SELECT validated_by FROM onsite_attempts WHERE id='att-bd'"))[0].validated_by, "Asprak BD Uji");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("soal DRAFT tidak bocor lewat route publik: kode, join, dan cek NIM", async () => {
+  await seedOnsite();
+  const server = await startServer(testDbEnv);
+  try {
+    const anon = client(server);
+    const byCode = await anon.request("GET", "/api/onsite/code/AAAAAA");
+    assert.equal(byCode.status, 409);
+    const join = await anon.request("POST", "/api/onsite/join", { code: "AAAAAA", nim: "9900000001" });
+    assert.equal(join.status, 409, join.text);
+    const check = await anon.request("GET", "/api/check?nim=9900000001");
+    assert.ok(!check.text.includes("SOAL-RAHASIA"));
+    for (const res of [byCode, join]) assert.ok(!res.text.includes("SOAL-RAHASIA"));
+    assert.equal((await sql("SELECT id FROM onsite_attempts WHERE student_nim='9900000001'")).length, 0, "join pada DRAFT tidak boleh membuat percobaan");
+  } finally {
+    await server.stop();
+  }
+});
+
+/** Request HTTP mentah agar header Host bisa dipalsukan (fetch melarangnya). */
+function rawGet(server, urlPath, headers) {
+  const { port } = new URL(server.url);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, path: urlPath, headers }, (res) => {
+      res.resume();
+      res.on("end", () => resolve(res));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+test("CSP tidak memakai header Host dari request", async () => {
+  const server = await startServer(testDbEnv);
+  try {
+    const res = await rawGet(server, "/api/health", { Host: "evil.example; script-src *" });
+    const csp = res.headers["content-security-policy"];
+    assert.ok(csp && !csp.includes("evil.example"), `CSP memuat Host palsu: ${csp}`);
+    assert.match(csp, /connect-src 'self'(;|$)/);
+    assert.match(csp, /frame-ancestors 'none'/);
+  } finally {
+    await server.stop();
+  }
+
+  const configured = await startServer({ ...testDbEnv, PORTAL_ORIGIN: "https://portal.contoh.ac.id" });
+  try {
+    const csp = (await rawGet(configured, "/api/health", {})).headers["content-security-policy"];
+    assert.match(csp, /connect-src 'self' wss:\/\/portal\.contoh\.ac\.id(;|$)/);
+  } finally {
+    await configured.stop();
+  }
+});
+
+const CROSS_ORIGIN = "http://evil.example";
+const getWithOrigin = (server, origin, urlPath = "/api/health") =>
+  fetch(`${server.url}${urlPath}`, { headers: { Origin: origin }, signal: AbortSignal.timeout(5000) });
+
+test("CORS: origin tak dikenal tidak mendapat izin; hanya origin di CORS_ORIGINS", async () => {
+  const closed = await startServer(testDbEnv);
+  try {
+    const res = await getWithOrigin(closed, CROSS_ORIGIN);
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+    const preflight = await fetch(`${closed.url}/api/auth/login`, {
+      method: "OPTIONS",
+      headers: { Origin: CROSS_ORIGIN, "Access-Control-Request-Method": "POST" },
+    });
+    assert.equal(preflight.headers.get("access-control-allow-origin"), null);
+  } finally {
+    await closed.stop();
+  }
+
+  const open = await startServer({ ...testDbEnv, CORS_ORIGINS: "https://portal.contoh.ac.id, http://localhost:5173" });
+  try {
+    const ok = await getWithOrigin(open, "https://portal.contoh.ac.id");
+    assert.equal(ok.headers.get("access-control-allow-origin"), "https://portal.contoh.ac.id");
+    assert.equal(ok.headers.get("access-control-allow-credentials"), "true");
+    const bad = await getWithOrigin(open, CROSS_ORIGIN);
+    assert.equal(bad.headers.get("access-control-allow-origin"), null);
+    const preflight = await fetch(`${open.url}/api/auth/login`, {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:5173", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" },
+    });
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "http://localhost:5173");
+    assert.equal(preflight.headers.get("access-control-allow-credentials"), "true");
+    const badPreflight = await fetch(`${open.url}/api/auth/login`, {
+      method: "OPTIONS",
+      headers: { Origin: CROSS_ORIGIN, "Access-Control-Request-Method": "POST" },
+    });
+    assert.equal(badPreflight.headers.get("access-control-allow-origin"), null);
+  } finally {
+    await open.stop();
+  }
+});
+
+test("X-Forwarded-Proto palsu tidak memicu HSTS bila TRUST_PROXY tidak diatur", async () => {
+  const server = await startServer(testDbEnv);
+  try {
+    const res = await fetch(`${server.url}/api/health`, { headers: { "X-Forwarded-Proto": "https" } });
+    assert.equal(res.headers.get("strict-transport-security"), null);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("respons memuat header keamanan; HSTS hanya di balik HTTPS", async () => {
+  const server = await startServer({ ...testDbEnv, TRUST_PROXY: "1" });
+  try {
+    for (const urlPath of ["/api/health", "/api/tidak-ada"]) {
+      const res = await get(`${server.url}${urlPath}`);
+      const h = (name) => res.headers.get(name);
+      assert.equal(h("x-content-type-options"), "nosniff", urlPath);
+      assert.equal(h("x-frame-options"), "DENY");
+      assert.equal(h("referrer-policy"), "strict-origin-when-cross-origin");
+      assert.equal(h("x-powered-by"), null);
+      assert.equal(h("strict-transport-security"), null, "HSTS tidak boleh dikirim lewat HTTP polos");
+      const csp = h("content-security-policy");
+      assert.match(csp, /default-src 'self'/);
+      assert.match(csp, /frame-ancestors 'none'/);
+      assert.match(csp, /object-src 'none'/);
+      assert.ok(!/script-src[^;]*unsafe-/.test(csp), "script-src tidak boleh unsafe-inline/eval");
+    }
+    const secure = await fetch(`${server.url}/api/health`, { headers: { "X-Forwarded-Proto": "https" } });
+    assert.match(secure.headers.get("strict-transport-security"), /max-age=\d+/);
   } finally {
     await server.stop();
   }
