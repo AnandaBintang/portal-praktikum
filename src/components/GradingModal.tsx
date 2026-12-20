@@ -53,6 +53,8 @@ export interface SubmissionItem {
   lateOverrideBy?: string;
   lateOverrideAt?: string;
   lateOverrideNote?: string;
+  resubmitUnlockedBy?: string;
+  resubmitUnlockedAt?: string;
 }
 
 interface GradingModalProps {

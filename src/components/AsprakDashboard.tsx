@@ -142,6 +142,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
   const [onTimeSubId, setOnTimeSubId] = useState<string | null>(null);
+  const [unlockSubId, setUnlockSubId] = useState<string | null>(null);
 
   // Hapus status terlambat atas izin pengajar; draf nilai dihitung ulang
   // tanpa potongan waktu di server.
@@ -170,6 +171,26 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       window.alert(err.message || "Gagal menandai tepat waktu.");
     } finally {
       setOnTimeSubId(null);
+    }
+  };
+
+  // Nilai VALIDATED terkunci terhadap pengumpulan ulang; membuka kunci memungkinkan mahasiswa menimpanya satu kali.
+  const handleUnlockResubmit = async (sub: SubmissionItem) => {
+    const ok = window.confirm(
+      `Buka kunci pengumpulan ulang untuk ${sub.studentName} (${sub.studentNim})?\n` +
+        "Mahasiswa dapat mengumpulkan ulang satu kali; nilai tervalidasi akan dihapus dan harus dinilai ulang."
+    );
+    if (!ok) return;
+    setUnlockSubId(sub.id);
+    try {
+      const response = await fetch(`/api/submissions/${sub.id}/unlock-resubmit`, { method: "POST" });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.message || "Gagal membuka kunci.");
+      onRefresh();
+    } catch (err: any) {
+      window.alert(err.message || "Gagal membuka kunci.");
+    } finally {
+      setUnlockSubId(null);
     }
   };
 
@@ -779,6 +800,25 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             >
                               Sudah kumpul ulang, tinjau dulu
                             </span>
+                          )}
+                          {sub.isValidated && (
+                            sub.resubmitUnlockedAt ? (
+                              <span
+                                className="px-2 py-1 rounded-lg text-[10px] font-mono text-amber-800 bg-amber-50 border border-amber-300"
+                                title={`Dibuka oleh ${sub.resubmitUnlockedBy || "pengajar"}`}
+                              >
+                                Kunci terbuka
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleUnlockResubmit(sub)}
+                                disabled={unlockSubId === sub.id}
+                                title="Izinkan mahasiswa mengumpulkan ulang laporan yang sudah divalidasi"
+                                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                              >
+                                {unlockSubId === sub.id ? "Memproses..." : "Buka Kunci Kumpul Ulang"}
+                              </button>
+                            )
                           )}
                           <button
                             onClick={() => onOpenGradingModal(sub)}

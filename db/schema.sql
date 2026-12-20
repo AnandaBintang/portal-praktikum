@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS submissions (
   group_id VARCHAR(64) NULL,
   group_members JSON NULL,
   is_group_leader TINYINT(1) NOT NULL DEFAULT 0,
+  resubmit_unlocked_by VARCHAR(255) NULL,
+  resubmit_unlocked_at DATETIME NULL,
   INDEX idx_sub_asg (assignment_id),
   INDEX idx_sub_nim (student_nim),
   INDEX idx_sub_asg_nim (assignment_id, student_nim),

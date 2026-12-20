@@ -124,6 +124,11 @@ function submissionFromRow(r) {
   if (r.late_override_at) out.lateOverrideAt = toIso(r.late_override_at);
   if (r.late_override_note) out.lateOverrideNote = r.late_override_note;
 
+  if (r.resubmit_unlocked_at) {
+    out.resubmitUnlockedBy = r.resubmit_unlocked_by ?? "";
+    out.resubmitUnlockedAt = toIso(r.resubmit_unlocked_at);
+  }
+
   if (r.regraded_at) out.regradedAt = toIso(r.regraded_at);
   if (r.regrade_model) out.regradeModel = r.regrade_model;
   if (r.regrade_rubric) out.regradeRubric = r.regrade_rubric;

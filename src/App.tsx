@@ -49,6 +49,8 @@ interface OwnSubmission {
   fileName: string;
   quizRank: number | null;
   quizBonus: number | null;
+  /** Sudah divalidasi pengelola dan belum dibuka kuncinya: tidak bisa dikumpulkan ulang. */
+  locked: boolean;
 }
 
 function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: string[] }, current: ProdiType | null): ProdiType {
@@ -446,6 +448,11 @@ export default function App() {
     }
     if (currentActiveAssignment?.isGroupTask && selectedGroupNims.length < 1) {
       setSubmitError("Tugas kelompok wajib memilih minimal 1 anggota selain perwakilan.");
+      return;
+    }
+
+    if (existingSubmission?.locked) {
+      setSubmitError("Laporan Anda sudah divalidasi pengelola dan terkunci. Hubungi asisten praktikum untuk membuka kunci.");
       return;
     }
 
@@ -1028,9 +1035,15 @@ export default function App() {
                           {existingSubmission.fileName}
                         </span>.
                       </p>
-                      <p className="text-amber-900 font-medium">
-                        Jika Anda mengunggah berkas baru, berkas sebelumnya akan <strong className="underline">ditimpa (digantikan)</strong> dan pengumpulan tugas Anda akan diperbarui.
-                      </p>
+                      {existingSubmission.locked ? (
+                        <p className="text-rose-800 font-semibold">
+                          Laporan ini sudah divalidasi pengelola dan terkunci. Hubungi asisten praktikum bila perlu mengumpulkan ulang.
+                        </p>
+                      ) : (
+                        <p className="text-amber-900 font-medium">
+                          Jika Anda mengunggah berkas baru, berkas sebelumnya akan <strong className="underline">ditimpa (digantikan)</strong> dan pengumpulan tugas Anda akan diperbarui.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1194,7 +1207,7 @@ export default function App() {
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmitting || !pdfFile || !verifiedStudent || !selectedAssignmentId}
+                  disabled={isSubmitting || !pdfFile || !verifiedStudent || !selectedAssignmentId || existingSubmission?.locked}
                   className={`px-8 py-3 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed ${
                     existingSubmission
                       ? "bg-amber-600 hover:bg-amber-700 text-white shadow-amber-900/10"

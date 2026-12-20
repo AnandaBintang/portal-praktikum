@@ -769,6 +769,7 @@ app.post("/api/student/lookup", async (req, res) => {
         fileName: own.fileName,
         quizRank: own.quizRank ?? null,
         quizBonus: own.quizBonus ?? null,
+        locked: isResubmitLocked(own),
       };
     }
   }
@@ -827,6 +828,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     }
 
     const students = await loadStudentsForRead();
+    const submissions = await loadSubmissionsForRead();
 
     // Parse anggota kelompok (JSON string array NIM tambahan di luar perwakilan)
     let memberNims = [];
@@ -857,11 +859,23 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       groupMembers = check.members;
     }
 
+    // Nilai VALIDATED hanya boleh ditimpa setelah pengelola membuka kunci; berlaku juga untuk anggota kelompok.
+    for (const nim of groupMembers || [student.nim]) {
+      const prev = submissions.find((s) => s.assignmentId === assignmentId && s.studentNim === nim);
+      if (!isResubmitLocked(prev)) continue;
+      return res.status(409).json({
+        success: false,
+        message:
+          nim === student.nim
+            ? "Laporan Anda untuk tugas ini sudah divalidasi pengelola dan terkunci. Hubungi asisten praktikum untuk membuka kunci pengumpulan ulang."
+            : `Laporan ${nim} (${prev.studentName}) untuk tugas ini sudah divalidasi pengelola dan terkunci. Minta pengelola membuka kunci pengumpulan ulang.`,
+      });
+    }
+
     const submittedAt = new Date().toISOString();
     const penalty = calculateLatePenalty(submittedAt, asg.deadline);
 
     // Save initial submission record
-    const submissions = await loadSubmissionsForRead();
     const subId = `sub-${Date.now()}`;
     const fileSizeFormatted = `${Math.round(req.file.size / 1024)} KB`;
     const uploadedFilePath = path.join(SUBMISSIONS_DIR, req.file.filename);
@@ -929,7 +943,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       const submissionData = {
         id: isResubmission ? submissions[existingIndex].id : (member.nim === student.nim ? subId : `sub-${Date.now()}-${member.nim}`),
         assignmentId,
-        prodi: req.body.prodi || "informatika",
+        prodi: asg.prodi || "informatika",
         studentNim: member.nim,
         studentName: member.name,
         studentClass: member.class,
@@ -962,6 +976,8 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
         groupId: groupId || undefined,
         groupMembers: groupSnapshot || undefined,
         isGroupLeader: groupId ? member.nim === student.nim : undefined,
+        resubmitUnlockedBy: null, // kunci terpasang lagi setelah satu kali pengumpulan ulang
+        resubmitUnlockedAt: null,
       };
 
       if (isResubmission) {
@@ -1114,6 +1130,29 @@ app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
 
   await writeJson("submissions.json", submissions);
   res.json({ success: true, data: submissions[index], groupPropagated });
+});
+
+/** Pengumpulan VALIDATED yang belum dibuka kuncinya oleh pengelola. */
+const isResubmitLocked = (sub) => Boolean(sub?.isValidated && !sub.resubmitUnlockedAt);
+
+// Buka kunci pengumpulan ulang untuk submission VALIDATED (dan anggota kelompoknya yang VALIDATED).
+app.post("/api/submissions/:id/unlock-resubmit", requireManager, async (req, res) => {
+  const submissions = await loadSubmissionsForRead();
+  const target = submissions.find((s) => s.id === req.params.id);
+  if (!target) return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
+  if (!isClassAuthorized(req.user, target.studentClass)) return forbidScope(res, "membuka kunci pengumpulan ini");
+  if (!target.isValidated) {
+    return res.status(409).json({ success: false, message: "Pengumpulan ini belum divalidasi, tidak ada kunci yang perlu dibuka." });
+  }
+  const unlockedAt = new Date().toISOString();
+  for (let i = 0; i < submissions.length; i++) {
+    const s = submissions[i];
+    const sameGroup = target.groupId && s.assignmentId === target.assignmentId && s.groupId === target.groupId;
+    if (s.id !== target.id && !(sameGroup && s.isValidated)) continue;
+    submissions[i] = { ...s, resubmitUnlockedBy: req.user.name || "Pengajar", resubmitUnlockedAt: unlockedAt };
+  }
+  await writeJson("submissions.json", submissions);
+  res.json({ success: true, data: submissions.find((s) => s.id === target.id) });
 });
 
 /**

@@ -1173,9 +1173,10 @@ const student = (server) => ({
 });
 
 /** Kirim laporan ZIP (tidak memicu penilaian AI). studentPin dihilangkan bila undefined. */
-async function submitReport(server, { nim, pin, assignmentId = "asg-if" }) {
+async function submitReport(server, { nim, pin, assignmentId = "asg-if", fields = {} }) {
   const form = new FormData();
   form.append("assignmentId", assignmentId);
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
   form.append("studentNim", nim);
   if (pin !== undefined) form.append("studentPin", pin);
   form.append("pdfFile", new Blob(["PK\x03\x04 uji"], { type: "application/zip" }), "laporan.zip");
@@ -1519,6 +1520,109 @@ test("PIN massal: filter kelas dihormati dan dua permintaan bersamaan tidak sali
     for (const r of issued) {
       assert.equal((await c.request("POST", "/api/student/lookup", { nim: r.nim, pin: r.pin })).status, 200, `PIN ${r.nim} yang ditampilkan harus berlaku`);
     }
+  } finally {
+    await server.stop();
+  }
+});
+
+/** Tandai pengumpulan sebagai VALIDATED langsung di database uji. */
+const validateSub = (id, score = 90) =>
+  sql("UPDATE submissions SET is_validated=1, status='VALIDATED', final_score=?, graded_by='Penilai Uji' WHERE id=?", [score, id]);
+
+test("resubmit pada pengumpulan VALIDATED ditolak sampai pengelola berwenang membuka kunci", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  await validateSub("sub-if");
+  const server = await startServer(testDbEnv);
+  try {
+    const before = countSubmissionFiles();
+    const blocked = await submitReport(server, { nim: "9900000001", pin: "123456" });
+    assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+    assert.match(blocked.body.message, /divalidasi.*pengelola/i);
+    assert.equal(countSubmissionFiles(), before, "berkas yang ditolak dibuang");
+    const [row] = await sql("SELECT final_score, status FROM submissions WHERE id='sub-if'");
+    assert.deepEqual([Number(row.final_score), row.status], [90, "VALIDATED"], "nilai validasi utuh");
+
+    const lookup = await student(server).post("/api/student/lookup", { nim: "9900000001", pin: "123456", assignmentId: "asg-if" });
+    assert.equal(lookup.body.data.submission.locked, true);
+
+    assert.equal((await client(server).request("POST", "/api/submissions/sub-if/unlock-resubmit", {})).status, 401);
+    const asprakBd = await loginReady(server, "asprak.bd");
+    assert.equal((await asprakBd.request("POST", "/api/submissions/sub-if/unlock-resubmit", {})).status, 403, "kelas lain");
+    assert.equal((await submitReport(server, { nim: "9900000001", pin: "123456" })).status, 409, "403 tidak membuka kunci");
+
+    const asprakIf = await loginReady(server, "asprak.if");
+    assert.equal((await asprakIf.request("POST", "/api/submissions/tidak-ada/unlock-resubmit", {})).status, 404);
+    const unlocked = await asprakIf.request("POST", "/api/submissions/sub-if/unlock-resubmit", {});
+    assert.equal(unlocked.status, 200, unlocked.text);
+    const [log] = await sql("SELECT resubmit_unlocked_by, resubmit_unlocked_at FROM submissions WHERE id='sub-if'");
+    assert.equal(log.resubmit_unlocked_by, "Asprak IF Uji", "pelaku dari sesi");
+    assert.ok(log.resubmit_unlocked_at);
+    const open = await student(server).post("/api/student/lookup", { nim: "9900000001", pin: "123456", assignmentId: "asg-if" });
+    assert.equal(open.body.data.submission.locked, false);
+
+    const ok = await submitReport(server, { nim: "9900000001", pin: "123456" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const [after] = await sql("SELECT final_score, status, resubmit_unlocked_by FROM submissions WHERE id='sub-if'");
+    assert.equal(after.final_score, null, "resubmit setelah unlock mengulang penilaian");
+    assert.equal(after.status, "PENDING_REVIEW");
+    assert.equal(after.resubmit_unlocked_by, null, "kunci kembali terpasang setelah dipakai");
+
+    // Belum divalidasi: tidak ada yang perlu dibuka.
+    assert.equal((await asprakIf.request("POST", "/api/submissions/sub-if/unlock-resubmit", {})).status, 409);
+    // Divalidasi lagi -> terkunci lagi.
+    await validateSub("sub-if", 80);
+    assert.equal((await submitReport(server, { nim: "9900000001", pin: "123456" })).status, 409);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("kelompok: anggota harus sekelas dan tidak boleh menimpa nilai VALIDATED milik orang lain", async () => {
+  await seedClasses();
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000004', 'Anggota IF 4', 'IF-50-REG-04'), ('9900000005', 'Anggota IF 5', 'IF-50-REG-04')");
+  await sql("INSERT INTO assignments (id, week, title, prodi, target_classes, deadline, is_group_task) VALUES ('asg-grp', 2, 'Tugas Kelompok', 'informatika', ?, '2099-01-01 00:00:00', 1)", [JSON.stringify(["IF-50-REG-04"])]);
+  await sql("INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi, status, is_validated, final_score, graded_by) VALUES ('sub-m4', 'asg-grp', '9900000004', 'Anggota IF 4', 'IF-50-REG-04', 'informatika', 'VALIDATED', 1, 88, 'Penilai Uji')");
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const group = (members) => submitReport(server, { nim: "9900000001", pin: "123456", assignmentId: "asg-grp", fields: { groupMemberNims: JSON.stringify(members) } });
+    const before = countSubmissionFiles();
+
+    const otherClass = await group(["9900000002"]);
+    assert.equal(otherClass.status, 400, JSON.stringify(otherClass.body));
+    assert.match(otherClass.body.message, /bukan mahasiswa kelas/);
+
+    const overwrite = await group(["9900000004", "9900000005"]);
+    assert.equal(overwrite.status, 409, JSON.stringify(overwrite.body));
+    assert.match(overwrite.body.message, /9900000004/);
+    const [m4] = await sql("SELECT final_score, status FROM submissions WHERE id='sub-m4'");
+    assert.deepEqual([Number(m4.final_score), m4.status], [88, "VALIDATED"], "nilai final orang lain tidak terhapus");
+    assert.equal((await sql("SELECT id FROM submissions WHERE student_nim IN ('9900000001','9900000005') AND assignment_id='asg-grp'")).length, 0, "penolakan tidak menyimpan apa pun");
+    assert.equal(countSubmissionFiles(), before);
+
+    const ok = await group(["9900000005"]);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await sql("SELECT id FROM submissions WHERE assignment_id='asg-grp' AND group_id IS NOT NULL")).length, 2);
+
+    // Setelah pengelola membuka kunci milik anggota, kelompok boleh menimpa.
+    const asprakIf = await loginReady(server, "asprak.if");
+    assert.equal((await asprakIf.request("POST", "/api/submissions/sub-m4/unlock-resubmit", {})).status, 200);
+    assert.equal((await group(["9900000004", "9900000005"])).status, 200);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("prodi pengumpulan ditentukan server dari tugas, nilai prodi dari form diabaikan", async () => {
+  await seedClasses();
+  await sql("DELETE FROM submissions");
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const res = await submitReport(server, { nim: "9900000001", pin: "123456", fields: { prodi: "bisnis-digital" } });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal((await sql("SELECT prodi FROM submissions WHERE student_nim='9900000001'"))[0].prodi, "informatika");
   } finally {
     await server.stop();
   }
