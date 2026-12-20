@@ -1,3 +1,4 @@
+import "./server/env.js";
 import express from "express";
 import cors from "cors";
 import compression from "compression";
@@ -5,7 +6,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, normalizeQuizBonusEntries, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
@@ -19,29 +20,18 @@ import { buildStudentCheck } from "./server/studentCheck.js";
 import * as onsiteStore from "./server/onsiteStore.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
 import { attachOnsiteTerminal } from "./server/onsiteTerminal.js";
+import { requestId, wrapAsyncRoutes, errorHandler } from "./server/http.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Load .env sederhana (stdlib, tanpa dependency) agar NINE_ROUTER_API_KEY
-// terbaca walau server distart tanpa export manual. ponytail: ganti dotenv
-// kalau nanti butuh fitur env yang lebih kompleks (expansion, multiline).
-try {
-  const envPath = path.join(__dirname, ".env");
-  if (fs.existsSync(envPath)) {
-    for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
-      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-      if (m && !(m[1] in process.env)) {
-        process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
-      }
-    }
-  }
-} catch { /* abaikan, fallback ke process.env */ }
-
-const app = express();
+export const app = express();
 const PORT = process.env.PORT || 5230;
 
+wrapAsyncRoutes(app);
+
 // Middleware
+app.use(requestId);
 app.use(compression());
 app.use(cors());
 app.use(express.json({ limit: "2mb" }));
@@ -95,7 +85,7 @@ const uploadSubmission = multer({
   limits: { fileSize: 25 * 1024 * 1024 }, // 25MB limit
   fileFilter: (_req, file, cb) => {
     if (isAllowedSubmissionFile(file)) cb(null, true);
-    else cb(new Error("Format berkas harus berupa PDF atau ZIP!"));
+    else cb(Object.assign(new Error("Format berkas harus berupa PDF atau ZIP!"), { status: 400 }));
   },
 });
 
@@ -423,7 +413,7 @@ app.post("/api/assignments/generate-details", uploadQuestion.single("attachment"
       attachmentUrl: `/uploads/questions/${req.file.filename}`,
     });
   } catch (err) {
-    console.error("Generate details error:", err);
+    console.error(`[${req.id}] Generate details error:`, err);
     res.status(500).json({ success: false, message: "Gagal menganalisis berkas soal!" });
   }
 });
@@ -450,7 +440,7 @@ app.post("/api/assignments", uploadQuestion.single("attachment"), async (req, re
         if (!finalTitle) finalTitle = details.title;
         if (!finalDescription) finalDescription = details.description;
       } catch (e) {
-        console.error("Auto generate on save failed:", e.message);
+        console.error(`[${req.id}] Auto generate on save failed:`, e.message);
       }
     }
   }
@@ -524,7 +514,7 @@ app.put("/api/assignments/:id", uploadQuestion.single("attachment"), async (req,
         if (!finalTitle) finalTitle = details.title;
         if (!finalDescription) finalDescription = details.description;
       } catch (e) {
-        console.error("Auto generate on put failed:", e.message);
+        console.error(`[${req.id}] Auto generate on put failed:`, e.message);
       }
     }
   }
@@ -599,7 +589,7 @@ app.get("/api/check", async (req, res) => {
       onsiteAttempts.map((attempt) => attempt.id)
     );
   } catch (err) {
-    console.warn("[check] gagal memuat hasil asesmen onsite:", err.message);
+    console.warn(`[${req.id}] [check] gagal memuat hasil asesmen onsite:`, err.message);
   }
   const result = buildStudentCheck({
     students,
@@ -728,7 +718,7 @@ app.get("/api/submissions", async (req, res) => {
 });
 
 // Student Submission Endpoint (Public)
-app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res) => {
+app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res, next) => {
   try {
     const { assignmentId, studentNim, groupMemberNims } = req.body;
 
@@ -796,7 +786,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       try {
         pdfText = await extractTextFromPdf(uploadedFilePath);
       } catch (e) {
-        console.error("Text extract failed:", e.message);
+        console.error(`[${req.id}] Text extract failed:`, e.message);
       }
     }
 
@@ -953,8 +943,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       },
     });
   } catch (err) {
-    console.error("Submission error:", err);
-    res.status(500).json({ success: false, message: err.message || "Gagal mengunggah laporan!" });
+    next(err);
   }
 });
 
@@ -1161,9 +1150,16 @@ if (fs.existsSync(DIST_DIR)) {
   });
 }
 
-// Start Server
-const server = http.createServer(app);
-attachOnsiteTerminal(server);
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
-});
+app.use(errorHandler);
+
+// Hanya listen bila dijalankan langsung (`node server.js`); modul lain boleh mengimpor `app`.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.on("unhandledRejection", (reason) => {
+    console.error("Unhandled rejection:", reason);
+  });
+  const server = http.createServer(app);
+  attachOnsiteTerminal(server);
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
+  });
+}

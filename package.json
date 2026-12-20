@@ -6,9 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "server": "tsx server.ts",
-    "start": "NODE_ENV=production tsx server.ts",
-    "test": "node test/runner.js"
+    "server": "node server.js",
+    "start": "NODE_ENV=production node server.js",
+    "test": "node test/runner.js && node test/api.js"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

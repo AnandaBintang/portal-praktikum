@@ -1,4 +1,5 @@
 import express from "express";
+import { asyncHandler as wrap } from "./http.js";
 import { loadStudents, loadUsers } from "./mysqlRead.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
@@ -43,17 +44,6 @@ function httpError(status, message) {
   err.status = status;
   return err;
 }
-
-const wrap = (fn) => (req, res) => {
-  Promise.resolve(fn(req, res)).catch((err) => {
-    const status = err.status || 500;
-    if (status >= 500) console.error("Onsite API error:", err);
-    res.status(status).json({
-      success: false,
-      message: status >= 500 ? "Terjadi kesalahan pada server asesmen." : err.message,
-    });
-  });
-};
 
 const nowWholeSecond = () => new Date(Math.floor(Date.now() / 1000) * 1000);
 

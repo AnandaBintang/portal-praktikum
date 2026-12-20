@@ -1,6 +1,6 @@
+import "./env.js";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   buildGradingPrompt,
   parseAiGradingResponse,
@@ -9,9 +9,6 @@ import {
   isTruncatedAiResponse,
 } from "./gradingLogic.js";
 import { extractTextFromPdf } from "./pdfExtractor.js";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 // Model penilaian otomatis dipatok agar hasil konsisten dan dapat diaudit.
 // Budget token diambil dari pengukuran 21 laporan nyata pada model ini:
@@ -28,26 +25,7 @@ const AI_GRADING_TIMEOUT_MS = 60000;
 const AI_DETAIL_MAX_TOKENS = Number(process.env.NINE_ROUTER_DETAIL_MAX_TOKENS || 2000);
 const AI_DETAIL_TIMEOUT_MS = 60000;
 
-// Helper to ensure .env is loaded dynamically
 export function getEnvConfig() {
-  // If not yet present in process.env, try reading .env from project root
-  if (!process.env.NINE_ROUTER_API_KEY) {
-    const rootEnvPath = path.resolve(__dirname, "../.env");
-    if (fs.existsSync(rootEnvPath)) {
-      try {
-        const lines = fs.readFileSync(rootEnvPath, "utf8").split("\n");
-        for (const line of lines) {
-          const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-          if (m && !(m[1] in process.env)) {
-            process.env[m[1]] = m[2].replace(/^["']|["']$/g, "").trim();
-          }
-        }
-      } catch (e) {
-        console.warn("Failed reading .env:", e.message);
-      }
-    }
-  }
-
   const rawUrl = (process.env.NINE_ROUTER_URL || "http://127.0.0.1:20128/v1/chat/completions")
     .trim()
     .replace(/\/+$/, "");
