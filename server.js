@@ -10,9 +10,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, normalizeQuizBonusEntries, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { extractTextFromPdf } from "./server/pdfExtractor.js";
 import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
-import { filterAssignmentsForStudent } from "./server/authLogic.js";
+import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
-import { requireManager } from "./server/sessions.js";
+import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
 import { lockLegacyPasswords } from "./server/userStore.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions } from "./server/mysqlRead.js";
@@ -33,6 +33,28 @@ if (process.env.TRUST_PROXY) {
   const v = process.env.TRUST_PROXY;
   // "true"/"false" -> boolean, "1" -> jumlah hop, selain itu daftar IP/subnet Express.
   app.set("trust proxy", v === "true" ? true : v === "false" ? false : /^\d+$/.test(v) ? Number(v) : v);
+}
+
+/** 403 untuk operasi di luar kelas/prodi pengguna. */
+const forbidScope = (res, what) =>
+  res.status(403).json({ success: false, message: `Anda tidak berwenang ${what}.` });
+
+/** Sama seperti forbidScope, untuk route unggah: berkas yang sudah tersimpan dibuang. */
+function forbidUpload(req, res, what) {
+  if (req.file) fs.unlink(req.file.path, () => {});
+  return forbidScope(res, what);
+}
+
+/** targetClasses dari body (array, JSON string, atau daftar dipisah koma); fallback bila tidak dikirim. */
+function parseTargetClasses(raw, fallback) {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== "string" || !raw.trim()) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [raw];
+  } catch {
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  }
 }
 
 // Middleware
@@ -264,9 +286,9 @@ function withQuizBonusApplied(submission, reward, quizBy) {
   };
 }
 
-app.get("/api/quiz-bonus", async (req, res) => {
+app.get("/api/quiz-bonus", requireManager, async (req, res) => {
   const { assignmentId, class: studentClass } = req.query;
-  let records = await loadQuizBonusForRead();
+  let records = filterByAuthorizedClass(req.user, await loadQuizBonusForRead(), (r) => r.studentClass);
   if (assignmentId) records = records.filter((r) => r.assignmentId === assignmentId);
   if (studentClass) records = records.filter((r) => r.studentClass === studentClass);
   res.json({ success: true, data: records });
@@ -274,12 +296,16 @@ app.get("/api/quiz-bonus", async (req, res) => {
 
 app.post("/api/quiz-bonus", requireManager, async (req, res) => {
   const { assignmentId, studentClass, entries } = req.body || {};
+  if (!isClassAuthorized(req.user, studentClass)) return forbidScope(res, "mengisi Quiz Bonus kelas ini");
 
   const assignments = await loadAssignmentsForRead();
   const asg = assignments.find((a) => a.id === assignmentId);
   if (!asg) {
     return res.status(404).json({ success: false, message: "Tugas pekanan tidak ditemukan!" });
   }
+  // Tugas harus dalam prodi pengguna dan berlaku untuk kelas tersebut ("*" = semua kelas prodinya).
+  const covers = !Array.isArray(asg.targetClasses) || asg.targetClasses.includes("*") || asg.targetClasses.includes(studentClass);
+  if (!isProdiAuthorized(req.user, asg.prodi) || !covers) return forbidScope(res, "mengisi Quiz Bonus untuk tugas ini");
 
   const students = await loadStudentsForRead();
   const check = validateQuizBonusInput(
@@ -335,15 +361,20 @@ app.post("/api/quiz-bonus", requireManager, async (req, res) => {
 });
 
 // ── ASSIGNMENTS CRUD ──
-app.get("/api/assignments", async (req, res) => {
+// Daftar tugas publik (dipakai form mahasiswa). Angka pengumpulan/penilaian/mahasiswa
+// hanya untuk pengelola, dan hanya dari kelas yang berwenang bagi pengelola itu.
+app.get("/api/assignments", loadOptionalManager, async (req, res) => {
   let assignments = await loadAssignmentsForRead();
-  const submissions = await loadSubmissionsForRead();
-  const students = await loadStudentsForRead();
+  const manager = req.manager;
+  const submissions = manager ? filterByAuthorizedClass(manager, await loadSubmissionsForRead(), (s) => s.studentClass) : [];
+  const students = manager ? filterByAuthorizedClass(manager, await loadStudentsForRead(), (s) => s.class) : [];
 
   const { prodi, class: studentClass } = req.query;
   if (prodi || studentClass) {
     assignments = filterAssignmentsForStudent(assignments, prodi, studentClass);
   }
+
+  if (!manager) return res.json({ success: true, data: assignments });
 
   // Enrich with stats
   const enriched = assignments.map((asg) => {
@@ -406,6 +437,11 @@ app.post("/api/assignments", requireManager, uploadQuestion.single("attachment")
     return res.status(400).json({ success: false, message: "Batas waktu deadline wajib diisi!" });
   }
 
+  const parsedClasses = parseTargetClasses(targetClasses, ["*"]);
+  if (!canManageAssignment(req.user, { prodi: prodi || "informatika", targetClasses: parsedClasses })) {
+    return forbidUpload(req, res, "membuat tugas untuk kelas ini");
+  }
+
   const weekNum = parseInt(week, 10) || 1;
   let finalTitle = (title || "").trim();
   let finalDescription = (description || "").trim();
@@ -431,19 +467,6 @@ app.post("/api/assignments", requireManager, uploadQuestion.single("attachment")
   }
   if (!finalDescription) {
     finalDescription = `Tugas Mandiri Week ${weekNum}: Kerjakan instruksi sesuai berkas lampiran praktikum.`;
-  }
-
-  // Parse targetClasses
-  let parsedClasses = ["*"];
-  if (Array.isArray(targetClasses)) {
-    parsedClasses = targetClasses;
-  } else if (typeof targetClasses === "string" && targetClasses.trim()) {
-    try {
-      const parsed = JSON.parse(targetClasses);
-      parsedClasses = Array.isArray(parsed) ? parsed : [targetClasses];
-    } catch {
-      parsedClasses = targetClasses.split(",").map((s) => s.trim()).filter(Boolean);
-    }
   }
 
   const assignments = await loadAssignmentsForRead();
@@ -479,6 +502,14 @@ app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachmen
 
   const { title, course, description, deadline, week, prodi, targetClasses, isGroupTask } = req.body;
   const current = assignments[index];
+  const parsedClasses = parseTargetClasses(targetClasses, current.targetClasses || ["*"]);
+  const nextProdi = prodi || current.prodi || "informatika";
+  if (
+    !canManageAssignment(req.user, current) ||
+    !canManageAssignment(req.user, { prodi: nextProdi, targetClasses: parsedClasses })
+  ) {
+    return forbidUpload(req, res, "mengubah tugas ini");
+  }
   const weekNum = week ? parseInt(week, 10) : current.week;
 
   let finalTitle = title !== undefined ? title.trim() : current.title;
@@ -500,25 +531,11 @@ app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachmen
     }
   }
 
-  let parsedClasses = current.targetClasses || ["*"];
-  if (targetClasses !== undefined) {
-    if (Array.isArray(targetClasses)) {
-      parsedClasses = targetClasses;
-    } else if (typeof targetClasses === "string" && targetClasses.trim()) {
-      try {
-        const parsed = JSON.parse(targetClasses);
-        parsedClasses = Array.isArray(parsed) ? parsed : [targetClasses];
-      } catch {
-        parsedClasses = targetClasses.split(",").map((s) => s.trim()).filter(Boolean);
-      }
-    }
-  }
-
   assignments[index] = {
     ...current,
     title: finalTitle || current.title,
     course: course ? course.trim() : current.course,
-    prodi: prodi || current.prodi || "informatika",
+    prodi: nextProdi,
     targetClasses: parsedClasses,
     description: finalDescription || current.description,
     deadline: deadline ? new Date(deadline).toISOString() : current.deadline,
@@ -535,6 +552,8 @@ app.put("/api/assignments/:id", requireManager, uploadQuestion.single("attachmen
 
 app.delete("/api/assignments/:id", requireManager, async (req, res) => {
   let assignments = await loadAssignmentsForRead();
+  const target = assignments.find((a) => a.id === req.params.id);
+  if (target && !canManageAssignment(req.user, target)) return forbidScope(res, "menghapus tugas ini");
   const initialLen = assignments.length;
   assignments = assignments.filter((a) => a.id !== req.params.id);
 
@@ -588,8 +607,8 @@ app.get("/api/check", async (req, res) => {
 });
 
 // ── STUDENTS CRUD ──
-app.get("/api/students", async (_req, res) => {
-  const students = await loadStudentsForRead();
+app.get("/api/students", requireManager, async (req, res) => {
+  const students = filterByAuthorizedClass(req.user, await loadStudentsForRead(), (s) => s.class);
   res.json({ success: true, data: students });
 });
 
@@ -598,6 +617,8 @@ app.post("/api/students", requireManager, async (req, res) => {
   if (!nim || !name) {
     return res.status(400).json({ success: false, message: "NIM dan Nama wajib diisi!" });
   }
+  const newClass = (studentClass || "IF-50-REG-04").trim();
+  if (!isClassAuthorized(req.user, newClass)) return forbidScope(res, "menambah mahasiswa di kelas ini");
 
   const students = await loadStudentsForRead();
   const cleanNim = nim.trim();
@@ -609,7 +630,7 @@ app.post("/api/students", requireManager, async (req, res) => {
   const newStudent = {
     nim: cleanNim,
     name: name.trim(),
-    class: (studentClass || "IF-50-REG-04").trim(),
+    class: newClass,
   };
 
   students.push(newStudent);
@@ -629,10 +650,14 @@ app.put("/api/students/:nim", requireManager, async (req, res) => {
   }
 
   const { name, studentClass } = req.body;
+  const nextClass = studentClass ? studentClass.trim() : students[index].class;
+  if (!isClassAuthorized(req.user, students[index].class) || !isClassAuthorized(req.user, nextClass)) {
+    return forbidScope(res, "mengubah mahasiswa ini");
+  }
   students[index] = {
     ...students[index],
     name: name ? name.trim() : students[index].name,
-    class: studentClass ? studentClass.trim() : students[index].class,
+    class: nextClass,
   };
 
   await writeJson("students.json", students);
@@ -641,6 +666,8 @@ app.put("/api/students/:nim", requireManager, async (req, res) => {
 
 app.delete("/api/students/:nim", requireManager, async (req, res) => {
   let students = await loadStudentsForRead();
+  const target = students.find((s) => s.nim === req.params.nim);
+  if (target && !isClassAuthorized(req.user, target.class)) return forbidScope(res, "menghapus mahasiswa ini");
   const initialLen = students.length;
   students = students.filter((s) => s.nim !== req.params.nim);
 
@@ -662,20 +689,21 @@ app.post("/api/students/bulk", requireManager, async (req, res) => {
   const students = await loadStudentsForRead();
   let addedCount = 0;
 
-  lines.forEach((line) => {
-    // Format: NIM, Nama, [Kelas]
-    const parts = line.split(/[,;\t]/).map((p) => p.trim());
-    if (parts.length >= 2) {
-      const nim = parts[0];
-      const name = parts[1];
-      const cls = parts[2] || defaultClass || "IF-50-REG-04";
+  // Format: NIM, Nama, [Kelas]. Satu baris di luar wewenang menolak seluruh impor.
+  const rows = lines
+    .map((line) => line.split(/[,;\t]/).map((p) => p.trim()))
+    .filter((parts) => parts.length >= 2 && parts[0] && parts[1])
+    .map(([nim, name, cls]) => ({ nim, name, class: cls || defaultClass || "IF-50-REG-04" }));
+  if (rows.some((r) => !isClassAuthorized(req.user, r.class))) {
+    return forbidScope(res, "menambah mahasiswa di kelas pada daftar ini");
+  }
 
-      if (nim && name && !students.some((s) => s.nim === nim)) {
-        students.push({ nim, name, class: cls });
-        addedCount++;
-      }
+  for (const row of rows) {
+    if (!students.some((s) => s.nim === row.nim)) {
+      students.push(row);
+      addedCount++;
     }
-  });
+  }
 
   students.sort((a, b) => a.name.localeCompare(b.name));
   await writeJson("students.json", students);
@@ -684,9 +712,9 @@ app.post("/api/students/bulk", requireManager, async (req, res) => {
 });
 
 // ── SUBMISSIONS & AUTO-GRADING ──
-app.get("/api/submissions", async (req, res) => {
+app.get("/api/submissions", requireManager, async (req, res) => {
   const { assignmentId, studentNim } = req.query;
-  let submissions = await loadSubmissionsForRead();
+  let submissions = filterByAuthorizedClass(req.user, await loadSubmissionsForRead(), (s) => s.studentClass);
 
   if (assignmentId) {
     submissions = submissions.filter((s) => s.assignmentId === assignmentId);
@@ -937,6 +965,7 @@ app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
   if (index === -1) {
     return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
   }
+  if (!isClassAuthorized(req.user, submissions[index].studentClass)) return forbidScope(res, "menilai pengumpulan ini");
 
   const scoreNum = parseFloat(finalScore);
   if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > 100) {
@@ -1022,6 +1051,7 @@ app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
   if (index === -1) {
     return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
   }
+  if (!isClassAuthorized(req.user, submissions[index].studentClass)) return forbidScope(res, "mengubah pengumpulan ini");
 
   const cleared = clearLatePenalty(submissions[index]);
   submissions[index] = {
@@ -1038,8 +1068,11 @@ app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
 // ── REKAP CSV EXPORT ──
 app.get("/api/rekap/csv", requireManager, async (req, res) => {
   const { prodi, class: targetClass } = req.query;
-  let students = await loadStudentsForRead();
-  let assignments = await loadAssignmentsForRead();
+  if (targetClass && targetClass !== "ALL" && !isClassAuthorized(req.user, targetClass)) {
+    return forbidScope(res, "mengunduh rekap kelas ini");
+  }
+  let students = filterByAuthorizedClass(req.user, await loadStudentsForRead(), (s) => s.class);
+  let assignments = filterAssignmentsForUser(await loadAssignmentsForRead(), req.user);
   const submissions = await loadSubmissionsForRead();
 
   if (prodi) {

@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect, useMemo } from "react";
+import React, { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import {
   FilePdf,
   UploadSimple,
@@ -113,25 +113,29 @@ export default function App() {
 
   // Fetch Core Data
   const fetchData = async () => {
+    // Daftar mahasiswa, pengumpulan, dan bonus quiz hanya tersedia untuk pengelola (sesuai kelasnya).
+    const getData = async <T,>(url: string): Promise<T | null> => {
+      const body = await (await fetch(url)).json();
+      return body.success ? (body.data as T) : null;
+    };
     try {
-      const [resStd, resAsg, resSub, resQuiz] = await Promise.all([
-        fetch("/api/students"),
-        fetch("/api/assignments"),
-        fetch("/api/submissions"),
-        fetch("/api/quiz-bonus"),
+      const [asg, std, sub, quiz] = await Promise.all([
+        getData<AssignmentItem[]>("/api/assignments"),
+        asprakUser ? getData<Student[]>("/api/students") : null,
+        asprakUser ? getData<SubmissionItem[]>("/api/submissions") : null,
+        asprakUser ? getData<QuizBonusRecord[]>("/api/quiz-bonus") : null,
       ]);
-
-      const [dataStd, dataAsg, dataSub, dataQuiz] = await Promise.all([
-        resStd.json(),
-        resAsg.json(),
-        resSub.json(),
-        resQuiz.json(),
-      ]);
-
-      if (dataStd.success) setStudents(dataStd.data);
-      if (dataAsg.success) setAssignments(dataAsg.data);
-      if (dataSub.success) setSubmissions(dataSub.data);
-      if (dataQuiz.success) setQuizBonus(dataQuiz.data);
+      if (asg) setAssignments(asg);
+      // Gagal ambil (5xx, 403 sesaat): pertahankan data lama. Kosongkan hanya bila bukan pengelola.
+      if (!asprakUser) {
+        setStudents([]);
+        setSubmissions([]);
+        setQuizBonus([]);
+      } else {
+        if (std) setStudents(std);
+        if (sub) setSubmissions(sub);
+        if (quiz) setQuizBonus(quiz);
+      }
     } catch (err) {
       console.error("Failed to fetch portal data:", err);
     } finally {
@@ -157,12 +161,16 @@ export default function App() {
 
   // Sesi berakhir di tengah pemakaian: server menjawab 401 di route pengelola.
   // Kembalikan pengguna ke layar login alih-alih membiarkan dashboard yang sudah tak berfungsi.
+  const asprakUserRef = useRef(asprakUser);
+  useEffect(() => {
+    asprakUserRef.current = asprakUser;
+  }, [asprakUser]);
   useEffect(() => {
     const originalFetch = window.fetch;
     window.fetch = async (...args) => {
       const res = await originalFetch(...args);
       const url = args[0] instanceof Request ? args[0].url : String(args[0]);
-      if (res.status === 401 && url.includes("/api/") && !url.includes("/api/auth/")) {
+      if (res.status === 401 && asprakUserRef.current && url.includes("/api/") && !url.includes("/api/auth/")) {
         setAsprakUser(null);
         setActivePortal("mahasiswa");
         setIsLoginModalOpen(true);

@@ -15,6 +15,23 @@ export function isProdiAuthorized(user, prodi) {
   return user.prodi.includes(prodi);
 }
 
+/** Baris (mahasiswa, pengumpulan, bonus quiz) yang kelasnya berada dalam wewenang pengguna. */
+export function filterByAuthorizedClass(user, rows, classOf) {
+  return rows.filter((row) => isClassAuthorized(user, classOf(row)));
+}
+
+/**
+ * Tugas boleh dikelola bila prodinya berwenang dan semua kelas targetnya berwenang.
+ * Target "*" (semua kelas) hanya untuk pengguna dengan wewenang "*".
+ */
+export function canManageAssignment(user, assignment) {
+  if (!user?.assignedClasses) return false;
+  if (assignment.prodi && !isProdiAuthorized(user, assignment.prodi)) return false;
+  if (user.assignedClasses.includes("*")) return true;
+  const targets = assignment.targetClasses;
+  return Array.isArray(targets) && targets.length > 0 && targets.every((c) => user.assignedClasses.includes(c));
+}
+
 export function filterAssignmentsForStudent(assignments, prodi, studentClass) {
   return assignments.filter((asg) => {
     // Check prodi match (if specified on assignment)

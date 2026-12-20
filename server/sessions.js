@@ -96,3 +96,11 @@ export async function requireManager(req, res, next) {
     next();
   });
 }
+
+/** Untuk route publik yang menampilkan lebih banyak kepada pengelola: req.manager terisi bila ada sesi pengelola yang sah. */
+export async function loadOptionalManager(req, _res, next) {
+  const token = readSessionToken(req);
+  const user = token ? await findSessionUser(token) : null;
+  req.manager = user && MANAGER_ROLES.has(user.role) && !user.mustChangePassword ? user : null;
+  next();
+}

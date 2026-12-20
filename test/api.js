@@ -151,6 +151,9 @@ const SEEDED_USERS = [
   { id: "usr-admin", username: "admin", password: "temp-pass-admin", name: "Administrator Uji", role: "admin", prodi: ["informatika", "bisnis-digital"], assignedClasses: ["*"] },
   { id: "usr-asprak-if", username: "asprak.if", password: "temp-pass-if", name: "Asprak IF Uji", role: "asprak", prodi: ["informatika"], assignedClasses: ["IF-50-REG-04"] },
   { id: "usr-asprak-bd", username: "asprak.bd", password: "temp-pass-bd", name: "Asprak BD Uji", role: "asprak", prodi: ["bisnis-digital"], assignedClasses: ["05-01"] },
+  { id: "usr-dosen-koor", username: "dosen.koordinator", password: "temp-pass-koor", name: "Dosen Koordinator Uji", role: "dosen", prodi: ["informatika", "bisnis-digital"], assignedClasses: ["*"] },
+  { id: "usr-asprak-bd-multi", username: "asprak.bd.multi", password: "temp-pass-multi", name: "Asprak BD Multi Uji", role: "asprak", prodi: ["bisnis-digital"], assignedClasses: ["05-01", "05-02"] },
+  { id: "usr-dosen-if", username: "dosen.if", password: "temp-pass-dosen-if", name: "Dosen IF Uji", role: "dosen", prodi: ["informatika"], assignedClasses: ["IF-50-REG-04"] },
 ];
 const NEW_PASSWORD = "Password-Baru-12345";
 
@@ -203,7 +206,7 @@ test("MySQL tidak tersedia: route mengembalikan JSON 5xx dan proses tetap hidup"
   // Port 1 menolak koneksi, mensimulasikan MySQL mati.
   const server = await startServer({ DB_HOST: "127.0.0.1", DB_PORT: "1" });
   try {
-    const res = await get(`${server.url}/api/students`);
+    const res = await get(`${server.url}/api/assignments`);
     assert.equal(res.status, 500);
     assert.match(res.headers.get("content-type"), /application\/json/);
     const body = await res.json();
@@ -222,7 +225,7 @@ test("MySQL tidak tersedia: route mengembalikan JSON 5xx dan proses tetap hidup"
 test("setiap error 5xx membawa request id di respons dan di log server", async () => {
   const server = await startServer({ DB_HOST: "127.0.0.1", DB_PORT: "1" });
   try {
-    const res = await get(`${server.url}/api/students`);
+    const res = await get(`${server.url}/api/assignments`);
     const id = res.headers.get("x-request-id");
     assert.match(id, /^[0-9a-f-]{36}$/);
     assert.equal((await res.json()).requestId, id);
@@ -302,8 +305,8 @@ test("harness: database uji kosong terbentuk dari schema.sql dan terhubung", asy
   try {
     const health = await (await get(`${server.url}/api/health`)).json();
     assert.equal(health.mysql, "up");
-    const students = await (await get(`${server.url}/api/students`)).json();
-    assert.deepEqual(students, { success: true, data: [] });
+    const assignments = await (await get(`${server.url}/api/assignments`)).json();
+    assert.deepEqual(assignments, { success: true, data: [] });
   } finally {
     await server.stop();
   }
@@ -326,8 +329,8 @@ test("password plaintext lama dikunci saat start: tidak bisa login, admin membag
     assert.match(server.log(), /pnpm set-passwords/);
 
     const temp = await runSetPasswords();
-    assert.deepEqual(Object.keys(temp).sort(), ["admin", "asprak.bd", "asprak.if"]);
-    assert.equal(new Set(Object.values(temp)).size, 3, "tiap akun mendapat password berbeda");
+    assert.deepEqual(Object.keys(temp).sort(), ["admin", "asprak.bd", "asprak.bd.multi", "asprak.if", "dosen.if", "dosen.koordinator"]);
+    assert.equal(new Set(Object.values(temp)).size, 6, "tiap akun mendapat password berbeda");
     const login = await c.request("POST", "/api/auth/login", { username: "asprak.if", password: temp["asprak.if"] });
     assert.equal(login.status, 200);
     assert.equal(login.body.user.mustChangePassword, true);
@@ -336,7 +339,7 @@ test("password plaintext lama dikunci saat start: tidak bisa login, admin membag
 
     // Tanpa argumen hanya akun yang masih wajib ganti; akun yang sudah mengganti tidak tersentuh.
     const again = await runSetPasswords();
-    assert.deepEqual(Object.keys(again).sort(), ["admin", "asprak.bd"]);
+    assert.deepEqual(Object.keys(again).sort(), ["admin", "asprak.bd", "asprak.bd.multi", "dosen.if", "dosen.koordinator"]);
     const stillOk = await client(server).request("POST", "/api/auth/login", { username: "asprak.if", password: NEW_PASSWORD });
     assert.equal(stillOk.status, 200);
 
@@ -440,6 +443,9 @@ test("logout dan kedaluwarsa membuat sesi tidak berlaku", async () => {
 });
 
 const MANAGER_ROUTES = [
+  ["GET", "/api/students"],
+  ["GET", "/api/submissions"],
+  ["GET", "/api/quiz-bonus"],
   ["POST", "/api/quiz-bonus"],
   ["POST", "/api/assignments"],
   ["POST", "/api/assignments/generate-details"],
@@ -598,6 +604,272 @@ test("nama pemberi nilai dicatat dari sesi, bukan dari body request", async () =
     });
     assert.equal(quiz.status, 200);
     assert.equal(quiz.body.data.createdBy, "Administrator Uji");
+  } finally {
+    await server.stop();
+  }
+});
+
+/** Tiga kelas di dua prodi; tiap kelas punya mahasiswa dan pengumpulan, dua kelas punya bonus quiz. */
+async function seedClasses() {
+  await seedUsers();
+  for (const table of ["quiz_bonus_entries", "quiz_bonus", "submissions", "students", "assignments"]) {
+    await sql(`DELETE FROM ${table}`);
+  }
+  const asg = (id, prodi, classes) =>
+    sql("INSERT INTO assignments (id, week, title, prodi, target_classes, deadline) VALUES (?, 1, ?, ?, ?, '2099-01-01 00:00:00')", [id, `Tugas ${id}`, prodi, JSON.stringify(classes)]);
+  await asg("asg-if", "informatika", ["IF-50-REG-04"]);
+  await asg("asg-bd", "bisnis-digital", ["05-01"]);
+  await asg("asg-bd-all", "bisnis-digital", ["*"]);
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000001', 'Mhs Informatika', 'IF-50-REG-04'), ('9900000002', 'Mhs Bisdig 1', '05-01'), ('9900000003', 'Mhs Bisdig 2', '05-02')");
+  await sql("INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi, status) VALUES ('sub-if', 'asg-if', '9900000001', 'Mhs Informatika', 'IF-50-REG-04', 'informatika', 'PENDING_REVIEW'), ('sub-bd', 'asg-bd', '9900000002', 'Mhs Bisdig 1', '05-01', 'bisnis-digital', 'PENDING_REVIEW'), ('sub-bd2', 'asg-bd-all', '9900000003', 'Mhs Bisdig 2', '05-02', 'bisnis-digital', 'PENDING_REVIEW')");
+  await sql("INSERT INTO quiz_bonus (id, assignment_id, week, student_class, prodi) VALUES ('qb-if', 'asg-if', 1, 'IF-50-REG-04', 'informatika'), ('qb-bd', 'asg-bd', 1, '05-01', 'bisnis-digital')");
+}
+
+const nimsOf = (res) => res.body.data.map((s) => s.nim ?? s.studentNim).sort();
+const quiz = (assignmentId, studentClass, nim) => ({ assignmentId, studentClass, entries: [{ nim, behavior: "points", points: 5 }] });
+const newAssignment = (prodi, targetClasses) => ({ title: "Baru", deadline: "2099-01-01T00:00:00Z", prodi, targetClasses });
+const QUESTIONS_DIR = path.join(ROOT, "uploads/questions");
+const countQuestionFiles = () => fs.readdirSync(QUESTIONS_DIR).length;
+
+test("daftar mahasiswa, pengumpulan, dan bonus quiz hanya untuk pengelola dan hanya kelas berwenang", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const anon = client(server);
+    for (const urlPath of ["/api/students", "/api/submissions", "/api/quiz-bonus"]) {
+      assert.equal((await anon.request("GET", urlPath)).status, 401, `${urlPath} tanpa sesi`);
+    }
+
+    const asprakIf = await loginReady(server, "asprak.if");
+    assert.deepEqual(nimsOf(await asprakIf.request("GET", "/api/students")), ["9900000001"]);
+    assert.deepEqual(nimsOf(await asprakIf.request("GET", "/api/submissions")), ["9900000001"]);
+    const quizIf = await asprakIf.request("GET", "/api/quiz-bonus");
+    assert.deepEqual(quizIf.body.data.map((q) => q.studentClass), ["IF-50-REG-04"]);
+
+    const asprakBd = await loginReady(server, "asprak.bd");
+    assert.deepEqual(nimsOf(await asprakBd.request("GET", "/api/students")), ["9900000002"]);
+    assert.deepEqual(nimsOf(await asprakBd.request("GET", "/api/submissions")), ["9900000002"]);
+
+    // Asprak multi-kelas: gabungan kelas berwenangnya, tanpa kelas lain.
+    const multi = await loginReady(server, "asprak.bd.multi");
+    assert.deepEqual(nimsOf(await multi.request("GET", "/api/students")), ["9900000002", "9900000003"]);
+    assert.deepEqual(nimsOf(await multi.request("GET", "/api/submissions")), ["9900000002", "9900000003"]);
+
+    // Dosen berscope: sama seperti Asprak, hanya kelasnya.
+    const dosenIf = await loginReady(server, "dosen.if");
+    assert.deepEqual(nimsOf(await dosenIf.request("GET", "/api/students")), ["9900000001"]);
+
+    for (const who of ["admin", "dosen.koordinator"]) {
+      const all = await loginReady(server, who);
+      const everyone = ["9900000001", "9900000002", "9900000003"];
+      assert.deepEqual(nimsOf(await all.request("GET", "/api/students")), everyone, who);
+      assert.deepEqual(nimsOf(await all.request("GET", "/api/submissions")), everyone, who);
+      assert.equal((await all.request("GET", "/api/quiz-bonus")).body.data.length, 2, who);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test("daftar tugas: pemanggil anonim tidak mendapat angka per kelas, pengelola hanya angka kelasnya", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const anon = await client(server).request("GET", "/api/assignments");
+    assert.equal(anon.status, 200);
+    assert.equal(anon.body.data.length, 3, "daftar tugas tetap publik untuk form mahasiswa");
+    for (const a of anon.body.data) {
+      assert.ok(!("totalSubmitted" in a) && !("totalGraded" in a) && !("totalStudents" in a), `angka bocor di ${a.id}`);
+    }
+
+    const countsOf = async (who) =>
+      Object.fromEntries((await (await loginReady(server, who)).request("GET", "/api/assignments")).body.data.map((a) => [a.id, [a.totalSubmitted, a.totalStudents]]));
+    const asprakIf = await countsOf("asprak.if");
+    assert.deepEqual(asprakIf["asg-if"], [1, 1]);
+    assert.deepEqual(asprakIf["asg-bd"], [0, 0], "pengumpulan dan mahasiswa kelas lain tidak dihitung");
+    const admin = await countsOf("admin");
+    assert.deepEqual(admin["asg-bd"], [1, 1]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("Asprak ditolak 403 untuk menilai, tepat waktu, quiz, tugas, dan mahasiswa di luar kelasnya", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "asprak.if");
+    const forbidden = [
+      ["PUT", "/api/submissions/sub-bd/grade", { finalScore: 90 }],
+      ["POST", "/api/submissions/sub-bd/on-time", {}],
+      ["POST", "/api/quiz-bonus", quiz("asg-bd", "05-01", "9900000002")],
+      ["POST", "/api/quiz-bonus", quiz("asg-bd", "IF-50-REG-04", "9900000001")], // kelas sendiri, tugas prodi lain
+      ["PUT", "/api/assignments/asg-bd", { title: "Diubah" }],
+      ["DELETE", "/api/assignments/asg-bd"],
+      ["POST", "/api/assignments", newAssignment("bisnis-digital", ["05-01"])],
+      ["POST", "/api/assignments", newAssignment("bisnis-digital", ["IF-50-REG-04"])], // kelas sendiri, prodi lain
+      ["POST", "/api/assignments", newAssignment("informatika", ["*"])],
+      ["PUT", "/api/assignments/asg-if", { targetClasses: ["IF-50-REG-04", "05-01"] }],
+      ["PUT", "/api/assignments/asg-if", { prodi: "bisnis-digital" }],
+      ["POST", "/api/students", { nim: "9900000009", name: "Baru", studentClass: "05-01" }],
+      ["PUT", "/api/students/9900000002", { name: "Diubah" }],
+      ["PUT", "/api/students/9900000001", { studentClass: "05-01" }],
+      ["DELETE", "/api/students/9900000002"],
+      ["POST", "/api/students/bulk", { csvText: "9900000008, Satu\n9900000007, Dua, 05-01", defaultClass: "IF-50-REG-04" }],
+    ];
+    for (const [method, urlPath, body] of forbidden) {
+      const res = await c.request(method, urlPath, body);
+      assert.equal(res.status, 403, `${method} ${urlPath} ${JSON.stringify(body)} harus 403, dapat ${res.status}: ${res.text}`);
+    }
+
+    // Tidak ada efek samping dari permintaan yang ditolak.
+    const [sub] = await sql("SELECT status, final_score FROM submissions WHERE id='sub-bd'");
+    assert.equal(sub.status, "PENDING_REVIEW");
+    assert.equal(sub.final_score, null);
+    assert.equal((await sql("SELECT id FROM assignments")).length, 3);
+    assert.equal((await sql("SELECT title, prodi FROM assignments WHERE id IN ('asg-bd', 'asg-if') ORDER BY id")).map((a) => `${a.title}/${a.prodi}`).join(), "Tugas asg-bd/bisnis-digital,Tugas asg-if/informatika");
+    assert.equal((await sql("SELECT nim FROM students")).length, 3);
+    assert.equal((await sql("SELECT class FROM students WHERE nim='9900000001'"))[0].class, "IF-50-REG-04");
+    assert.equal((await sql("SELECT id FROM quiz_bonus_entries")).length, 0);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("Asprak tetap dapat mengelola kelasnya sendiri sepenuhnya", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "asprak.if");
+    assert.equal((await c.request("PUT", "/api/submissions/sub-if/grade", { finalScore: 88 })).status, 200);
+    assert.equal((await c.request("POST", "/api/submissions/sub-if/on-time", {})).status, 200);
+    assert.equal((await c.request("POST", "/api/quiz-bonus", quiz("asg-if", "IF-50-REG-04", "9900000001"))).status, 200);
+    assert.equal((await c.request("PUT", "/api/assignments/asg-if", { title: "Diubah" })).status, 200);
+    const created = await c.request("POST", "/api/assignments", newAssignment("informatika", ["IF-50-REG-04"]));
+    assert.equal(created.status, 200);
+    assert.equal((await c.request("DELETE", `/api/assignments/${created.body.data.id}`)).status, 200);
+    assert.equal((await c.request("POST", "/api/students", { nim: "9900000009", name: "Baru", studentClass: "IF-50-REG-04" })).status, 200);
+    assert.equal((await c.request("PUT", "/api/students/9900000009", { name: "Baru 2" })).status, 200);
+    assert.equal((await c.request("POST", "/api/students/bulk", { csvText: "9900000008, Satu", defaultClass: "IF-50-REG-04" })).status, 200);
+    assert.equal((await c.request("DELETE", "/api/students/9900000009")).status, 200);
+    assert.equal((await c.request("GET", "/api/rekap/csv?class=IF-50-REG-04")).status, 200);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("Asprak multi-kelas mengelola gabungan kelasnya, tidak lebih", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "asprak.bd.multi");
+    for (const id of ["sub-bd", "sub-bd2"]) {
+      assert.equal((await c.request("PUT", `/api/submissions/${id}/grade`, { finalScore: 80 })).status, 200, id);
+    }
+    assert.equal((await c.request("PUT", "/api/submissions/sub-if/grade", { finalScore: 80 })).status, 403);
+    assert.equal((await c.request("POST", "/api/students", { nim: "9900000009", name: "Baru", studentClass: "05-02" })).status, 200);
+    assert.equal((await c.request("POST", "/api/students/bulk", { csvText: "9900000010, A, 05-01\n9900000011, B, 05-02" })).status, 200);
+    assert.equal((await c.request("POST", "/api/students/bulk", { csvText: "9900000012, C, 05-02\n9900000013, D, IF-50-REG-04" })).status, 403);
+    assert.equal((await sql("SELECT nim FROM students WHERE nim IN ('9900000012','9900000013')")).length, 0, "impor yang ditolak tidak boleh menyimpan baris mana pun");
+
+    // Tugas untuk semua kelas milik prodinya ('*') boleh dipakai bonus quiz kelas berwenang, tetapi tidak boleh diubah/dihapus.
+    assert.equal((await c.request("POST", "/api/quiz-bonus", quiz("asg-bd-all", "05-02", "9900000003"))).status, 200);
+    assert.equal((await c.request("PUT", "/api/assignments/asg-bd-all", { title: "Diubah" })).status, 403);
+    assert.equal((await c.request("POST", "/api/assignments", newAssignment("bisnis-digital", ["*"]))).status, 403);
+    assert.equal((await c.request("POST", "/api/assignments", newAssignment("bisnis-digital", ["05-01", "05-02"]))).status, 200);
+    assert.equal((await c.request("POST", "/api/assignments", newAssignment("bisnis-digital", ["05-01", "05-05"]))).status, 403);
+    assert.equal((await c.request("GET", "/api/rekap/csv?class=05-02")).status, 200);
+    assert.equal((await c.request("GET", "/api/rekap/csv?class=IF-50-REG-04")).status, 403);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("Dosen berscope diperlakukan seperti Asprak: hanya kelas dan prodinya", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "dosen.if");
+    assert.equal((await c.request("PUT", "/api/submissions/sub-if/grade", { finalScore: 90 })).status, 200);
+    assert.equal((await c.request("PUT", "/api/submissions/sub-bd/grade", { finalScore: 90 })).status, 403);
+    assert.equal((await c.request("POST", "/api/assignments", newAssignment("informatika", ["IF-50-REG-04"]))).status, 200);
+    assert.equal((await c.request("POST", "/api/assignments", newAssignment("bisnis-digital", ["IF-50-REG-04"]))).status, 403, "kelas benar, prodi salah");
+    assert.equal((await c.request("POST", "/api/quiz-bonus", quiz("asg-bd-all", "IF-50-REG-04", "9900000001"))).status, 403, "tugas prodi lain");
+    assert.equal((await c.request("POST", "/api/quiz-bonus", quiz("asg-bd", "05-01", "9900000002"))).status, 403);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("permintaan unggah tugas yang ditolak scope tidak meninggalkan berkas di disk", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "asprak.if");
+    const before = countQuestionFiles();
+    for (const [method, urlPath] of [["POST", "/api/assignments"], ["PUT", "/api/assignments/asg-bd"]]) {
+      const form = new FormData();
+      form.append("title", "Baru");
+      form.append("deadline", "2099-01-01T00:00:00Z");
+      form.append("prodi", "bisnis-digital");
+      form.append("targetClasses", JSON.stringify(["05-01"]));
+      form.append("attachment", new Blob(["%PDF-1.4 uji"], { type: "application/pdf" }), "soal.pdf");
+      const res = await fetch(`${server.url}${urlPath}`, { method, headers: { Cookie: c.cookie }, body: form });
+      assert.equal(res.status, 403, `${method} ${urlPath}`);
+    }
+    assert.equal(countQuestionFiles(), before, "berkas soal yang ditolak harus dibuang");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("Admin dan Dosen Koordinator ('*') boleh mengelola semua kelas di setiap route pengelola", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    for (const [i, who] of ["admin", "dosen.koordinator"].entries()) {
+      const c = await loginReady(server, who);
+      const nim = `99100000${i}`;
+      assert.equal((await c.request("PUT", "/api/submissions/sub-bd/grade", { finalScore: 70 })).status, 200, who);
+      assert.equal((await c.request("POST", "/api/submissions/sub-bd/on-time", {})).status, 200, who);
+      assert.equal((await c.request("POST", "/api/quiz-bonus", quiz("asg-bd", "05-01", "9900000002"))).status, 200, who);
+      assert.equal((await c.request("PUT", "/api/assignments/asg-bd", { title: "Diubah" })).status, 200, who);
+      const created = await c.request("POST", "/api/assignments", newAssignment("informatika", ["*"]));
+      assert.equal(created.status, 200, who);
+      assert.equal((await c.request("DELETE", `/api/assignments/${created.body.data.id}`)).status, 200, who);
+      assert.equal((await c.request("POST", "/api/students", { nim, name: "Baru", studentClass: "05-01" })).status, 200, who);
+      assert.equal((await c.request("PUT", `/api/students/${nim}`, { studentClass: "IF-50-REG-04" })).status, 200, who);
+      assert.equal((await c.request("POST", "/api/students/bulk", { csvText: `${nim}1, A, 05-02\n${nim}2, B, IF-50-REG-04` })).status, 200, who);
+      assert.equal((await c.request("DELETE", `/api/students/${nim}`)).status, 200, who);
+      assert.equal((await c.request("GET", "/api/rekap/csv?class=05-01")).status, 200, who);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test("CSV rekap terfilter sesuai kelas berwenang", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const asprakIf = await loginReady(server, "asprak.if");
+    for (const query of ["", "?class=ALL", "?prodi=informatika", "?prodi=informatika&class=ALL"]) {
+      const csv = await asprakIf.request("GET", `/api/rekap/csv${query}`);
+      assert.equal(csv.status, 200, query);
+      assert.ok(csv.text.includes("9900000001") && !csv.text.includes("9900000002") && !csv.text.includes("9900000003"), `bocor di "${query}":\n${csv.text}`);
+      assert.ok(!csv.text.includes("Tugas asg-bd"), `tugas kelas lain bocor di "${query}"`);
+    }
+    assert.equal((await asprakIf.request("GET", "/api/rekap/csv?class=05-01")).status, 403);
+    const otherProdi = await asprakIf.request("GET", "/api/rekap/csv?prodi=bisnis-digital");
+    assert.ok(!otherProdi.text.includes("9900000002") && !otherProdi.text.includes("9900000001"));
+
+    const multi = await loginReady(server, "asprak.bd.multi");
+    const csv = (await multi.request("GET", "/api/rekap/csv")).text;
+    assert.ok(csv.includes("9900000002") && csv.includes("9900000003") && !csv.includes("9900000001"));
+
+    const admin = await loginReady(server, "admin");
+    const all = await admin.request("GET", "/api/rekap/csv?class=ALL");
+    assert.ok(all.text.includes("9900000001") && all.text.includes("9900000002") && all.text.includes("9900000003"));
   } finally {
     await server.stop();
   }
