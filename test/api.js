@@ -123,10 +123,11 @@ function client(server, cookie = "") {
     get cookie() {
       return cookie;
     },
-    async request(method, urlPath, body) {
+    async request(method, urlPath, body, extraHeaders = {}) {
       const res = await fetch(`${server.url}${urlPath}`, {
         method,
         headers: {
+          ...extraHeaders,
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
           ...(cookie ? { Cookie: cookie } : {}),
         },
@@ -470,6 +471,7 @@ test("route pengelola tugas pekanan menolak request tanpa sesi dengan 401", asyn
       const res = await c.request(method, urlPath, method === "GET" ? undefined : {});
       assert.equal(res.status, 401, `${method} ${urlPath} harus 401, dapat ${res.status}`);
       assert.equal(res.body?.success, false);
+      assert.equal(res.body?.code, "SESSION_REQUIRED", "frontend membedakan sesi habis dari PIN salah lewat kode ini");
     }
     // Route yang dipakai mahasiswa tetap terbuka.
     assert.equal((await c.request("GET", "/api/assignments")).status, 200);
@@ -613,8 +615,8 @@ test("nama pemberi nilai dicatat dari sesi, bukan dari body request", async () =
 /** Tiga kelas di dua prodi; tiap kelas punya mahasiswa dan pengumpulan, dua kelas punya bonus quiz. */
 async function seedClasses() {
   await seedUsers();
-  for (const table of ["quiz_bonus_entries", "quiz_bonus", "submissions", "students", "assignments"]) {
-    await sql(`DELETE FROM ${table}`);
+  for (const table of ["onsite_assessments", "quiz_bonus_entries", "quiz_bonus", "submissions", "students", "assignments"]) {
+    await sql(`DELETE FROM ${table}`); // onsite_assessments menghapus soal dan percobaan lewat CASCADE
   }
   const asg = (id, prodi, classes) =>
     sql("INSERT INTO assignments (id, week, title, prodi, target_classes, deadline) VALUES (?, 1, ?, ?, ?, '2099-01-01 00:00:00')", [id, `Tugas ${id}`, prodi, JSON.stringify(classes)]);
@@ -1150,6 +1152,373 @@ test("respons memuat header keamanan; HSTS hanya di balik HTTPS", async () => {
     }
     const secure = await fetch(`${server.url}/api/health`, { headers: { "X-Forwarded-Proto": "https" } });
     assert.match(secure.headers.get("strict-transport-security"), /max-age=\d+/);
+  } finally {
+    await server.stop();
+  }
+});
+
+// ── PIN mahasiswa (hardening-audit#05) ──
+
+const PIN_MESSAGE = /NIM atau PIN salah/;
+const SUBMISSIONS_DIR = path.join(ROOT, "uploads/submissions");
+const countSubmissionFiles = () => fs.readdirSync(SUBMISSIONS_DIR).length;
+
+/** Beri PIN ke mahasiswa langsung di database uji (tanpa lewat endpoint pengelola). */
+async function givePin(nim, pin) {
+  await sql("UPDATE students SET pin_hash = ? WHERE nim = ?", [await hashPassword(pin), nim]);
+}
+
+const student = (server) => ({
+  post: (urlPath, body) => client(server).request("POST", urlPath, body),
+});
+
+/** Kirim laporan ZIP (tidak memicu penilaian AI). studentPin dihilangkan bila undefined. */
+async function submitReport(server, { nim, pin, assignmentId = "asg-if" }) {
+  const form = new FormData();
+  form.append("assignmentId", assignmentId);
+  form.append("studentNim", nim);
+  if (pin !== undefined) form.append("studentPin", pin);
+  form.append("pdfFile", new Blob(["PK\x03\x04 uji"], { type: "application/zip" }), "laporan.zip");
+  const res = await fetch(`${server.url}/api/submissions`, { method: "POST", body: form, signal: AbortSignal.timeout(15000) });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+test("pengelola membuat PIN massal: tampil sekali, tersimpan sebagai hash, hanya kelas berwenang", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    assert.equal((await client(server).request("POST", "/api/students/pins", {})).status, 401);
+
+    const asprakIf = await loginReady(server, "asprak.if");
+    assert.equal((await asprakIf.request("POST", "/api/students/pins", { class: "05-01" })).status, 403);
+    assert.equal((await sql("SELECT nim FROM students WHERE pin_hash IS NOT NULL")).length, 0, "penolakan tidak boleh membuat PIN");
+
+    const made = await asprakIf.request("POST", "/api/students/pins", {});
+    assert.equal(made.status, 200, made.text);
+    assert.deepEqual(made.body.data.map((r) => r.nim), ["9900000001"]);
+    const { pin } = made.body.data[0];
+    assert.match(pin, /^\d{6}$/);
+    const [row] = await sql("SELECT pin_hash FROM students WHERE nim='9900000001'");
+    assert.match(row.pin_hash, /^scrypt\$/);
+    assert.ok(!row.pin_hash.includes(pin));
+    assert.equal((await sql("SELECT nim FROM students WHERE pin_hash IS NOT NULL")).length, 1, "kelas lain tidak tersentuh");
+
+    // Kedua kali: hanya yang belum punya PIN, jadi PIN lama tidak diganti.
+    assert.deepEqual((await asprakIf.request("POST", "/api/students/pins", {})).body.data, []);
+    const stillWorks = await student(server).post("/api/student/lookup", { nim: "9900000001", pin });
+    assert.equal(stillWorks.status, 200);
+
+    const admin = await loginReady(server, "admin");
+    const rest = await admin.request("POST", "/api/students/pins", {});
+    assert.deepEqual(rest.body.data.map((r) => r.nim).sort(), ["9900000002", "9900000003"]);
+
+    // Daftar pengelola menampilkan status PIN, tanpa pernah memuat hash atau PIN.
+    const list = await admin.request("GET", "/api/students");
+    assert.ok(list.body.data.every((s) => s.hasPin === true));
+    assert.ok(!list.text.includes("scrypt$") && !list.text.includes(pin));
+  } finally {
+    await server.stop();
+  }
+});
+
+test("reset PIN per mahasiswa: PIN lama tidak berlaku, hanya kelas berwenang", async () => {
+  await seedClasses();
+  await givePin("9900000001", "111111");
+  await givePin("9900000002", "222222");
+  const server = await startServer(testDbEnv);
+  try {
+    const asprakIf = await loginReady(server, "asprak.if");
+    assert.equal((await asprakIf.request("POST", "/api/students/9900000002/reset-pin", {})).status, 403);
+    assert.equal((await student(server).post("/api/student/lookup", { nim: "9900000002", pin: "222222" })).status, 200, "PIN kelas lain tidak boleh berubah");
+    assert.equal((await asprakIf.request("POST", "/api/students/9999999999/reset-pin", {})).status, 404);
+
+    const reset = await asprakIf.request("POST", "/api/students/9900000001/reset-pin", {});
+    assert.equal(reset.status, 200, reset.text);
+    assert.match(reset.body.data.pin, /^\d{6}$/);
+    assert.equal((await student(server).post("/api/student/lookup", { nim: "9900000001", pin: "111111" })).status, 401);
+    assert.equal((await student(server).post("/api/student/lookup", { nim: "9900000001", pin: reset.body.data.pin })).status, 200);
+
+    // Mahasiswa tanpa PIN (belum pernah dibuat) juga bisa diberi PIN lewat reset.
+    await sql("UPDATE students SET pin_hash = NULL WHERE nim='9900000001'");
+    const first = await asprakIf.request("POST", "/api/students/9900000001/reset-pin", {});
+    assert.equal(first.status, 200);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("lookup identitas: PIN benar mengembalikan data sendiri; salah, tak dikenal, dan belum ber-PIN tak dibedakan", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  await sql("UPDATE submissions SET file_name='lama.zip', submitted_at='2026-12-01 03:00:00' WHERE id='sub-if'");
+  const server = await startServer(testDbEnv);
+  try {
+    const ok = await student(server).post("/api/student/lookup", { nim: "9900000001", pin: "123456", assignmentId: "asg-if" });
+    assert.equal(ok.status, 200, ok.text);
+    assert.deepEqual(ok.body.data.student, { nim: "9900000001", name: "Mhs Informatika", class: "IF-50-REG-04" });
+    assert.equal(ok.body.data.submission.fileName, "lama.zip");
+    assert.ok(ok.body.data.submission.submittedAt);
+    assert.ok(!ok.text.includes("scrypt$"));
+    const none = await student(server).post("/api/student/lookup", { nim: "9900000001", pin: "123456", assignmentId: "asg-bd" });
+    assert.equal(none.body.data.submission, null);
+
+    const attempts = [
+      { nim: "9900000001", pin: "654321" }, // PIN salah
+      { nim: "9900000001" }, // tanpa PIN
+      { nim: "9900000099", pin: "123456" }, // NIM tak dikenal
+      { nim: "9900000002", pin: "123456" }, // NIM ada tetapi belum punya PIN
+    ];
+    const results = [];
+    for (const body of attempts) results.push(await student(server).post("/api/student/lookup", body));
+    for (const res of results) {
+      assert.equal(res.status, 401, JSON.stringify(res.body));
+      assert.match(res.body.message, PIN_MESSAGE);
+      assert.equal(res.body.code, undefined, "401 karena PIN tidak boleh dikira sesi pengelola habis");
+      assert.equal(res.body.message, results[0].body.message, "pesan harus sama agar NIM tak bisa dienumerasi");
+      assert.ok(!res.text.includes("Mhs "));
+    }
+    assert.equal((await client(server).request("GET", "/api/students")).status, 401, "roster tidak publik");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("submit laporan: tanpa PIN atau PIN salah ditolak tanpa berkas dan tanpa data; PIN benar diterima", async () => {
+  await seedClasses();
+  await sql("DELETE FROM submissions");
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const before = countSubmissionFiles();
+    for (const pin of [undefined, "000000", ""]) {
+      const res = await submitReport(server, { nim: "9900000001", pin });
+      assert.equal(res.status, 401, `pin=${pin}: ${JSON.stringify(res.body)}`);
+      assert.match(res.body.message, PIN_MESSAGE);
+    }
+    assert.equal((await submitReport(server, { nim: "9900000002", pin: "123456" })).status, 401, "PIN orang lain tidak berlaku");
+    assert.equal((await sql("SELECT id FROM submissions")).length, 0, "tidak ada pengumpulan yang tersimpan");
+    assert.equal(countSubmissionFiles(), before, "berkas yang ditolak harus dibuang");
+
+    const ok = await submitReport(server, { nim: "9900000001", pin: "123456" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.success, true);
+    const rows = await sql("SELECT student_nim FROM submissions");
+    assert.deepEqual(rows.map((r) => r.student_nim), ["9900000001"]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("cek nilai: POST dengan NIM dan PIN benar saja; GET lama dan PIN salah tidak menampilkan nilai", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  await sql("UPDATE submissions SET status='VALIDATED', is_validated=1, final_score=95, feedback='RAHASIA-CATATAN' WHERE id='sub-if'");
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const legacy = await c.request("GET", "/api/check?nim=9900000001");
+    assert.ok(!legacy.text.includes("RAHASIA-CATATAN") && !legacy.text.includes("95"), "GET lama tidak boleh menampilkan nilai");
+    assert.notEqual(legacy.status, 200);
+
+    for (const body of [{ nim: "9900000001" }, { nim: "9900000001", pin: "000000" }, { nim: "9900000002", pin: "123456" }]) {
+      const res = await c.request("POST", "/api/check", body);
+      assert.equal(res.status, 401, JSON.stringify(body));
+      assert.ok(!res.text.includes("RAHASIA-CATATAN"));
+    }
+    const ok = await c.request("POST", "/api/check", { nim: "9900000001", pin: "123456" });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(ok.body.data.student.nim, "9900000001");
+    assert.ok(ok.text.includes("RAHASIA-CATATAN"));
+  } finally {
+    await server.stop();
+  }
+});
+
+test("percobaan PIN salah beruntun di-throttle lintas endpoint, bahkan untuk PIN yang benar", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  await givePin("9900000002", "222222");
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const endpoints = ["/api/student/lookup", "/api/check", "/api/student/lookup", "/api/check", "/api/student/lookup"];
+    for (const endpoint of endpoints) {
+      assert.equal((await c.request("POST", endpoint, { nim: "9900000001", pin: "000000" })).status, 401);
+    }
+    const blocked = await c.request("POST", "/api/check", { nim: "9900000001", pin: "123456" });
+    assert.equal(blocked.status, 429, "PIN benar pun ditolak selama diblokir");
+    const submit = await submitReport(server, { nim: "9900000001", pin: "123456" });
+    assert.equal(submit.status, 429);
+    assert.equal((await sql("SELECT id FROM submissions WHERE student_nim='9900000001' AND file_name='laporan.zip'")).length, 0);
+
+    // Mahasiswa lain tidak terdampak oleh pemblokiran NIM tadi.
+    assert.equal((await c.request("POST", "/api/student/lookup", { nim: "9900000002", pin: "222222" })).status, 200);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("tebakan PIN paralel tetap dibatasi 5 per NIM", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const statuses = (await Promise.all(Array.from({ length: 20 }, (_, i) => c.request("POST", "/api/student/lookup", { nim: "9900000001", pin: String(100000 + i) })))).map((r) => r.status);
+    assert.equal(statuses.filter((s) => s === 401).length, 5, `statuses: ${statuses}`);
+    assert.equal(statuses.filter((s) => s === 429).length, 15);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("enumerasi NIM dari satu IP dibatasi walau tiap NIM hanya dicoba sekali", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const statuses = [];
+    for (let batch = 0; batch < 12; batch += 1) {
+      const results = await Promise.all(Array.from({ length: 10 }, (_, i) => c.request("POST", "/api/student/lookup", { nim: `99100${String(batch * 10 + i).padStart(5, "0")}`, pin: "123456" })));
+      statuses.push(...results.map((r) => r.status));
+    }
+    assert.equal(statuses.filter((s) => s === 401).length, 100, "100 percobaan per IP diizinkan");
+    assert.equal(statuses.filter((s) => s === 429).length, 20, "sisanya diblokir");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("mahasiswa mengganti PIN sendiri; PIN lama berhenti berlaku dan PIN baru dibatasi kebijakan", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const change = (body) => c.request("POST", "/api/student/change-pin", { nim: "9900000001", ...body });
+
+    assert.equal((await change({ pin: "000000", newPin: "654321" })).status, 401, "PIN lama salah");
+    assert.equal((await change({ newPin: "654321" })).status, 401, "tanpa PIN lama");
+    for (const newPin of ["12345", "123456", "x".repeat(65), undefined]) {
+      const res = await change({ pin: "123456", newPin });
+      assert.equal(res.status, 400, `newPin=${newPin}: ${res.text}`);
+    }
+    assert.equal((await c.request("POST", "/api/student/lookup", { nim: "9900000001", pin: "123456" })).status, 200, "penolakan tidak boleh mengubah PIN");
+
+    const ok = await change({ pin: "123456", newPin: "654321" });
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal((await c.request("POST", "/api/student/lookup", { nim: "9900000001", pin: "123456" })).status, 401);
+    assert.equal((await c.request("POST", "/api/student/lookup", { nim: "9900000001", pin: "654321" })).status, 200);
+    assert.equal((await submitReport(server, { nim: "9900000001", pin: "654321" })).status, 200);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("NIM bentuk lain (fullwidth, non-digit) ditolak sebelum throttle dan tidak menghabiskan jatah NIM asli", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    // Kolasi MySQL menyamakan fullwidth dengan ASCII; tanpa validasi tiap bentuk punya kunci throttle sendiri.
+    for (const nim of ["\uFF19\uFF19\uFF10\uFF10\uFF10\uFF10\uFF10\uFF10\uFF10\uFF11", "99-00000001", "abc", "", " ".repeat(5)]) {
+      for (let i = 0; i < 8; i += 1) {
+        const res = await c.request("POST", "/api/student/lookup", { nim, pin: "123456" });
+        assert.equal(res.status, 401, `nim=${JSON.stringify(nim)} percobaan ${i}`);
+      }
+    }
+    assert.equal((await c.request("POST", "/api/student/lookup", { nim: "9900000001", pin: "123456" })).status, 200);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("penguncian per NIM+IP: penyerang satu IP tidak mengunci mahasiswa dari IP lain, tebakan lintas IP tetap dibatasi 20 per NIM", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  const server = await startServer({ ...testDbEnv, TRUST_PROXY: "true" });
+  try {
+    const c = client(server);
+    const from = (ip, pin) => c.request("POST", "/api/student/lookup", { nim: "9900000001", pin }, { "X-Forwarded-For": ip });
+    for (let i = 0; i < 5; i += 1) assert.equal((await from("10.0.0.1", "000000")).status, 401);
+    assert.equal((await from("10.0.0.1", "123456")).status, 429, "penyerang terkunci di IP-nya");
+    for (let i = 0; i < 6; i += 1) assert.equal((await from("10.0.0.1", "000000")).status, 429);
+    assert.equal((await from("10.0.0.2", "123456")).status, 200, "mahasiswa dari IP lain tetap bisa masuk");
+
+    // Login sukses mereset hitungan NIM. Lalu 4 IP x 5 tebakan salah = 20 percobaan lintas IP.
+    for (const ip of ["10.0.1.1", "10.0.1.2", "10.0.1.3", "10.0.1.4"]) {
+      for (let i = 0; i < 5; i += 1) assert.equal((await from(ip, "000000")).status, 401);
+    }
+    assert.equal((await from("10.0.2.1", "123456")).status, 429, "batas 20 per NIM lintas IP");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("berkas upload dibuang di semua jalur penolakan, termasuk sebelum autentikasi", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  const server = await startServer(testDbEnv);
+  try {
+    const before = countSubmissionFiles();
+    const send = async (fields) => {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      form.append("pdfFile", new Blob(["PK\x03\x04 uji"], { type: "application/zip" }), "laporan.zip");
+      const res = await fetch(`${server.url}/api/submissions`, { method: "POST", body: form, signal: AbortSignal.timeout(15000) });
+      return res.status;
+    };
+    assert.equal(await send({ assignmentId: "asg-if" }), 400, "tanpa NIM");
+    assert.equal(await send({ studentNim: "9900000001", studentPin: "123456" }), 400, "tanpa tugas");
+    assert.equal(await send({ assignmentId: "tidak-ada", studentNim: "9900000001", studentPin: "123456" }), 404, "tugas tak dikenal");
+    assert.equal(countSubmissionFiles(), before, "tidak ada berkas tertinggal");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("ganti PIN: milik orang lain dan percobaan beruntun ditolak; reset-pin anonim 401", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  await givePin("9900000002", "222222");
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    assert.equal((await c.request("POST", "/api/students/9900000001/reset-pin", {})).status, 401);
+
+    // PIN milik sendiri tidak membuka PIN mahasiswa lain.
+    const other = await c.request("POST", "/api/student/change-pin", { nim: "9900000002", pin: "123456", newPin: "999999" });
+    assert.equal(other.status, 401);
+    assert.equal((await c.request("POST", "/api/student/lookup", { nim: "9900000002", pin: "222222" })).status, 200, "PIN korban tidak berubah");
+
+    // Tebakan lewat change-pin memakai throttle yang sama dengan lookup.
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal((await c.request("POST", "/api/student/change-pin", { nim: "9900000001", pin: "00000" + i, newPin: "999999" })).status, 401);
+    }
+    assert.equal((await c.request("POST", "/api/student/change-pin", { nim: "9900000001", pin: "123456", newPin: "999999" })).status, 429);
+    assert.equal((await sql("SELECT nim FROM students WHERE nim='9900000001' AND pin_hash IS NOT NULL")).length, 1);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("PIN massal: filter kelas dihormati dan dua permintaan bersamaan tidak saling menimpa PIN", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const one = await admin.request("POST", "/api/students/pins", { class: "05-01" });
+    assert.deepEqual(one.body.data.map((r) => r.nim), ["9900000002"], "hanya kelas yang diminta");
+    assert.equal((await sql("SELECT nim FROM students WHERE pin_hash IS NOT NULL")).length, 1);
+
+    const [a, b] = await Promise.all([admin.request("POST", "/api/students/pins", {}), admin.request("POST", "/api/students/pins", {})]);
+    const issued = [...a.body.data, ...b.body.data];
+    assert.deepEqual(issued.map((r) => r.nim).sort(), ["9900000001", "9900000003"], "tiap NIM menerima PIN tepat satu kali");
+    const c = client(server);
+    for (const r of issued) {
+      assert.equal((await c.request("POST", "/api/student/lookup", { nim: r.nim, pin: r.pin })).status, 200, `PIN ${r.nim} yang ditampilkan harus berlaku`);
+    }
   } finally {
     await server.stop();
   }

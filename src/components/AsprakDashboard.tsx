@@ -16,7 +16,7 @@ import {
   ArrowLeft,
   Trophy,
 } from "@phosphor-icons/react";
-import { Student } from "./StudentSelect";
+import { Student } from "../types/student";
 import { AssignmentItem } from "./AssignmentModal";
 import { SubmissionItem } from "./GradingModal";
 import { QuizBonusModal, QuizBonusRecord } from "./QuizBonusModal";

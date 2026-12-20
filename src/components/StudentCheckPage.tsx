@@ -275,6 +275,7 @@ const EMPTY_ONSITE_SUMMARY: OnsiteCheckSummary = {
 
 export function StudentCheckPage() {
   const [nim, setNim] = useState("");
+  const [pin, setPin] = useState("");
   const [result, setResult] = useState<CheckResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -286,22 +287,27 @@ export function StudentCheckPage() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = nim.trim();
-    if (!value) {
-      setError("Isi NIM terlebih dahulu.");
+    if (!value || !pin) {
+      setError("Isi NIM dan PIN terlebih dahulu.");
       setResult(null);
       return;
     }
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(`/api/check?nim=${encodeURIComponent(value)}`);
+      const res = await fetch("/api/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nim: value, pin }),
+      });
       const payload = await res.json();
       if (!res.ok || !payload?.success) {
         setResult(null);
-        setError(payload?.message || "NIM tidak ditemukan.");
+        setError(payload?.message || "NIM atau PIN salah.");
         return;
       }
       const next = payload.data as CheckResult;
+      setPin("");
       setResult(next);
       setActiveTab(
         (next.items?.length ?? 0) === 0 && (next.onsite?.items?.length ?? 0) > 0
@@ -392,7 +398,7 @@ export function StudentCheckPage() {
       <main className="mx-auto max-w-5xl px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Cek Laporan &amp; Nilai Asesmen</h1>
         <p className="mt-2 text-sm text-slate-600">
-          Masukkan NIM untuk melihat laporan praktikum, nilai asesmen onsite, dan catatan yang sudah divalidasi pengelola.
+          Masukkan NIM dan PIN untuk melihat laporan praktikum, nilai asesmen onsite, dan catatan yang sudah divalidasi pengelola. PIN dibagikan oleh asisten praktikum.
         </p>
 
         <form onSubmit={submit} className="mt-6 flex flex-col gap-3 sm:flex-row">
@@ -408,6 +414,15 @@ export function StudentCheckPage() {
               className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-10 pr-4 text-sm outline-none focus:border-[#8a0b26]"
             />
           </div>
+          <input
+            type="password"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            autoComplete="current-password"
+            placeholder="PIN"
+            aria-label="PIN mahasiswa"
+            className="rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-[#8a0b26] sm:w-44"
+          />
           <button
             type="submit"
             disabled={loading}

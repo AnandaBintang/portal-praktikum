@@ -13,6 +13,16 @@ import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedCla
 import authRouter from "./server/authRoutes.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
+import {
+  authenticateStudent,
+  findStudent,
+  generatePin,
+  nimsWithPin,
+  setStudentPin,
+  setStudentPinIfUnset,
+  studentsWithoutPin,
+  validateNewPin,
+} from "./server/studentPins.js";
 import { mirrorToMysql } from "./server/mysqlMirror.js";
 import { lockLegacyPasswords } from "./server/userStore.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions } from "./server/mysqlRead.js";
@@ -568,12 +578,11 @@ app.delete("/api/assignments/:id", requireManager, async (req, res) => {
 });
 
 // ── CEK TUGAS MAHASISWA ──
-// Dipakai halaman /cek: satu NIM, hasilnya tugas kelasnya sendiri.
-app.get("/api/check", async (req, res) => {
-  const nim = String(req.query.nim || "").trim();
-  if (!/^\d{6,20}$/.test(nim)) {
-    return res.status(400).json({ success: false, message: "NIM harus berupa 6 sampai 20 angka." });
-  }
+// Dipakai halaman /cek: NIM + PIN, hasilnya tugas kelasnya sendiri.
+app.post("/api/check", async (req, res) => {
+  const student = await authenticateStudent(req, res, req.body?.nim, req.body?.pin);
+  if (!student) return;
+  const nim = student.nim;
   const [students, assignments, submissions] = await Promise.all([
     loadStudentsForRead(),
     loadAssignmentsForRead(),
@@ -611,7 +620,8 @@ app.get("/api/check", async (req, res) => {
 // ── STUDENTS CRUD ──
 app.get("/api/students", requireManager, async (req, res) => {
   const students = filterByAuthorizedClass(req.user, await loadStudentsForRead(), (s) => s.class);
-  res.json({ success: true, data: students });
+  const withPin = await nimsWithPin();
+  res.json({ success: true, data: students.map((s) => ({ ...s, hasPin: withPin.has(s.nim) })) });
 });
 
 app.post("/api/students", requireManager, async (req, res) => {
@@ -713,6 +723,68 @@ app.post("/api/students/bulk", requireManager, async (req, res) => {
   res.json({ success: true, addedCount, totalStudents: students.length });
 });
 
+// ── PIN MAHASISWA (pengelola) ──
+// PIN ditampilkan sekali di respons ini dan tidak dapat dibaca lagi (hanya hash yang disimpan).
+app.post("/api/students/pins", requireManager, async (req, res) => {
+  const onlyClass = req.body?.class ? String(req.body.class).trim() : "";
+  if (onlyClass && !isClassAuthorized(req.user, onlyClass)) {
+    return forbidScope(res, "membuat PIN untuk kelas ini");
+  }
+  const targets = (await studentsWithoutPin()).filter(
+    (s) => isClassAuthorized(req.user, s.class) && (!onlyClass || s.class === onlyClass)
+  );
+  const data = [];
+  for (const s of targets) {
+    const pin = generatePin();
+    // Permintaan bersamaan tidak boleh menimpa PIN yang sudah ditampilkan ke pengelola lain.
+    if (await setStudentPinIfUnset(s.nim, pin)) data.push({ nim: s.nim, name: s.name, class: s.class, pin });
+  }
+  res.json({ success: true, data });
+});
+
+app.post("/api/students/:nim/reset-pin", requireManager, async (req, res) => {
+  const target = await findStudent(req.params.nim);
+  if (!target) return res.status(404).json({ success: false, message: "Mahasiswa tidak ditemukan!" });
+  if (!isClassAuthorized(req.user, target.class)) return forbidScope(res, "mereset PIN mahasiswa ini");
+  const pin = generatePin();
+  await setStudentPin(target.nim, pin);
+  res.json({ success: true, data: { nim: target.nim, name: target.name, class: target.class, pin } });
+});
+
+// ── IDENTITAS MAHASISWA (NIM + PIN, tanpa sesi) ──
+// Data diri dan pengumpulan sendiri; dipakai form pengumpulan untuk memverifikasi identitas,
+// mendeteksi pengumpulan ulang, dan menampilkan bonus quiz.
+app.post("/api/student/lookup", async (req, res) => {
+  const { nim, pin, assignmentId } = req.body || {};
+  const student = await authenticateStudent(req, res, nim, pin);
+  if (!student) return;
+  let submission = null;
+  if (assignmentId) {
+    const own = (await loadSubmissionsForRead()).find(
+      (s) => s.assignmentId === assignmentId && s.studentNim === student.nim
+    );
+    if (own) {
+      submission = {
+        submittedAt: own.submittedAt,
+        fileName: own.fileName,
+        quizRank: own.quizRank ?? null,
+        quizBonus: own.quizBonus ?? null,
+      };
+    }
+  }
+  res.json({ success: true, data: { student, submission } });
+});
+
+app.post("/api/student/change-pin", async (req, res) => {
+  const { nim, pin, newPin } = req.body || {};
+  const student = await authenticateStudent(req, res, nim, pin);
+  if (!student) return;
+  const problem = validateNewPin(newPin, pin);
+  if (problem) return res.status(400).json({ success: false, message: problem });
+  await setStudentPin(student.nim, newPin);
+  res.json({ success: true });
+});
+
 // ── SUBMISSIONS & AUTO-GRADING ──
 app.get("/api/submissions", requireManager, async (req, res) => {
   const { assignmentId, studentNim } = req.query;
@@ -730,8 +802,12 @@ app.get("/api/submissions", requireManager, async (req, res) => {
 
 // Student Submission Endpoint (Public)
 app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res, next) => {
+  // Berkas hanya dipertahankan untuk pengumpulan yang berhasil; jalur penolakan mana pun membuangnya.
+  res.on("finish", () => {
+    if (req.file && res.statusCode >= 400) fs.unlink(req.file.path, () => {});
+  });
   try {
-    const { assignmentId, studentNim, groupMemberNims } = req.body;
+    const { assignmentId, studentNim, studentPin, groupMemberNims } = req.body;
 
     if (!assignmentId || !studentNim || !req.file) {
       return res.status(400).json({
@@ -740,6 +816,10 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
       });
     }
 
+    // Identitas dibuktikan dulu sebelum apa pun disimpan.
+    const student = await authenticateStudent(req, res, studentNim, studentPin);
+    if (!student) return;
+
     const assignments = await loadAssignmentsForRead();
     const asg = assignments.find((a) => a.id === assignmentId);
     if (!asg) {
@@ -747,10 +827,6 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), async (req, res
     }
 
     const students = await loadStudentsForRead();
-    const student = students.find((s) => s.nim === studentNim);
-    if (!student) {
-      return res.status(404).json({ success: false, message: "Mahasiswa tidak terdaftar!" });
-    }
 
     // Parse anggota kelompok (JSON string array NIM tambahan di luar perwakilan)
     let memberNims = [];

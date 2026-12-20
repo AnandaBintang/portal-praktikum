@@ -5,12 +5,10 @@
  * Disimpan di memori proses.
  * ponytail: satu proses saja; pindah ke tabel bila server dijalankan multi-instance.
  */
-const MAX_PER_ACCOUNT = 5;
-const MAX_PER_IP = 30;
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_KEY_LENGTH = 64; // username panjang tidak boleh membesarkan memori
 
-export function createLoginThrottle() {
+export function createLoginThrottle({ maxPerAccount = 5, maxPerIp = 30 } = {}) {
   const attempts = new Map(); // kunci -> timestamp percobaan dalam jendela
   let lastSweep = 0;
 
@@ -35,7 +33,7 @@ export function createLoginThrottle() {
      */
     attempt(username, ip) {
       const [acct, ipKey] = keys(username, ip);
-      const wait = Math.max(retryAfter(acct, MAX_PER_ACCOUNT), retryAfter(ipKey, MAX_PER_IP));
+      const wait = Math.max(retryAfter(acct, maxPerAccount), retryAfter(ipKey, maxPerIp));
       if (wait > 0) return wait;
       if (Date.now() - lastSweep > WINDOW_MS) {
         lastSweep = Date.now();

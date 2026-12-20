@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS students (
   nim VARCHAR(32) PRIMARY KEY,
   name VARCHAR(255) NOT NULL,
   class VARCHAR(32) NOT NULL,
+  -- Hash scrypt PIN mahasiswa; NULL = belum dibuatkan PIN.
+  pin_hash VARCHAR(255) NULL,
   INDEX idx_students_class (class)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { X, Trophy, FloppyDisk, Plus, Trash } from "@phosphor-icons/react";
-import { Student } from "./StudentSelect";
+import { Student } from "../types/student";
 import { AssignmentItem } from "./AssignmentModal";
 
 export type QuizBonusBehavior = "free_laprak" | "points";

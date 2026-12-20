@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { MagnifyingGlass, PencilSimple, Trash, X } from "@phosphor-icons/react";
-import { Student } from "./StudentSelect";
+import { Key, MagnifyingGlass, PencilSimple, Trash, X } from "@phosphor-icons/react";
+import { Student } from "../types/student";
+
+interface IssuedPin {
+  nim: string;
+  name: string;
+  class: string;
+  pin: string;
+}
 
 interface ManageStudentsModalProps {
   isOpen: boolean;
@@ -32,6 +39,8 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [msg, setMsg] = useState("");
   const [msgType, setMsgType] = useState<"success" | "error">("success");
+  // PIN yang baru dibuat; hanya ada di memori dan tampil sekali (server hanya menyimpan hash).
+  const [issuedPins, setIssuedPins] = useState<IssuedPin[] | null>(null);
   const wasOpenRef = useRef(false);
 
   const scopedStudents = useMemo(() => {
@@ -54,6 +63,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       wasOpenRef.current = false;
+      setIssuedPins(null); // PIN tidak boleh bertahan di memori setelah modal ditutup
       return;
     }
     if (!wasOpenRef.current) {
@@ -175,6 +185,75 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
     }
   };
 
+  const handleGeneratePins = async () => {
+    if (!currentClass) return;
+    setIsSubmitting(true);
+    setMsg("");
+    try {
+      const res = await fetch("/api/students/pins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ class: currentClass }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        showMessage(data.message || "Gagal membuat PIN.", "error");
+        return;
+      }
+      if (data.data.length === 0) {
+        showMessage(`Semua mahasiswa kelas ${currentClass} sudah punya PIN.`, "success");
+        return;
+      }
+      setIssuedPins(data.data);
+      onRefresh();
+    } catch {
+      showMessage("Terjadi kesalahan koneksi.", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResetPin = async (std: Student) => {
+    if (!confirm(`Buat PIN baru untuk ${std.name} (${std.nim})? PIN lama langsung tidak berlaku.`)) return;
+    setMsg("");
+    try {
+      const res = await fetch(`/api/students/${encodeURIComponent(std.nim)}/reset-pin`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        showMessage(data.message || "Gagal mereset PIN.", "error");
+        return;
+      }
+      setIssuedPins([data.data]);
+      onRefresh();
+    } catch {
+      showMessage("Terjadi kesalahan koneksi.", "error");
+    }
+  };
+
+  const copyIssuedPins = async () => {
+    if (!issuedPins) return;
+    const text = issuedPins.map((r) => `${r.nim}\t${r.name}\t${r.class}\t${r.pin}`).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      showMessage("Daftar PIN disalin ke clipboard.", "success");
+    } catch {
+      showMessage("Gagal menyalin. Gunakan Unduh CSV.", "error");
+    }
+  };
+
+  const downloadIssuedPins = () => {
+    if (!issuedPins) return;
+    // Semua sel dikutip; sel berawalan = + - @ diawali ' agar tidak dieksekusi sebagai rumus oleh spreadsheet.
+    const cell = (v: string) => `"${(/^[=+\-@\t\r]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+    const csv = ["NIM,Nama,Kelas,PIN", ...issuedPins.map((r) => [r.nim, r.name, r.class, r.pin].map(cell).join(","))].join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `PIN_${currentClass || "mahasiswa"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const startEdit = (std: Student) => {
     setEditingNim(std.nim);
     setEditName(std.name);
@@ -222,6 +301,54 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
         >
           <X size={20} />
         </button>
+
+        {issuedPins && (
+          <div className="absolute inset-0 z-10 bg-white rounded-3xl p-6 sm:p-8 flex flex-col gap-4">
+            <div>
+              <h3 className="font-display font-extrabold text-xl text-slate-900">PIN Mahasiswa Baru</h3>
+              <p className="text-xs text-amber-700 mt-1 font-semibold">
+                PIN hanya ditampilkan sekali. Salin atau unduh sekarang; setelah ditutup tidak bisa dilihat lagi
+                (hanya bisa direset).
+              </p>
+            </div>
+            <div className="flex-1 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+              {issuedPins.map((r) => (
+                <div key={r.nim} className="px-3 py-2 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800 truncate">{r.name}</p>
+                    <p className="font-mono text-[11px] text-slate-500">
+                      {r.nim} - {r.class}
+                    </p>
+                  </div>
+                  <span className="font-mono font-bold text-base tracking-widest text-[#8a0b26]">{r.pin}</span>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => void copyIssuedPins()}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Salin
+              </button>
+              <button
+                type="button"
+                onClick={downloadIssuedPins}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Unduh CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => setIssuedPins(null)}
+                className="px-4 py-2 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white text-xs font-bold cursor-pointer"
+              >
+                Selesai
+              </button>
+            </div>
+          </div>
+        )}
 
         <div>
           <h3 className="font-display font-extrabold text-xl text-slate-900">
@@ -323,6 +450,23 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
         <div className="flex-1 overflow-y-auto pr-1">
           {activeTab === "list" && (
             <div className="space-y-3">
+              {activeClassStudents.some((s) => !s.hasPin) && (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+                  <span className="text-amber-900">
+                    {activeClassStudents.filter((s) => !s.hasPin).length} mahasiswa kelas {currentClass} belum punya PIN
+                    (tanpa PIN mereka tidak bisa mengumpulkan laporan).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleGeneratePins()}
+                    disabled={isSubmitting}
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Buat PIN Massal
+                  </button>
+                </div>
+              )}
+
               <div className="relative">
                 <MagnifyingGlass
                   size={15}
@@ -398,7 +542,10 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                           <div className="min-w-0">
                             <p className="font-semibold text-slate-800 truncate">{std.name}</p>
                             <p className="text-[11px] font-mono text-slate-500">
-                              {std.nim} - {std.class}
+                              {std.nim} - {std.class}{" "}
+                              <span className={std.hasPin ? "text-emerald-600" : "text-amber-600"}>
+                                {std.hasPin ? "PIN ada" : "belum ber-PIN"}
+                              </span>
                             </p>
                           </div>
                         </div>
@@ -426,6 +573,15 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                           </>
                         ) : (
                           <>
+                            <button
+                              type="button"
+                              onClick={() => void handleResetPin(std)}
+                              className="p-1.5 text-slate-400 hover:text-amber-600 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
+                              title={std.hasPin ? "Reset PIN" : "Buat PIN"}
+                              aria-label={std.hasPin ? `Reset PIN ${std.name}` : `Buat PIN ${std.name}`}
+                            >
+                              <Key size={15} />
+                            </button>
                             <button
                               type="button"
                               onClick={() => startEdit(std)}

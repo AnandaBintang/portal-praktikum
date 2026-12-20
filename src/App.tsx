@@ -14,8 +14,9 @@ import {
   CheckCircle,
   Trophy,
 } from "@phosphor-icons/react";
-import { StudentSelect, Student } from "./components/StudentSelect";
-import { GroupMemberSelect } from "./components/GroupMemberSelect";
+import { Student } from "./types/student";
+import { StudentIdentityField, VerifiedStudent } from "./components/StudentIdentityField";
+import { GroupMemberInput } from "./components/GroupMemberInput";
 import { AssignmentSelect } from "./components/AssignmentSelect";
 import { SubmissionSuccessModal } from "./components/SubmissionSuccessModal";
 import { ResubmitConfirmModal } from "./components/ResubmitConfirmModal";
@@ -40,6 +41,14 @@ function isCheckPath(): boolean {
 function isOnsitePath(): boolean {
   if (typeof window === "undefined") return false;
   return window.location.pathname.toLowerCase().startsWith("/onsite");
+}
+
+/** Pengumpulan milik mahasiswa terverifikasi untuk tugas terpilih (dari /api/student/lookup). */
+interface OwnSubmission {
+  submittedAt: string;
+  fileName: string;
+  quizRank: number | null;
+  quizBonus: number | null;
 }
 
 function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: string[] }, current: ProdiType | null): ProdiType {
@@ -77,6 +86,7 @@ export default function App() {
     prodi?: string[];
   } | null>(null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const deepLinkNimApplied = useRef(false);
 
   // App Data State
   const [students, setStudents] = useState<Student[]>([]);
@@ -95,7 +105,13 @@ export default function App() {
     }
     return "";
   });
+  // Identitas mahasiswa: NIM + PIN diverifikasi server; daftar mahasiswa tidak dimuat di halaman publik.
   const [selectedNim, setSelectedNim] = useState<string>("");
+  const [studentPin, setStudentPin] = useState("");
+  const [verifiedStudent, setVerifiedStudent] = useState<VerifiedStudent | null>(null);
+  const [ownSubmission, setOwnSubmission] = useState<OwnSubmission | null>(null);
+  const [identityError, setIdentityError] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
   const [selectedGroupNims, setSelectedGroupNims] = useState<string[]>([]);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -169,11 +185,15 @@ export default function App() {
     const originalFetch = window.fetch;
     window.fetch = async (...args) => {
       const res = await originalFetch(...args);
-      const url = args[0] instanceof Request ? args[0].url : String(args[0]);
-      if (res.status === 401 && asprakUserRef.current && url.includes("/api/") && !url.includes("/api/auth/")) {
-        setAsprakUser(null);
-        setActivePortal("mahasiswa");
-        setIsLoginModalOpen(true);
+      // Hanya 401 bertanda SESSION_REQUIRED yang berarti sesi pengelola habis; 401 karena
+      // NIM/PIN mahasiswa salah tidak boleh memunculkan layar login.
+      if (res.status === 401 && asprakUserRef.current) {
+        const body = await res.clone().json().catch(() => null);
+        if (body?.code === "SESSION_REQUIRED") {
+          setAsprakUser(null);
+          setActivePortal("mahasiswa");
+          setIsLoginModalOpen(true);
+        }
       }
       return res;
     };
@@ -190,18 +210,93 @@ export default function App() {
       const view = new URLSearchParams(window.location.search).get("view");
       setActivePortal(view === "dashboard" && Boolean(asprakUser) ? "asprak" : "mahasiswa");
       setSelectedClass(p ? (PRODI_CONFIGS[p].classes.length === 1 ? PRODI_CONFIGS[p].classes[0] : "") : "");
-      setSelectedNim("");
-      setSelectedGroupNims([]);
+      clearIdentity();
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [asprakUser]);
 
+  /** Verifikasi berlaku untuk pasangan NIM+PIN yang diketik; mengubah salah satunya membatalkannya. */
+  const resetVerification = () => {
+    setVerifiedStudent(null);
+    setOwnSubmission(null);
+    setIdentityError("");
+    setSelectedGroupNims([]);
+  };
+  const clearIdentity = () => {
+    setSelectedNim("");
+    setStudentPin("");
+    resetVerification();
+  };
+
+  type LookupResult =
+    | { data: { student: VerifiedStudent; submission: OwnSubmission | null } }
+    | { error: string };
+  const lookupStudent = async (assignmentId?: string): Promise<LookupResult> => {
+    const res = await fetch("/api/student/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nim: selectedNim.trim(), pin: studentPin, assignmentId }),
+    });
+    const body = await res.json();
+    return res.ok && body.success
+      ? { data: body.data }
+      : { error: (body.message as string) || "Verifikasi gagal." };
+  };
+
+  const handleVerifyIdentity = async () => {
+    setIsVerifying(true);
+    setIdentityError("");
+    try {
+      const result = await lookupStudent(selectedAssignmentId || undefined);
+      if ("error" in result) {
+        resetVerification();
+        setIdentityError(result.error);
+        return;
+      }
+      const { student, submission } = result.data;
+      if (prodiConfig && !prodiConfig.classes.includes(student.class)) {
+        resetVerification();
+        setIdentityError(`NIM ini terdaftar di kelas ${student.class}, bukan ${prodiConfig.shortName}.`);
+        return;
+      }
+      if (selectedClass && selectedClass !== student.class) {
+        resetVerification();
+        setIdentityError(`NIM ini terdaftar di kelas ${student.class}, bukan kelas ${selectedClass}.`);
+        return;
+      }
+      setSelectedClass(student.class);
+      setVerifiedStudent(student);
+      setOwnSubmission(submission);
+    } catch {
+      setIdentityError("Terjadi gangguan koneksi. Coba lagi.");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  // Ganti tugas saat sudah terverifikasi: ambil ulang pengumpulan sendiri untuk tugas itu.
+  useEffect(() => {
+    if (!verifiedStudent || !selectedAssignmentId) {
+      setOwnSubmission(null);
+      return;
+    }
+    let cancelled = false;
+    void lookupStudent(selectedAssignmentId)
+      .then((result) => {
+        if (!cancelled && "data" in result) setOwnSubmission(result.data.submission);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [verifiedStudent, selectedAssignmentId]);
+
   const handleSelectProdi = (prodi: ProdiType) => {
     const cfg = PRODI_CONFIGS[prodi];
     setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
-    setSelectedNim("");
-    setSelectedGroupNims([]);
+    clearIdentity();
     navigate(prodi);
   };
 
@@ -215,22 +310,12 @@ export default function App() {
 
   const handleNavigateHome = () => {
     setSelectedClass("");
-    setSelectedNim("");
-    setSelectedGroupNims([]);
+    clearIdentity();
     navigate(null);
   };
 
   const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
-  const selectedStudent = students.find((s) => s.nim === selectedNim);
-
-  // Filter students based on prodi and selected class
-  const prodiStudents = useMemo(() => {
-    if (!prodiConfig) return students;
-    if (selectedClass) {
-      return students.filter((s) => s.class === selectedClass);
-    }
-    return students.filter((s) => prodiConfig.classes.includes(s.class));
-  }, [students, prodiConfig, selectedClass]);
+  const selectedStudent = verifiedStudent;
 
   // Filter assignments available for this student based on prodi and selected class
   const availableAssignments = useMemo(() => {
@@ -259,14 +344,10 @@ export default function App() {
     const tugas = params.get("tugas");
     if (!nim && !tugas) return;
 
-    if (nim) {
-      const student = students.find((s) => s.nim === nim);
-      if (student) {
-        setSelectedNim(student.nim);
-        if (student.class && student.class !== selectedClass) {
-          setSelectedClass(student.class);
-        }
-      }
+    // NIM dari tautan hanya mengisi kolom; PIN tetap harus diketik mahasiswa.
+    if (nim && !deepLinkNimApplied.current) {
+      deepLinkNimApplied.current = true;
+      setSelectedNim(nim);
     }
 
     if (tugas && tugas !== selectedAssignmentId && availableAssignments.some((a) => a.id === tugas)) {
@@ -276,7 +357,7 @@ export default function App() {
         document.getElementById("form-pengumpulan")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 120);
     }
-  }, [currentProdi, isLoadingData, students, availableAssignments, selectedAssignmentId, selectedClass]);
+  }, [currentProdi, isLoadingData, availableAssignments, selectedAssignmentId]);
 
   // Reset selected assignment if it is no longer in available assignments
   useEffect(() => {
@@ -288,31 +369,10 @@ export default function App() {
 
   const currentActiveAssignment = availableAssignments.find((a) => a.id === selectedAssignmentId);
 
-  // Check if current selected student has already submitted for this assignment
-  const existingSubmission = useMemo(() => {
-    if (!selectedAssignmentId || !selectedNim) return null;
-    return submissions.find(
-      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
-    );
-  }, [submissions, selectedAssignmentId, selectedNim]);
-
-  // Peringkat quiz mahasiswa terpilih untuk tugas + kelas aktif
-  const studentQuizRank = useMemo(() => {
-    if (!selectedAssignmentId || !selectedNim) return 0;
-    // Rank yang tersimpan pada submission adalah cerminan ranking aktif setelah reconcile;
-    // record lama tidak boleh membuat mahasiswa yang sudah dicabut tetap dianggap rank.
-    const submission = submissions.find(
-      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
-    );
-    return submission?.quizRank ? Number(submission.quizRank) : 0;
-  }, [selectedAssignmentId, selectedNim, submissions]);
-  const studentQuizBonus = useMemo(() => {
-    if (!selectedAssignmentId || !selectedNim) return 0;
-    const submission = submissions.find(
-      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
-    );
-    return submission?.quizRank ? Number(submission.quizBonus) || 0 : 0;
-  }, [selectedAssignmentId, selectedNim, submissions]);
+  // Pengumpulan sendiri (dari lookup server) untuk tugas terpilih
+  const existingSubmission = ownSubmission;
+  const studentQuizRank = ownSubmission?.quizRank ? Number(ownSubmission.quizRank) : 0;
+  const studentQuizBonus = ownSubmission?.quizRank ? Number(ownSubmission.quizBonus) || 0 : 0;
 
   // Actual submission execution
   const executeSubmission = async () => {
@@ -322,7 +382,8 @@ export default function App() {
     try {
       const formData = new FormData();
       formData.append("assignmentId", selectedAssignmentId);
-      formData.append("studentNim", selectedNim);
+      formData.append("studentNim", selectedNim.trim());
+      formData.append("studentPin", studentPin);
       formData.append("pdfFile", pdfFile!);
       formData.append("prodi", currentProdi || "informatika");
       formData.append(
@@ -354,10 +415,9 @@ export default function App() {
           memberCount: data.memberCount,
         });
 
-        // Reset file and selection
+        // Reset file dan identitas (komputer lab dipakai bergantian)
         setPdfFile(null);
-        setSelectedNim("");
-        setSelectedGroupNims([]);
+        clearIdentity();
         fetchData();
       } else {
         setSubmitError(data.message || "Gagal mengumpulkan laporan praktikum.");
@@ -376,8 +436,12 @@ export default function App() {
       setSubmitError("Silakan pilih kelas praktikum Anda terlebih dahulu.");
       return;
     }
-    if (!selectedAssignmentId || !selectedNim || !pdfFile) {
-      setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas PDF atau ZIP.");
+    if (!verifiedStudent) {
+      setSubmitError("Verifikasi identitas Anda dengan NIM dan PIN terlebih dahulu.");
+      return;
+    }
+    if (!selectedAssignmentId || !pdfFile) {
+      setSubmitError("Lengkapi pilihan tugas pekanan dan unggah berkas PDF atau ZIP.");
       return;
     }
     if (currentActiveAssignment?.isGroupTask && selectedGroupNims.length < 1) {
@@ -778,10 +842,7 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             setSelectedClass(cls);
-                            if (selectedStudent && selectedStudent.class !== cls) {
-                              setSelectedNim("");
-                              setSelectedGroupNims([]);
-                            }
+                            if (verifiedStudent && verifiedStudent.class !== cls) resetVerification();
                           }}
                           className={`min-h-[48px] py-2.5 px-2 rounded-xl border text-center font-mono font-bold text-xs transition-all cursor-pointer ${
                             isSelected
@@ -887,29 +948,33 @@ export default function App() {
                 )}
               </div>
 
-              {/* Question 2: Student Identity (Searchable Dropdown) */}
+              {/* Question 2: Student Identity (NIM + PIN) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
-                    Nama & NIM Mahasiswa ({prodiConfig.shortName}) <span className="text-[#8a0b26]">*</span>
+                    NIM & PIN Mahasiswa ({prodiConfig.shortName}) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {selectedClass
-                      ? `Pilih nama Anda dari daftar mahasiswa kelas ${selectedClass}`
-                      : `Pilih nama Anda dari daftar mahasiswa (${prodiConfig.classes.join(", ")})`}
+                    Masukkan NIM dan PIN dari asisten praktikum, lalu tekan Verifikasi. Belum punya PIN? Hubungi asisten.
                   </p>
                 </div>
 
-                <StudentSelect
-                  students={prodiStudents}
-                  selectedNim={selectedNim}
-                  onSelect={(std) => {
-                    setSelectedNim(std.nim);
-                    setSelectedGroupNims([]);
-                    if (std.class && prodiConfig.classes.includes(std.class)) {
-                      setSelectedClass(std.class);
-                    }
+                <StudentIdentityField
+                  nim={selectedNim}
+                  pin={studentPin}
+                  onNimChange={(v) => {
+                    setSelectedNim(v);
+                    resetVerification();
                   }}
+                  onPinChange={(v) => {
+                    setStudentPin(v);
+                    resetVerification();
+                  }}
+                  onPinReplaced={setStudentPin}
+                  verified={verifiedStudent}
+                  isVerifying={isVerifying}
+                  error={identityError}
+                  onVerify={() => void handleVerifyIdentity()}
                   disabled={isSubmitting}
                 />
               </div>
@@ -922,13 +987,12 @@ export default function App() {
                       Anggota Kelompok <span className="text-[#8a0b26]">*</span>
                     </label>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Centang min 1 anggota sekelas selain perwakilan. Satu upload berlaku untuk semua anggota.
+                      Masukkan NIM min 1 anggota sekelas selain perwakilan. Satu upload berlaku untuk semua anggota.
                     </p>
                   </div>
 
-                  <GroupMemberSelect
-                    students={prodiStudents}
-                    leaderNim={selectedNim}
+                  <GroupMemberInput
+                    leaderNim={verifiedStudent?.nim ?? ""}
                     selectedNims={selectedGroupNims}
                     onChange={setSelectedGroupNims}
                     disabled={isSubmitting}
@@ -1130,7 +1194,7 @@ export default function App() {
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmitting || !pdfFile || !selectedNim || !selectedAssignmentId}
+                  disabled={isSubmitting || !pdfFile || !verifiedStudent || !selectedAssignmentId}
                   className={`px-8 py-3 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed ${
                     existingSubmission
                       ? "bg-amber-600 hover:bg-amber-700 text-white shadow-amber-900/10"
@@ -1160,8 +1224,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setSelectedAssignmentId("");
-                    setSelectedNim("");
-                    setSelectedGroupNims([]);
+                    clearIdentity();
                     setPdfFile(null);
                     setSubmitError("");
                     setIsTaskPreviewOpen(false);

@@ -67,8 +67,9 @@ export const setSessionCookie = (res, token) =>
 
 export const clearSessionCookie = (res) => res.clearCookie(COOKIE, cookieOptions());
 
+// code membedakan 401 sesi pengelola dari 401 PIN mahasiswa (yang tidak ber-code) bagi frontend.
 const unauthorized = (res, message = "Sesi tidak valid atau telah berakhir. Silakan login kembali.") =>
-  res.status(401).json({ success: false, message });
+  res.status(401).json({ success: false, code: "SESSION_REQUIRED", message });
 
 /** Mengisi req.user dan req.sessionToken; 401 bila tidak ada sesi yang berlaku. */
 export async function loadSession(req, res, next) {
