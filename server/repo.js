@@ -5,7 +5,9 @@
  * ditolak 409 supaya respons selalu sesuai keadaan tersimpan.
  */
 import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { getPool } from "./db.js";
+import { upsertQuizBonus, upsertSubmission } from "./rowWriters.js";
 
 const ER_ROW_IS_REFERENCED = 1451;
 
@@ -139,4 +141,38 @@ export async function deleteAssignment(id) {
     if (isReferenced(err)) throw conflict(message);
     throw err;
   }
+}
+
+// ── Submission dan quiz bonus ──
+
+/** Hanya baris yang berubah/baru di-upsert dan baris yang hilang dihapus, dalam satu transaksi. */
+export async function saveSubmissionChanges(before, after) {
+  const prior = new Map(before.map((s) => [s.id, s]));
+  const upserts = after.filter((s) => !isDeepStrictEqual(prior.get(s.id), s));
+  const keep = new Set(after.map((s) => s.id));
+  const removed = before.filter((s) => !keep.has(s.id)).map((s) => s.id);
+  if (upserts.length === 0 && removed.length === 0) return;
+  await inTransaction(async (conn) => {
+    for (const s of upserts) await upsertSubmission(conn, s);
+    for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
+  });
+}
+
+/** Catatan bonus dan penyesuaian submission kelasnya: semua atau tidak sama sekali. */
+export function saveQuizBonusWithSubmissions(record, before, after) {
+  const prior = new Map(before.map((s) => [s.id, s]));
+  const upserts = after.filter((s) => !isDeepStrictEqual(prior.get(s.id), s));
+  const keep = new Set(after.map((s) => s.id));
+  const removed = before.filter((s) => !keep.has(s.id)).map((s) => s.id);
+  return inTransaction(async (conn) => {
+    await upsertQuizBonus(conn, record);
+    for (const s of upserts) await upsertSubmission(conn, s);
+    for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
+  });
+}
+
+/** Berapa submission yang masih menunjuk berkas ini (berkas kelompok dipakai bersama). */
+export async function countSubmissionsUsingFile(filePath) {
+  const [[row]] = await getPool().query("SELECT COUNT(*) AS n FROM submissions WHERE file_path = ?", [filePath]);
+  return Number(row.n);
 }

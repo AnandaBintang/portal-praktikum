@@ -2128,6 +2128,123 @@ test("impor mahasiswa massal atomik; NIM dan data tak valid ditolak; NIM ganda d
   }
 });
 
+const DATA_DIR = path.join(ROOT, "data");
+const fingerprintData = () =>
+  Object.fromEntries(
+    fs.readdirSync(DATA_DIR).filter((f) => f.endsWith(".json")).map((f) => {
+      const stat = fs.statSync(path.join(DATA_DIR, f));
+      return [f, `${stat.size}:${stat.mtimeMs}`];
+    })
+  );
+
+/** Tambah n mahasiswa kelas IF beserta satu submission masing-masing untuk asg-if. */
+async function seedManySubmissions(n, prefix = "sub-p") {
+  const students = [];
+  const subs = [];
+  for (let i = 1; i <= n; i += 1) {
+    const nim = String(9910000000 + i);
+    students.push([nim, `Mhs P${i}`, "IF-50-REG-04"]);
+    subs.push([`${prefix}${i}`, "asg-if", nim, `Mhs P${i}`, "IF-50-REG-04", "informatika", "PENDING_REVIEW"]);
+  }
+  for (let i = 0; i < n; i += 2000) {
+    await sql("INSERT INTO students (nim, name, class) VALUES ?", [students.slice(i, i + 2000)]);
+    await sql("INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi, status) VALUES ?", [subs.slice(i, i + 2000)]);
+  }
+}
+
+test("penilaian paralel pada submission berbeda: semuanya bertahan", async () => {
+  await seedClasses();
+  await seedManySubmissions(8);
+  const server = await startServer(testDbEnv);
+  try {
+    const [adminA, adminB] = [await loginReady(server, "admin"), await loginReady(server, "dosen.koordinator")];
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => (i % 2 ? adminA : adminB).request("PUT", `/api/submissions/sub-p${i + 1}/grade`, { finalScore: 60 + i, feedback: `catatan ${i + 1}` }))
+    );
+    assert.ok(results.every((r) => r.status === 200), results.map((r) => r.status).join());
+    const rows = await sql("SELECT id, final_score, is_validated, feedback FROM submissions WHERE id LIKE 'sub-p%' ORDER BY id");
+    assert.equal(rows.length, 8);
+    for (const [i, row] of rows.entries()) {
+      const n = Number(row.id.slice(5));
+      assert.deepEqual([Number(row.final_score), row.is_validated, row.feedback], [60 + n - 1, 1, `catatan ${n}`], row.id);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test("nilai kelompok merambat ke anggota dan bonus quiz diterapkan ulang per anggota; bonus quiz memperbarui nilai kelasnya", async () => {
+  await seedClasses();
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000004', 'Anggota 4', 'IF-50-REG-04')");
+  await sql("INSERT INTO assignments (id, week, title, prodi, target_classes, deadline, is_group_task) VALUES ('asg-grp', 2, 'Tugas Kelompok', 'informatika', ?, '2099-01-01 00:00:00', 1)", [JSON.stringify(["IF-50-REG-04"])]);
+  await sql("INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi, status, draft_score, group_id, is_group_leader) VALUES ('g-1', 'asg-grp', '9900000001', 'Mhs Informatika', 'IF-50-REG-04', 'informatika', 'PENDING_REVIEW', 70, 'grp-1', 1), ('g-4', 'asg-grp', '9900000004', 'Anggota 4', 'IF-50-REG-04', 'informatika', 'PENDING_REVIEW', 70, 'grp-1', 0)");
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const bonus = await admin.request("POST", "/api/quiz-bonus", { assignmentId: "asg-grp", studentClass: "IF-50-REG-04", entries: [{ nim: "9900000004", behavior: "points", points: 5 }] });
+    assert.equal(bonus.status, 200, bonus.text);
+    let [g4] = await sql("SELECT final_score, quiz_rank, status FROM submissions WHERE id='g-4'");
+    assert.deepEqual([Number(g4.final_score), g4.quiz_rank, g4.status], [75, 1, "VALIDATED"], "bonus diterapkan pada anggota berperingkat");
+    assert.equal((await sql("SELECT quiz_rank FROM submissions WHERE id='g-1'"))[0].quiz_rank, null, "ketua tak berperingkat");
+    assert.equal((await sql("SELECT COUNT(*) n FROM quiz_bonus_entries WHERE quiz_bonus_id IN (SELECT id FROM quiz_bonus WHERE assignment_id='asg-grp')"))[0].n, 1);
+
+    const graded = await admin.request("PUT", "/api/submissions/g-1/grade", { finalScore: 80, feedback: "kelompok bagus" });
+    assert.equal(graded.status, 200, graded.text);
+    assert.equal(graded.body.groupPropagated, 1);
+    const [g1] = await sql("SELECT final_score, is_validated, feedback FROM submissions WHERE id='g-1'");
+    assert.deepEqual([Number(g1.final_score), g1.is_validated, g1.feedback], [80, 1, "kelompok bagus"]);
+    [g4] = await sql("SELECT is_validated, graded_by, quiz_rank, quiz_bonus FROM submissions WHERE id='g-4'");
+    assert.deepEqual([g4.is_validated, g4.quiz_rank, g4.quiz_bonus], [1, 1, 5], "anggota ikut tervalidasi dan bonus miliknya diterapkan ulang");
+    assert.match(g4.graded_by, /Quiz Rank 1/);
+
+    // Peringkat berpindah ke ketua: bonus anggota dicabut (kembali ke keadaan sebelum bonus), entri lama diganti.
+    const moved = await admin.request("POST", "/api/quiz-bonus", { assignmentId: "asg-grp", studentClass: "IF-50-REG-04", entries: [{ nim: "9900000001", behavior: "points", points: 3 }] });
+    assert.equal(moved.status, 200, moved.text);
+    [g4] = await sql("SELECT is_validated, quiz_rank FROM submissions WHERE id='g-4'");
+    assert.deepEqual([g4.is_validated, g4.quiz_rank], [0, null], "bonus anggota dicabut");
+    assert.equal((await sql("SELECT quiz_rank FROM submissions WHERE id='g-1'"))[0].quiz_rank, 1);
+    assert.deepEqual((await sql("SELECT student_nim FROM quiz_bonus_entries WHERE quiz_bonus_id IN (SELECT id FROM quiz_bonus WHERE assignment_id='asg-grp')")).map((r) => r.student_nim), ["9900000001"]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("runtime tidak menulis berkas JSON di data/ untuk tugas, mahasiswa, pengumpulan, maupun bonus quiz", async () => {
+  await seedClasses();
+  await givePin("9900000001", "123456");
+  const before = fingerprintData();
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    assert.equal((await admin.request("POST", "/api/assignments", newAssignment("informatika", ["IF-50-REG-04"]))).status, 200);
+    assert.equal((await admin.request("POST", "/api/students", { nim: "9900000040", name: "Baru", studentClass: "IF-50-REG-04" })).status, 200);
+    assert.equal((await admin.request("PUT", "/api/submissions/sub-if/grade", { finalScore: 70 })).status, 200);
+    assert.equal((await admin.request("POST", "/api/submissions/sub-if/on-time", {})).status, 200);
+    assert.equal((await admin.request("POST", "/api/quiz-bonus", quiz("asg-if", "IF-50-REG-04", "9900000001"))).status, 200);
+    assert.equal((await submitReport(server, { nim: "9900000001", pin: "123456" })).status, 409, "VALIDATED terkunci");
+    assert.deepEqual(fingerprintData(), before, "berkas data/*.json tidak boleh berubah");
+  } finally {
+    await server.stop();
+  }
+});
+
+test("waktu simpan nilai tidak bergantung pada jumlah total submission", async () => {
+  await seedClasses();
+  await seedManySubmissions(6000);
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const startedAt = Date.now();
+    const res = await admin.request("PUT", "/api/submissions/sub-if/grade", { finalScore: 88 });
+    const elapsed = Date.now() - startedAt;
+    assert.equal(res.status, 200, res.text);
+    assert.ok(elapsed < 1500, `menilai satu submission di antara 6000 butuh ${elapsed} ms`);
+    assert.equal(Number((await sql("SELECT final_score FROM submissions WHERE id='sub-if'"))[0].final_score), 88);
+  } finally {
+    await server.stop();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

@@ -181,11 +181,40 @@ export async function loadSubmissions() {
   return rows.map(submissionFromRow);
 }
 
-export async function loadQuizBonus() {
+/** Submission yang cocok dengan semua filter yang diberikan (id, assignmentId, studentClass, groupId, nims). */
+export async function loadSubmissionsWhere({ id, assignmentId, studentClass, groupId, nims } = {}) {
+  const clauses = [];
+  const params = [];
+  if (id) (clauses.push("id = ?"), params.push(id));
+  if (assignmentId) (clauses.push("assignment_id = ?"), params.push(assignmentId));
+  if (studentClass) (clauses.push("student_class = ?"), params.push(studentClass));
+  if (groupId) (clauses.push("group_id = ?"), params.push(groupId));
+  if (nims) {
+    if (nims.length === 0) return [];
+    clauses.push(`student_nim IN (${nims.map(() => "?").join(",")})`);
+    params.push(...nims);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const [rows] = await getPool().query(`SELECT * FROM submissions ${where} ORDER BY submitted_at, id`, params);
+  return rows.map(submissionFromRow);
+}
+
+export function loadQuizBonus(filter = {}) {
+  return loadQuizBonusRows(filter);
+}
+
+async function loadQuizBonusRows({ assignmentId, studentClass } = {}) {
   const pool = getPool();
-  const [rows] = await pool.query("SELECT * FROM quiz_bonus ORDER BY assignment_id, student_class");
+  const clauses = [];
+  const params = [];
+  if (assignmentId) (clauses.push("assignment_id = ?"), params.push(assignmentId));
+  if (studentClass) (clauses.push("student_class = ?"), params.push(studentClass));
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const [rows] = await pool.query(`SELECT * FROM quiz_bonus ${where} ORDER BY assignment_id, student_class`, params);
+  if (rows.length === 0) return [];
   const [entryRows] = await pool.query(
-    "SELECT * FROM quiz_bonus_entries ORDER BY quiz_bonus_id, rank_no"
+    `SELECT * FROM quiz_bonus_entries WHERE quiz_bonus_id IN (${rows.map(() => "?").join(",")}) ORDER BY quiz_bonus_id, rank_no`,
+    rows.map((r) => r.id)
   );
   const entriesByBonus = new Map();
   for (const entry of entryRows) {
