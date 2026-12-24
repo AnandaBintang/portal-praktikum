@@ -4,6 +4,7 @@
  * ID tugas baru acak dan tidak pernah dipakai ulang; penghapusan baris yang masih dirujuk
  * ditolak 409 supaya respons selalu sesuai keadaan tersimpan.
  */
+import { auditSubmissions, SYSTEM } from "./gradeAudit.js";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { getPool } from "./db.js";
@@ -146,7 +147,7 @@ export async function deleteAssignment(id) {
 // ── Submission dan quiz bonus ──
 
 /** Hanya baris yang berubah/baru di-upsert dan baris yang hilang dihapus, dalam satu transaksi. */
-export async function saveSubmissionChanges(before, after) {
+export async function saveSubmissionChanges(before, after, audit = SYSTEM) {
   const prior = new Map(before.map((s) => [s.id, s]));
   const upserts = after.filter((s) => !isDeepStrictEqual(prior.get(s.id), s));
   const keep = new Set(after.map((s) => s.id));
@@ -155,11 +156,12 @@ export async function saveSubmissionChanges(before, after) {
   await inTransaction(async (conn) => {
     for (const s of upserts) await upsertSubmission(conn, s);
     for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
+    await auditSubmissions(conn, audit, before, after);
   });
 }
 
 /** Catatan bonus dan penyesuaian submission kelasnya: semua atau tidak sama sekali. */
-export function saveQuizBonusWithSubmissions(record, before, after) {
+export function saveQuizBonusWithSubmissions(record, before, after, audit = SYSTEM) {
   const prior = new Map(before.map((s) => [s.id, s]));
   const upserts = after.filter((s) => !isDeepStrictEqual(prior.get(s.id), s));
   const keep = new Set(after.map((s) => s.id));
@@ -168,6 +170,7 @@ export function saveQuizBonusWithSubmissions(record, before, after) {
     await upsertQuizBonus(conn, record);
     for (const s of upserts) await upsertSubmission(conn, s);
     for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
+    await auditSubmissions(conn, audit, before, after);
   });
 }
 

@@ -1020,6 +1020,7 @@ router.put(
       finalScore,
       validatedBy: actor.name || actor.username,
       now: now.toISOString(),
+      actor,
     });
 
     const updated = await store.getAttemptById(attempt.id);

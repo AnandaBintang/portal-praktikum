@@ -221,7 +221,9 @@ export function reconcileQuizBonusSubmissions(submissions, assignmentId, student
     if (nextRank) handled.add(nim);
     if (auto && !nextRank) continue;
 
-    const base = source.quizBaseScore ?? source.draftScore ?? source.rawScore ?? (oldRank ? null : source.finalScore);
+    // Nilai yang sudah divalidasi pengajar mengalahkan draf sistem sebagai dasar bonus.
+    const validated = !oldRank && source.isValidated ? source.finalScore : null;
+    const base = source.quizBaseScore ?? validated ?? source.draftScore ?? source.rawScore ?? (oldRank ? null : source.finalScore);
     const baseScore = Number(base ?? 0);
     const restored = oldRank || auto
       ? {

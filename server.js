@@ -15,6 +15,7 @@ import { countStudentsByClass, countSubmissions, loadMonitoringPage } from "./se
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
+import { listAudit } from "./server/gradeAudit.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import {
@@ -176,6 +177,11 @@ app.get("/api/health", (_req, res) => {
 // ── AUTH ENDPOINTS ──
 app.use("/api/auth", authRouter);
 app.use("/api/users", userRouter);
+// Hanya baca: log audit tidak punya route ubah atau hapus.
+app.get("/api/audit", requireManager, async (req, res) => {
+  if (req.user.role !== "admin") return res.status(403).json({ success: false, message: "Hanya Admin yang dapat melihat log audit." });
+  res.json({ success: true, data: await listAudit(req.query) });
+});
 
 // ── HEALTH CHECK ── (didefinisikan di atas, sudah termasuk status mysql)
 
@@ -263,7 +269,7 @@ app.post("/api/quiz-bonus", requireManager, async (req, res) => {
   // Catatan bonus dan penyesuaian nilai kelas itu disimpan dalam satu transaksi, hanya baris yang berubah.
   const before = await loadSubmissionsWhere({ assignmentId, studentClass });
   const submissions = reconcileQuizBonusSubmissions(before, assignmentId, studentClass, record, students, now);
-  await repo.saveQuizBonusWithSubmissions(record, before, submissions);
+  await repo.saveQuizBonusWithSubmissions(record, before, submissions, { actor: req.user, action: "quiz_bonus" });
   const skipped = normalizedEntries
     .filter(
       (entry) =>
@@ -907,7 +913,10 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
       }
     }
 
-    await repo.saveSubmissionChanges(submissionsBefore, submissions);
+    await repo.saveSubmissionChanges(submissionsBefore, submissions, {
+      actor: { username: `mahasiswa:${student.nim}`, name: student.name },
+      action: "resubmit",
+    });
     // Draf (dan bonus quiz yang menunggu draf) diisi di latar belakang; baris sudah berstatus QUEUED.
     await enqueueGrading(touchedIds).catch((err) => console.error(`[${req.id}] Antrean penilaian:`, err.message));
 
@@ -999,17 +1008,19 @@ app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
     status: "VALIDATED",
   };
 
-  // Jika mahasiswa punya bonus quiz, terapkan ulang di atas nilai baru
-  // agar regrade manual tidak menghapus bonus secara diam-diam.
+  // Laporan yang sudah berbonus menampilkan nilai akhir (termasuk bonus), jadi isian pengajar adalah nilai akhir
+  // dan nilai dasarnya dihitung mundur. Laporan tanpa bonus: isian adalah nilai dasar, bonus ditambahkan di atasnya.
   const target = submissions[index];
+  const baseScore = Number(target.quizRank) > 0 ? Math.max(0, scoreNum - Number(target.quizBonus || 0)) : scoreNum;
   const quizRecords = await loadQuizBonus({ assignmentId: target.assignmentId });
   const reward = findQuizReward(quizRecords, target.assignmentId, target.studentClass, target.studentNim);
   if (reward) {
     submissions[index] = withQuizBonusApplied(
-      { ...target, finalScore: scoreNum, feedback: submissions[index].feedback },
+      { ...target, finalScore: baseScore, quizBaseScore: baseScore },
       reward,
       target.quizBonusBy || grader
     );
+    submissions[index].feedback = target.feedback; // catatan pengajar tidak ditimpa teks bonus
   }
 
   // Propagasi nilai grup: semua anggota dengan groupId sama dapat nilai identik,
@@ -1023,7 +1034,8 @@ app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
       if (s.assignmentId !== base.assignmentId || s.groupId !== base.groupId) continue;
       submissions[i] = {
         ...s,
-        finalScore: base.finalScore,
+        finalScore: baseScore,
+        quizBaseScore: undefined,
         isValidated: true,
         rubricScores: base.rubricScores,
         feedback: base.feedback,
@@ -1037,16 +1049,18 @@ app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
       const reward2 = findQuizReward(quizRecords, s.assignmentId, s.studentClass, s.studentNim);
       if (reward2) {
         submissions[i] = withQuizBonusApplied(
-          { ...submissions[i], finalScore: base.finalScore, feedback: submissions[i].feedback },
+          { ...submissions[i], finalScore: baseScore, quizBaseScore: baseScore },
           reward2,
           submissions[i].quizBonusBy || grader
         );
+        submissions[i].feedback = base.feedback;
       }
       groupPropagated++;
     }
   }
 
-  await repo.saveSubmissionChanges(submissionsBefore, submissions);
+  const action = submissionsBefore.find((s) => s.id === req.params.id).isValidated ? "regrade" : "validate";
+  await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action });
   res.json({ success: true, data: presentSubmission(submissions[index]), groupPropagated });
 });
 
@@ -1072,7 +1086,7 @@ app.post("/api/submissions/:id/unlock-resubmit", requireManager, async (req, res
     if (s.id !== target.id && !(sameGroup && s.isValidated)) continue;
     submissions[i] = { ...s, resubmitUnlockedBy: req.user.name || "Pengajar", resubmitUnlockedAt: unlockedAt };
   }
-  await repo.saveSubmissionChanges(submissionsBefore, submissions);
+  await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action: "unlock_resubmit" });
   res.json({ success: true, data: presentSubmission(submissions.find((s) => s.id === target.id)) });
 });
 
@@ -1100,7 +1114,7 @@ app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
     lateOverrideNote: note ? String(note).trim() : "Ditandai tepat waktu oleh pengajar.",
   };
 
-  await repo.saveSubmissionChanges(submissionsBefore, submissions);
+  await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action: "on_time" });
   res.json({ success: true, data: presentSubmission(submissions[index]) });
 });
 

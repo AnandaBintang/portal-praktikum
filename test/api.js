@@ -2778,6 +2778,85 @@ test("akun staf: hanya admin; buat, reset, ubah scope, dan nonaktifkan berlaku l
   }
 });
 
+test("log audit nilai: tiap aksi satu entri per submission dengan pelaku dari sesi, nilai lama/baru, hanya admin, tidak bisa diubah", async () => {
+  await seedClasses();
+  await sql("DELETE FROM grade_audit_log");
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000011', 'Anggota', 'IF-50-REG-04')");
+  await sql("UPDATE submissions SET group_id='g1', is_late=1, days_late=2, penalty_points=10, draft_score=70, raw_score=80, file_path='/uploads/submissions/x.pdf' WHERE id='sub-if'");
+  await sql("INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi, status, group_id, file_path) VALUES ('sub-g', 'asg-if', '9900000011', 'Anggota', 'IF-50-REG-04', 'informatika', 'PENDING_REVIEW', 'g1', '/uploads/submissions/x.pdf')");
+  const server = await startServer(testDbEnv);
+  try {
+    const asprak = await loginReady(server, "asprak.if");
+    const admin = await loginReady(server, "admin");
+    const ok = async (method, url, body) => {
+      const res = await asprak.request(method, url, body);
+      assert.equal(res.status, 200, `${url}: ${res.text}`);
+    };
+    const log = async (query = "") => (await admin.request("GET", `/api/audit${query}`)).body.data.entries.reverse();
+
+    await ok("PUT", "/api/submissions/sub-if/grade", { finalScore: 80, feedback: "a" });
+    let entries = await log();
+    assert.deepEqual(entries.map((e) => [e.action, e.targetId, e.studentNim]).sort(), [
+      ["validate", "sub-g", "9900000011"],
+      ["validate", "sub-if", "9900000001"],
+    ], "propagasi kelompok tercatat per anggota");
+    const first = entries.find((e) => e.targetId === "sub-if");
+    assert.equal(first.actor, "asprak.if");
+    assert.deepEqual([first.before.finalScore, first.before.isValidated, first.after.finalScore, first.after.isValidated], [null, false, 80, true]);
+
+    await ok("PUT", "/api/submissions/sub-if/grade", { finalScore: 85, feedback: "a" });
+    await ok("POST", "/api/submissions/sub-if/on-time", {});
+    await ok("POST", "/api/submissions/sub-if/unlock-resubmit");
+    await ok("POST", "/api/quiz-bonus", quiz("asg-if", "IF-50-REG-04", "9900000001"));
+    const mine = await log("?submissionId=sub-if");
+    assert.deepEqual(mine.map((e) => e.action), ["validate", "regrade", "on_time", "unlock_resubmit", "quiz_bonus"]);
+    assert.deepEqual([mine[1].before.finalScore, mine[1].after.finalScore], [80, 85]);
+    assert.deepEqual([mine[2].before.penaltyPoints, mine[2].after.penaltyPoints], [10, 0]);
+    assert.equal(mine[3].after.unlocked, true);
+    assert.equal(mine[4].after.finalScore, 90);
+    assert.equal((await log("?nim=9900000011")).length, 3, "validasi, regrade, dan buka kunci anggota");
+
+    // Nilai yang diisi pengajar pada laporan berbonus adalah nilai akhir: tersimpan apa adanya, simpan ulang tidak menumpuk bonus.
+    for (let i = 0; i < 2; i++) await ok("PUT", "/api/submissions/sub-if/grade", { finalScore: 70, feedback: "a" });
+    const scores = await sql("SELECT id, final_score FROM submissions WHERE group_id='g1' ORDER BY id");
+    assert.deepEqual(scores.map((s) => [s.id, Number(s.final_score)]), [["sub-g", 65], ["sub-if", 70]], "anggota tanpa bonus mendapat nilai dasar");
+
+    assert.equal((await asprak.request("GET", "/api/audit")).status, 403);
+    assert.equal((await client(server).request("GET", "/api/audit")).status, 401);
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      for (const url of ["/api/audit", `/api/audit/${first.id}`]) {
+        assert.equal((await admin.request(method, url, {})).status, 404, `${method} ${url}`);
+      }
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test("log audit nilai onsite mencatat penilai serta skor lama dan baru", async () => {
+  await seedOnsite();
+  await sql("DELETE FROM grade_audit_log");
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const review = async (codeScore, validate) => {
+      const res = await admin.request("PUT", "/api/onsite/on-bd/attempts/att-bd/review", { validate, answers: [{ id: "ans-bd", codeScore, explanationScore: 60 }] });
+      assert.equal(res.status, 200, res.text);
+    };
+    await review(70, true);
+    await review(90, true);
+    const entries = (await admin.request("GET", "/api/audit?nim=9900000002")).body.data.entries.reverse();
+    assert.deepEqual(entries.map((e) => [e.action, e.targetType, e.targetId, e.actor]), [
+      ["onsite_review", "onsite", "att-bd", "admin"],
+      ["onsite_review", "onsite", "att-bd", "admin"],
+    ]);
+    assert.deepEqual([entries[1].before.answers[0].codeScore, entries[1].after.answers[0].codeScore], [70, 90]);
+    assert.ok(entries[1].after.finalScore > entries[1].before.finalScore);
+  } finally {
+    await server.stop();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

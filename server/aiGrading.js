@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gradeReport } from "./aiService.js";
 import { getPool } from "./db.js";
+import { SYSTEM } from "./gradeAudit.js";
 import { clampGrade, findQuizReward, withQuizBonusApplied } from "./gradingLogic.js";
 import { loadAssignments, loadQuizBonus, loadSubmissionsWhere } from "./mysqlRead.js";
 import * as repo from "./repo.js";
@@ -88,7 +89,8 @@ async function gradeSubmission(submissionId) {
     current,
     current.map((s) =>
       s.isValidated ? { ...s, aiStatus: outcome.status, aiError: outcome.error || null } : applyOutcome(s, outcome, quizRecords)
-    )
+    ),
+    { ...SYSTEM, action: "quiz_bonus" } // penilaian otomatis hanya mengubah nilai resmi lewat bonus quiz
   );
 }
 
