@@ -72,7 +72,7 @@ export const notifyGraded = (before, after) =>
       const old = prior.get(s.id);
       if (!s.isValidated || (old?.isValidated && old.finalScore === s.finalScore)) continue;
       await enqueue({
-        key: `graded:${s.id}:${Date.parse(s.submittedAt) || 0}:${s.finalScore}`,
+        key: `graded:${s.id}:${Date.parse(s.gradedAt) || 0}:${s.finalScore}`,
         event: "graded",
         ...(await studentRecipient(s.studentNim)),
         subject: "Nilai laporan praktikum sudah divalidasi",
@@ -81,16 +81,17 @@ export const notifyGraded = (before, after) =>
     }
   });
 
-export const notifyOnsiteGraded = (assessment, attempt) =>
-  safely(async () =>
-    enqueue({
-      key: `onsite:${attempt.id}:${attempt.finalScore}`,
+export const notifyOnsiteGraded = (assessment, previous, attempt) =>
+  safely(async () => {
+    if (previous.status === "VALIDATED" && previous.finalScore === attempt.finalScore) return;
+    await enqueue({
+      key: `onsite:${attempt.id}:${Date.parse(attempt.validatedAt) || 0}:${attempt.finalScore}`,
       event: "graded",
       ...(await studentRecipient(attempt.studentNim)),
       subject: `Nilai ${assessment.title} sudah divalidasi`,
       body: `Halo ${attempt.studentName}, nilai asesmen "${assessment.title}" sudah divalidasi. Lihat di halaman Cek Tugas.`,
-    })
-  );
+    });
+  });
 
 /** Laporan yang sudah dinilai dikumpulkan ulang: beri tahu asprak/dosen kelas itu. */
 export const notifyResubmitted = (graded, assignmentTitle, submittedAt) =>
@@ -139,6 +140,7 @@ async function enqueueDeadlineReminders() {
   }
 }
 
+/** Kirim satu kelompok; mengembalikan jumlah yang diproses. */
 async function deliverPending() {
   const pool = getPool();
   const [rows] = await pool.query(
@@ -166,6 +168,11 @@ async function deliverPending() {
       );
     }
   }
+  return rows.length;
+}
+
+async function drain() {
+  while ((await deliverPending()) > 0); // yang gagal dijadwalkan ke depan, jadi putaran ini selesai
 }
 
 // ponytail: satu pengirim per proses (at-least-once); banyak instance butuh klaim baris.
@@ -173,7 +180,7 @@ let delivering = false;
 function wake() {
   if (delivering) return;
   delivering = true;
-  deliverPending()
+  drain()
     .catch((err) => console.error("Antrean notifikasi:", err.message))
     .finally(() => (delivering = false));
 }

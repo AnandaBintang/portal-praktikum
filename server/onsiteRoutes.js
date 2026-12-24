@@ -1025,7 +1025,7 @@ router.put(
     });
 
     const updated = await store.getAttemptById(attempt.id);
-    if (validate) await notifyOnsiteGraded(assessment, updated);
+    if (validate) await notifyOnsiteGraded(assessment, attempt, updated);
     res.json({
       success: true,
       data: await reviewDetail(assessment, updated),

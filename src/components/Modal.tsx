@@ -22,6 +22,7 @@ export const Modal: React.FC<{ onClose: () => void; label: string; className: st
       ref={ref}
       aria-label={label}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return; // "cancel" dari pemilih berkas ikut menggelembung
         e.preventDefault();
         onClose();
       }}

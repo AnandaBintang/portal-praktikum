@@ -21,6 +21,7 @@ import { listAudit } from "./server/gradeAudit.js";
 import { createArchive } from "./server/backup.js";
 import { adminDbConfig } from "./server/migrate.js";
 import { listSimilarity } from "./server/similarity.js";
+import { exclusive } from "./server/submissionLock.js";
 import { getContact, loadContacts, notifyResubmitted, parseEmail, setContact, startNotifier } from "./server/notifications.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
@@ -197,7 +198,7 @@ app.put("/api/settings", requireManager, async (req, res) => {
   if (next.problem) return res.status(400).json({ success: false, message: next.problem });
   const orphaned = await saveSettings(next);
   if (orphaned.length) {
-    return res.status(409).json({ success: false, message: `Kelas ${orphaned.join(", ")} masih memiliki mahasiswa dan tidak dapat dihapus.` });
+    return res.status(409).json({ success: false, message: `Kelas ${orphaned.join(", ")} masih dipakai mahasiswa, tugas, asesmen, atau akun staf, sehingga tidak dapat dihapus.` });
   }
   res.json({ success: true, data: getSettings() });
 });
@@ -270,7 +271,7 @@ app.get("/api/quiz-bonus", requireManager, async (req, res) => {
   res.json({ success: true, data: records });
 });
 
-app.post("/api/quiz-bonus", requireManager, async (req, res) => {
+app.post("/api/quiz-bonus", requireManager, exclusive(async (req, res) => {
   const { assignmentId, studentClass, entries } = req.body || {};
   if (!isClassAuthorized(req.user, studentClass)) return forbidScope(res, "mengisi Quiz Bonus kelas ini");
 
@@ -328,7 +329,7 @@ app.post("/api/quiz-bonus", requireManager, async (req, res) => {
     applied: { entries: normalizedEntries },
     skipped,
   });
-});
+}));
 
 // ── ASSIGNMENTS CRUD ──
 // Daftar tugas publik (dipakai form mahasiswa). Angka pengumpulan/penilaian/mahasiswa
@@ -808,7 +809,7 @@ app.post("/api/submissions/:id/file", async (req, res) => {
 });
 
 // Student Submission Endpoint (Public)
-app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissionContent, async (req, res, next) => {
+app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissionContent, exclusive(async (req, res, next) => {
   // Berkas hanya dipertahankan untuk pengumpulan yang berhasil; jalur penolakan mana pun membuangnya.
   res.on("finish", () => {
     if (req.file && res.statusCode >= 400) fs.unlink(req.file.path, () => {});
@@ -1023,7 +1024,7 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
   } catch (err) {
     next(err);
   }
-});
+}));
 
 // Coba ulang penilaian otomatis (hanya untuk draf; nilai tervalidasi tidak disentuh).
 app.post("/api/submissions/:id/ai-retry", requireManager, async (req, res) => {
@@ -1045,7 +1046,7 @@ app.post("/api/submissions/:id/ai-retry", requireManager, async (req, res) => {
 });
 
 // Asprak Override / Regrade & Validation Endpoint
-app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
+app.put("/api/submissions/:id/grade", requireManager, exclusive(async (req, res) => {
   const { finalScore, feedback, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
   const found = await loadSubmissionsWhere({ id: req.params.id });
   if (found.length === 0) {
@@ -1133,13 +1134,13 @@ app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
   const action = submissionsBefore.find((s) => s.id === req.params.id).isValidated ? "regrade" : "validate";
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action });
   res.json({ success: true, data: presentSubmission(submissions[index]), groupPropagated });
-});
+}));
 
 /** Pengumpulan VALIDATED yang belum dibuka kuncinya oleh pengelola. */
 const isResubmitLocked = (sub) => Boolean(sub?.isValidated && !sub.resubmitUnlockedAt);
 
 // Buka kunci pengumpulan ulang untuk submission VALIDATED (dan anggota kelompoknya yang VALIDATED).
-app.post("/api/submissions/:id/unlock-resubmit", requireManager, async (req, res) => {
+app.post("/api/submissions/:id/unlock-resubmit", requireManager, exclusive(async (req, res) => {
   const [target] = await loadSubmissionsWhere({ id: req.params.id });
   if (!target) return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
   if (!isClassAuthorized(req.user, target.studentClass)) return forbidScope(res, "membuka kunci pengumpulan ini");
@@ -1159,14 +1160,14 @@ app.post("/api/submissions/:id/unlock-resubmit", requireManager, async (req, res
   }
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action: "unlock_resubmit" });
   res.json({ success: true, data: presentSubmission(submissions.find((s) => s.id === target.id)) });
-});
+}));
 
 /**
  * Hapus status terlambat secara manual oleh pengajar.
  * Dipakai ketika mahasiswa terlanjur dianggap terlambat padahal pengajar
  * mengizinkan pengumpulan ulang tanpa potongan waktu.
  */
-app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
+app.post("/api/submissions/:id/on-time", requireManager, exclusive(async (req, res) => {
   const { note } = req.body || {};
   const submissions = await loadSubmissionsWhere({ id: req.params.id });
   const submissionsBefore = [...submissions];
@@ -1187,7 +1188,7 @@ app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
 
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action: "on_time" });
   res.json({ success: true, data: presentSubmission(submissions[index]) });
-});
+}));
 
 // ── REKAP CSV EXPORT ──
 const sendCsv = (res, filename, lines) => {
@@ -1368,6 +1369,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
     warnIfPdfExtractionUnavailable();
     startNotifier();
-    startGradingWorker().catch((err) => console.warn("Antrean penilaian tidak berjalan:", err.message));
+    startGradingWorker();
   });
 }

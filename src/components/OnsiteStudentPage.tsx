@@ -424,7 +424,8 @@ export default function OnsiteStudentPage() {
         throw new Error(payload.message || "Gagal menyimpan jawaban.");
       }
       const wasUnsaved = unsavedRef.current.has(questionId);
-      markUnsaved(false);
+      // Ketikan yang lebih baru mungkin belum sampai ke server; jangan hapus tandanya.
+      if (answersRef.current[questionId] === current) markUnsaved(false);
       setSavedAt(payload.data?.savedAt || new Date().toISOString());
       setSaveState("saved");
       // Simpan yang sempat gagal berarti koneksi baru pulih: ambil juga jam dan batas waktu terbaru.

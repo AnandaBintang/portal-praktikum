@@ -11,6 +11,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Runner CI tidak punya sandbox bwrap; kode yang dijalankan hanya kode uji repo ini.
+      ONSITE_RUNNER_MODE: local
     services:
       mysql:
         image: mysql:8.4

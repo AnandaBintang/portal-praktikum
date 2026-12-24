@@ -2,7 +2,10 @@
  * Kemiripan antar laporan satu tugas: Jaccard atas sidik 5 kata. Teks soal dan frasa yang dipakai
  * mayoritas laporan (template) tidak dihitung. Hasilnya sinyal untuk ditinjau, bukan bukti.
  */
+import path from "node:path";
 import { getPool } from "./db.js";
+import { extractTextFromPdf } from "./pdfExtractor.js";
+import { storedFileName } from "./uploads.js";
 
 const SHINGLE = 5;
 const MIN_SHINGLES = 20;
@@ -49,6 +52,21 @@ export async function saveFingerprint(filePath, assignmentId, text) {
      ON DUPLICATE KEY UPDATE hashes = VALUES(hashes), compared = 0`,
     [filePath, assignmentId, Buffer.from(hashes.buffer)]
   );
+}
+
+/** Sidik untuk laporan PDF yang sudah ada sebelum fitur ini (atau yang sidiknya gagal tersimpan). */
+export async function backfillFingerprints(submissionsDir) {
+  const [rows] = await getPool().query(
+    `SELECT DISTINCT s.file_path, s.assignment_id FROM submissions s
+     LEFT JOIN report_fingerprints f ON f.file_path = s.file_path
+     WHERE f.file_path IS NULL AND s.file_name LIKE \x27%.pdf\x27`
+  );
+  for (const row of rows) {
+    const name = storedFileName(row.file_path);
+    // Tak terbaca: simpan sidik kosong agar tidak dicoba terus.
+    const text = name ? await extractTextFromPdf(path.join(submissionsDir, name)).catch(() => null) : "";
+    if (text !== null) await saveFingerprint(row.file_path, row.assignment_id, text);
+  }
 }
 
 /** Hitung ulang pasangan untuk tugas yang punya sidik baru. */

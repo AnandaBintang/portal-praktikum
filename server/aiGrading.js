@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { gradeReport } from "./aiService.js";
 import { getPool } from "./db.js";
 import { SYSTEM } from "./gradeAudit.js";
-import { refreshSimilarity, saveFingerprint } from "./similarity.js";
+import { backfillFingerprints, refreshSimilarity, saveFingerprint } from "./similarity.js";
+import { withSubmissionLock } from "./submissionLock.js";
 import { clampGrade, findQuizReward, withQuizBonusApplied } from "./gradingLogic.js";
 import { loadAssignments, loadQuizBonus, loadSubmissionsWhere } from "./mysqlRead.js";
 import * as repo from "./repo.js";
@@ -85,6 +86,11 @@ async function gradeSubmission(submissionId) {
   if (outcome.text) await saveFingerprint(first.filePath, first.assignmentId, outcome.text);
   if (outcome.status === "FAILED" && (await scheduleRetry(first.filePath, outcome.error))) return;
 
+  await withSubmissionLock(() => storeOutcome(submissionId, first, outcome));
+}
+
+/** Tulis hasil ke baris yang masih memakai berkas yang dinilai, dibaca ulang di dalam kunci. */
+async function storeOutcome(submissionId, first, outcome) {
   const current = (await loadSharingFile(submissionId)).filter((s) => s.filePath === first.filePath);
   const quizRecords = await loadQuizBonus({ assignmentId: first.assignmentId });
   await repo.saveSubmissionChanges(
@@ -110,10 +116,14 @@ async function claimNext() {
 
 // ponytail: satu worker, satu pekerjaan sekaligus, untuk satu proses server; banyak instance butuh klaim berbasis lock.
 let draining = false;
+let backfilled = false;
 function wake() {
   if (draining) return;
   draining = true;
   (async () => {
+    // Hanya worker ini yang menandai GRADING: baris yang masih GRADING saat antrean diam berarti terputus
+    // (restart atau database sempat putus), jadi dikembalikan.
+    await getPool().query("UPDATE submissions SET ai_status = 'QUEUED' WHERE ai_status = 'GRADING'");
     for (let job = await claimNext(); job; job = await claimNext()) {
       try {
         await gradeSubmission(job.id);
@@ -124,6 +134,10 @@ function wake() {
           await getPool().query("UPDATE submissions SET ai_status = 'FAILED', ai_error = ? WHERE file_path = ? AND ai_status = 'GRADING'", [reason, job.file_path]);
         }
       }
+    }
+    if (!backfilled) {
+      await backfillFingerprints(SUBMISSIONS_DIR);
+      backfilled = true;
     }
     await refreshSimilarity(); // setelah antrean kosong
   })()
@@ -137,8 +151,8 @@ export async function enqueueGrading(ids) {
   wake();
 }
 
-/** Lanjutkan pekerjaan yang terputus saat server mati, lalu layani antrean. */
-export async function startGradingWorker() {
-  await getPool().query("UPDATE submissions SET ai_status = 'QUEUED' WHERE ai_status = 'GRADING'");
+/** Layani antrean, termasuk pekerjaan yang terputus saat server mati. */
+export function startGradingWorker() {
   setInterval(wake, POLL_MS).unref();
+  wake();
 }

@@ -565,15 +565,12 @@ export default function App() {
     navigate(targetProdi, "asprak");
   };
 
-  // Enforce prodi alignment when active in Asprak Dashboard
+  // Dashboard selalu berada pada prodi yang boleh diakses; tab pada URL dipertahankan.
   useEffect(() => {
-    if (activePortal === "asprak" && asprakUser && asprakUser.prodi && asprakUser.prodi.length === 1) {
-      const allowedProdi = asprakUser.prodi[0] as ProdiType;
-      if (currentProdi !== allowedProdi) {
-        navigate(allowedProdi, "asprak", true);
-      }
-    }
-  }, [activePortal, asprakUser, currentProdi]);
+    if (activePortal !== "asprak" || !asprakUser) return;
+    const target = resolveDashboardProdi(asprakUser, currentProdi);
+    if (target !== currentProdi) setLocation(`/${target}?${search}`, { replace: true });
+  }, [activePortal, asprakUser, currentProdi, search]);
 
   if (path.startsWith("/onsite")) {
     return (
@@ -685,7 +682,7 @@ export default function App() {
                 Silakan pilih program studi Anda untuk menuju formulir pengumpulan dan spesifikasi tugas pekanan.
               </p>
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono">
-                <span>Semester Ganjil 2026/2027</span>
+                <span>Semester {activeSemester}</span>
                 <span className="text-[#8a0b26] font-medium">Pilih Program Studi</span>
               </div>
             </div>

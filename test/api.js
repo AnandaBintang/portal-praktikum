@@ -2658,6 +2658,21 @@ test("kegagalan AI transien diulang otomatis dengan backoff, lalu gagal setelah 
   }
 });
 
+test("pekerjaan yang tertinggal di status GRADING diambil lagi tanpa restart", async () => {
+  const ai = await startFakeAi();
+  await seedUpload();
+  const server = await startServer({ ...ai.env, AI_RETRY_DELAYS_MS: "" });
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["DONE"]);
+    await sql("UPDATE submissions SET ai_status=\x27GRADING\x27, draft_score=NULL");
+    assert.equal(Number((await gradedSub(["DONE"])).draft_score), 88);
+  } finally {
+    await server.stop();
+    await ai.close();
+  }
+});
+
 test("penilaian yang belum selesai dilanjutkan setelah server restart", async () => {
   const ai = await startFakeAi({ delayMs: 3000 });
   await seedUpload();
@@ -2880,6 +2895,16 @@ test("pengaturan: kelas dan nama prodi baru langsung dipakai; kelas berpenghuni 
     const rejected = await admin.request("PUT", "/api/settings", removal);
     assert.equal(rejected.status, 409, rejected.text);
     assert.match(rejected.body.message, /IF-50-REG-04/);
+
+    // Kelas tanpa mahasiswa tetapi masih menjadi target tugas juga tidak boleh hilang.
+    const withUnused = structuredClone(changed);
+    withUnused.prodi.informatika.classes.push("IF-52-REG-01");
+    assert.equal((await admin.request("PUT", "/api/settings", withUnused)).status, 200);
+    await sql("UPDATE assignments SET target_classes=\x27[\"IF-50-REG-04\",\"IF-52-REG-01\"]\x27 WHERE id=\x27asg-if\x27");
+    const referenced = await admin.request("PUT", "/api/settings", changed);
+    assert.equal(referenced.status, 409, referenced.text);
+    assert.match(referenced.body.message, /IF-52-REG-01/);
+    await sql("UPDATE assignments SET target_classes=\x27[\"IF-50-REG-04\"]\x27 WHERE id=\x27asg-if\x27");
 
     assert.equal((await admin.request("PUT", "/api/settings", changed)).status, 200);
     assert.equal((await client(server).request("GET", "/api/settings")).body.data.prodi.informatika.name, "S1 Teknik Informatika");
