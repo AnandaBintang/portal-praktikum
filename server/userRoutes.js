@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import express from "express";
 import { asyncHandler as wrap } from "./http.js";
+import { parseEmail } from "./notifications.js";
 import { MANAGER_ROLES, requireManager } from "./sessions.js";
 import { PRODI_IDS, prodiForClass } from "./settings.js";
 import { createUser, listUsers, setTemporaryPassword, updateUser } from "./userStore.js";
@@ -28,7 +29,9 @@ function accountFrom(body) {
   if (assignedClasses.length === 0 || !assignedClasses.every((c) => c === "*" || prodiForClass(c))) {
     return { problem: "Pilih kelas yang valid." };
   }
-  return { name, role, prodi, assignedClasses };
+  const email = parseEmail(body?.email);
+  if (email === undefined) return { problem: "Alamat email tidak valid." };
+  return { name, role, prodi, assignedClasses, email };
 }
 
 router.get("/", wrap(async (_req, res) => res.json({ success: true, data: await listUsers() })));

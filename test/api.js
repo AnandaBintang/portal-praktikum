@@ -2900,6 +2900,65 @@ test("pengaturan: kelas dan nama prodi baru langsung dipakai; kelas berpenghuni 
   }
 });
 
+test("notifikasi: nilai, pengumpulan ulang, dan deadline ke penerima benar; sekali saja; bisa ditolak; kanal gagal tidak menggagalkan aksi", async () => {
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await sql("INSERT INTO students (nim, name, class, email) VALUES ('9900000012', 'Belum Kumpul', 'IF-50-REG-04', 'belum@kampus.test'), ('9900000013', 'Menolak', 'IF-50-REG-04', 'tolak@kampus.test')");
+  await sql("UPDATE students SET notify_enabled=0 WHERE nim='9900000013'");
+  const inbox = [];
+  const hook = { status: 200 };
+  const webhook = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      if (hook.status === 200) inbox.push(JSON.parse(raw));
+      res.writeHead(hook.status).end();
+    });
+  });
+  await new Promise((r) => webhook.listen(0, "127.0.0.1", r));
+  const ai = await startFakeAi();
+  const server = await startServer({ ...ai.env, NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${webhook.address().port}`, NOTIFY_POLL_MS: "100", NOTIFY_RETRY_MS: "50" });
+  const settle = () => new Promise((r) => setTimeout(r, 700));
+  const sent = (event) => inbox.filter((n) => n.event === event).map((n) => n.to).sort();
+  try {
+    const asprak = await loginReady(server, "asprak.if");
+    await sql("UPDATE users SET email='asprak@kampus.test' WHERE username='asprak.if'");
+    await sql("UPDATE users SET email='bd@kampus.test' WHERE username='asprak.bd'");
+    const anon = client(server);
+    assert.equal((await anon.request("POST", "/api/student/contact", { nim: "9900000001", pin: "000000", email: "x@y.test" })).status, 401);
+    assert.equal((await anon.request("POST", "/api/student/contact", { nim: "9900000001", pin: "123456", email: "bukan-email" })).status, 400);
+    assert.equal((await anon.request("POST", "/api/student/contact", { nim: "9900000001", pin: "123456", email: "mhs@kampus.test" })).status, 200);
+
+    await sql("UPDATE assignments SET deadline=DATE_ADD(UTC_TIMESTAMP(), INTERVAL 2 HOUR) WHERE id='asg-if'");
+    await settle();
+    assert.deepEqual(sent("deadline"), ["belum@kampus.test", "mhs@kampus.test"], "penolak tidak dikirimi; tiap orang sekali");
+
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    const { id } = await gradedSub(["DONE"]);
+    for (let i = 0; i < 2; i++) assert.equal((await asprak.request("PUT", `/api/submissions/${id}/grade`, { finalScore: 80, feedback: "a" })).status, 200);
+    await settle();
+    assert.deepEqual(sent("graded"), ["mhs@kampus.test"]);
+
+    assert.equal((await asprak.request("POST", `/api/submissions/${id}/unlock-resubmit`)).status, 200);
+    assert.equal((await sendReport(server, "laporan revisi")).status, 200);
+    await settle();
+    assert.deepEqual(sent("resubmitted"), ["asprak@kampus.test"]);
+
+    hook.status = 500;
+    assert.equal((await asprak.request("PUT", `/api/submissions/${id}/grade`, { finalScore: 90, feedback: "b" })).status, 200, "kanal gagal tidak menggagalkan penilaian");
+    await settle();
+    const [failed] = await sql("SELECT status, attempts, error FROM notifications ORDER BY id DESC LIMIT 1");
+    assert.deepEqual([failed.status, failed.attempts], ["FAILED", 3]);
+    assert.match(failed.error, /500/);
+  } finally {
+    await server.stop();
+    await ai.close();
+    webhook.closeAllConnections();
+    webhook.close();
+    await sql("UPDATE users SET email=NULL");
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

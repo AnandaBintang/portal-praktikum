@@ -17,6 +17,7 @@ import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
 import { ensureSettings, getSettings, parseSettings, prodiClasses, saveSettings } from "./server/settings.js";
 import { listAudit } from "./server/gradeAudit.js";
+import { getContact, loadContacts, notifyResubmitted, parseEmail, setContact, startNotifier } from "./server/notifications.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import {
@@ -557,7 +558,7 @@ app.post("/api/check", async (req, res) => {
   if (!result.found) {
     return res.status(404).json({ success: false, message: "NIM tidak terdaftar pada praktikum ini." });
   }
-  res.json({ success: true, data: result });
+  res.json({ success: true, data: { ...result, contact: await getContact(nim) } });
 });
 
 // ── STUDENTS CRUD ──
@@ -577,7 +578,8 @@ app.get("/api/students", requireManager, async (req, res) => {
   let students = filterByAuthorizedClass(req.user, await loadStudents(), (s) => s.class);
   if (req.query.class) students = students.filter((s) => s.class === req.query.class);
   const withPin = await nimsWithPin();
-  res.json({ success: true, data: students.map((s) => ({ ...s, hasPin: withPin.has(s.nim) })) });
+  const contacts = await loadContacts();
+  res.json({ success: true, data: students.map((s) => ({ ...s, ...contacts.get(s.nim), hasPin: withPin.has(s.nim) })) });
 });
 
 /** Mengembalikan pesan galat untuk data mahasiswa yang tak valid, atau null. */
@@ -621,8 +623,14 @@ app.put("/api/students/:nim", requireManager, async (req, res) => {
   }
   const problem = studentDataProblem(next);
   if (problem) return res.status(400).json({ success: false, message: problem });
+  const { email, notifyEnabled } = req.body;
+  const contact = { email: email === undefined ? undefined : parseEmail(email), notifyEnabled };
+  if (email !== undefined && contact.email === undefined) {
+    return res.status(400).json({ success: false, message: "Alamat email tidak valid." });
+  }
 
   await repo.updateStudent(next.nim, next);
+  await setContact(next.nim, contact);
   res.json({ success: true, data: next });
 });
 
@@ -716,6 +724,17 @@ app.post("/api/student/lookup", async (req, res) => {
     }
   }
   res.json({ success: true, data: { student, submission } });
+});
+
+// Mahasiswa mengatur sendiri alamat dan pilihan notifikasinya.
+app.post("/api/student/contact", async (req, res) => {
+  const { nim, pin, email, notifyEnabled } = req.body || {};
+  const student = await authenticateStudent(req, res, nim, pin);
+  if (!student) return;
+  const parsed = parseEmail(email);
+  if (parsed === undefined) return res.status(400).json({ success: false, message: "Alamat email tidak valid." });
+  await setContact(student.nim, { email: parsed, notifyEnabled: notifyEnabled !== false });
+  res.json({ success: true, data: await getContact(student.nim) });
 });
 
 app.post("/api/student/change-pin", async (req, res) => {
@@ -938,6 +957,8 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
       actor: { username: `mahasiswa:${student.nim}`, name: student.name },
       action: "resubmit",
     });
+    const graded = submissionsBefore.filter((s) => s.isValidated);
+    if (graded.length) await notifyResubmitted(graded, asg.title, submittedAt);
     // Draf (dan bonus quiz yang menunggu draf) diisi di latar belakang; baris sudah berstatus QUEUED.
     await enqueueGrading(touchedIds).catch((err) => console.error(`[${req.id}] Antrean penilaian:`, err.message));
 
@@ -1317,6 +1338,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
     warnIfPdfExtractionUnavailable();
+    startNotifier();
     startGradingWorker().catch((err) => console.warn("Antrean penilaian tidak berjalan:", err.message));
   });
 }

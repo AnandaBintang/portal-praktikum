@@ -3,5 +3,7 @@ export interface Student {
   name: string;
   class: string;
   /** Hanya diisi untuk pengelola (GET /api/students); tidak pernah memuat PIN atau hash-nya. */
+  email?: string;
+  notifyEnabled?: boolean;
   hasPin?: boolean;
 }

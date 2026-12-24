@@ -71,7 +71,7 @@ export async function lockLegacyPasswords() {
   return locked;
 }
 
-const account = (row) => ({ ...userFromRow(row), active: Boolean(row.is_active) });
+const account = (row) => ({ ...userFromRow(row), email: row.email ?? "", active: Boolean(row.is_active) });
 
 export async function listUsers() {
   const [rows] = await getPool().query("SELECT * FROM users ORDER BY username");
@@ -79,12 +79,12 @@ export async function listUsers() {
 }
 
 /** null bila username sudah dipakai. */
-export async function createUser({ username, password, name, role, prodi, assignedClasses }) {
+export async function createUser({ username, password, name, role, prodi, assignedClasses, email }) {
   const id = `user-${randomBytes(8).toString("hex")}`;
   try {
     await getPool().execute(
-      "INSERT INTO users (id, username, password, name, role, prodi, assigned_classes, must_change_password) VALUES (?,?,?,?,?,?,?,1)",
-      [id, username, await hashPassword(password), name, role, JSON.stringify(prodi), JSON.stringify(assignedClasses)]
+      "INSERT INTO users (id, username, password, name, role, prodi, assigned_classes, must_change_password, email) VALUES (?,?,?,?,?,?,?,1,?)",
+      [id, username, await hashPassword(password), name, role, JSON.stringify(prodi), JSON.stringify(assignedClasses), email]
     );
   } catch (err) {
     if (err?.code === "ER_DUP_ENTRY") return null;
@@ -94,14 +94,15 @@ export async function createUser({ username, password, name, role, prodi, assign
 }
 
 /** null bila akun tidak ada. Menonaktifkan sekaligus mengakhiri sesinya. */
-export async function updateUser(id, { name, role, prodi, assignedClasses, active }) {
+export async function updateUser(id, { name, role, prodi, assignedClasses, active, email }) {
   const pool = getPool();
-  const [result] = await pool.execute("UPDATE users SET name=?, role=?, prodi=?, assigned_classes=?, is_active=? WHERE id=?", [
+  const [result] = await pool.execute("UPDATE users SET name=?, role=?, prodi=?, assigned_classes=?, is_active=?, email=? WHERE id=?", [
     name,
     role,
     JSON.stringify(prodi),
     JSON.stringify(assignedClasses),
     active ? 1 : 0,
+    email,
     id,
   ]);
   if (result.affectedRows === 0) return null;

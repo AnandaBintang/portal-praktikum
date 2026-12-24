@@ -3,6 +3,7 @@ import { asyncHandler as wrap } from "./http.js";
 import { loadStudents } from "./mysqlRead.js";
 import { requireManager } from "./sessions.js";
 import { authenticateStudent } from "./studentPins.js";
+import { notifyOnsiteGraded } from "./notifications.js";
 import { createLoginThrottle } from "./loginThrottle.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
@@ -1024,6 +1025,7 @@ router.put(
     });
 
     const updated = await store.getAttemptById(attempt.id);
+    if (validate) await notifyOnsiteGraded(assessment, updated);
     res.json({
       success: true,
       data: await reviewDetail(assessment, updated),

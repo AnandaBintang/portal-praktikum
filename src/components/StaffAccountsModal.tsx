@@ -11,11 +11,12 @@ interface Account {
   role: string;
   prodi: string[] | null;
   assignedClasses: string[];
+  email: string;
   active: boolean;
   mustChangePassword: boolean;
 }
 
-const EMPTY: Account = { id: "", username: "", name: "", role: "asprak", prodi: [], assignedClasses: [], active: true, mustChangePassword: true };
+const EMPTY: Account = { id: "", username: "", name: "", role: "asprak", prodi: [], assignedClasses: [], email: "", active: true, mustChangePassword: true };
 const PRODI = Object.values(PRODI_CONFIGS);
 const FIELD = "mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-normal";
 const BUTTON = "px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50";
@@ -137,6 +138,10 @@ export const StaffAccountsModal: React.FC<{ currentUsername: string; onClose: ()
               </select>
             </label>
           </div>
+          <label className="block text-xs font-semibold">
+            Email notifikasi (opsional)
+            <input type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} className={FIELD} />
+          </label>
           <fieldset className="text-xs">
             <legend className="font-semibold">Prodi</legend>
             {PRODI.map((p) => (

@@ -5,6 +5,7 @@
  * ditolak 409 supaya respons selalu sesuai keadaan tersimpan.
  */
 import { auditSubmissions, SYSTEM } from "./gradeAudit.js";
+import { notifyGraded } from "./notifications.js";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { getPool } from "./db.js";
@@ -158,20 +159,22 @@ export async function saveSubmissionChanges(before, after, audit = SYSTEM) {
     for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
     await auditSubmissions(conn, audit, before, after);
   });
+  await notifyGraded(before, after);
 }
 
 /** Catatan bonus dan penyesuaian submission kelasnya: semua atau tidak sama sekali. */
-export function saveQuizBonusWithSubmissions(record, before, after, audit = SYSTEM) {
+export async function saveQuizBonusWithSubmissions(record, before, after, audit = SYSTEM) {
   const prior = new Map(before.map((s) => [s.id, s]));
   const upserts = after.filter((s) => !isDeepStrictEqual(prior.get(s.id), s));
   const keep = new Set(after.map((s) => s.id));
   const removed = before.filter((s) => !keep.has(s.id)).map((s) => s.id);
-  return inTransaction(async (conn) => {
+  await inTransaction(async (conn) => {
     await upsertQuizBonus(conn, record);
     for (const s of upserts) await upsertSubmission(conn, s);
     for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
     await auditSubmissions(conn, audit, before, after);
   });
+  await notifyGraded(before, after);
 }
 
 /** Berapa submission yang masih menunjuk berkas ini (berkas kelompok dipakai bersama). */

@@ -15,6 +15,7 @@ import {
   XCircle,
 } from "@phosphor-icons/react";
 import { PRODI_CONFIGS, ProdiType } from "../types/prodi";
+import { ContactSettings, type Contact } from "./ContactSettings";
 
 type ReportStatus = "graded" | "pending" | "open" | "late";
 type OnsiteStatus = "validated" | "pending" | "in_progress" | "not_started";
@@ -69,6 +70,7 @@ interface OnsiteCheckSummary {
 }
 
 interface CheckResult {
+  contact: Contact;
   student: { nim: string; name: string; class: string; prodi: ProdiType | null };
   summary: {
     total: number;
@@ -449,6 +451,8 @@ export function StudentCheckPage() {
                 {prodiLabel ? ` \u00b7 ${prodiLabel}` : ""}
               </p>
             </div>
+
+            <ContactSettings key={result.student.nim} nim={result.student.nim} initial={result.contact} />
 
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               <div className="rounded-2xl border border-slate-200 bg-white p-4">

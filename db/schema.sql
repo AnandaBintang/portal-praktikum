@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS students (
   class VARCHAR(32) NOT NULL,
   -- Hash scrypt PIN mahasiswa; NULL = belum dibuatkan PIN.
   pin_hash VARCHAR(255) NULL,
+  email VARCHAR(255) NULL,
+  notify_enabled TINYINT(1) NOT NULL DEFAULT 1,
   INDEX idx_students_class (class)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -103,7 +105,8 @@ CREATE TABLE IF NOT EXISTS users (
   prodi JSON NULL,
   assigned_classes JSON NULL,
   must_change_password TINYINT(1) NOT NULL DEFAULT 0,
-  is_active TINYINT(1) NOT NULL DEFAULT 1
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  email VARCHAR(255) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Sesi pengelola. id = SHA-256 (hex) dari token cookie; token asli tidak disimpan.
@@ -250,3 +253,20 @@ CREATE TABLE IF NOT EXISTS app_settings (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT IGNORE INTO app_settings (id, data) VALUES (1, '{"semester":"Ganjil 2026/2027","prodi":{"informatika":{"name":"S1 Informatika","classes":["IF-50-REG-04"]},"bisnis-digital":{"name":"S1 Bisnis Digital","classes":["05-01","05-02","05-05"]}}}');
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  dedupe_key VARCHAR(191) NOT NULL UNIQUE,
+  created_at DATETIME(3) NOT NULL,
+  event VARCHAR(32) NOT NULL,
+  recipient VARCHAR(64) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  subject VARCHAR(255) NOT NULL,
+  body TEXT NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+  attempts INT NOT NULL DEFAULT 0,
+  next_at DATETIME(3) NULL,
+  sent_at DATETIME(3) NULL,
+  error VARCHAR(500) NULL,
+  INDEX idx_notif_queue (status, next_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -38,6 +38,8 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   const [editingNim, setEditingNim] = useState("");
   const [editName, setEditName] = useState("");
   const [editClass, setEditClass] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editNotify, setEditNotify] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [msg, setMsg] = useState("");
   const [msgType, setMsgType] = useState<"success" | "error">("success");
@@ -272,6 +274,8 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
     setEditingNim(std.nim);
     setEditName(std.name);
     setEditClass(std.class);
+    setEditEmail(std.email ?? "");
+    setEditNotify(std.notifyEnabled ?? true);
     setMsg("");
   };
 
@@ -289,6 +293,8 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
         body: JSON.stringify({
           name: editName.trim(),
           studentClass: (editClass || currentClass).trim(),
+          email: editEmail.trim(),
+          notifyEnabled: editNotify,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -547,6 +553,19 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                               ))}
                             </select>
                           </div>
+                          <label className="sm:col-span-2 block text-[10px] font-mono text-slate-500">
+                            EMAIL NOTIFIKASI
+                            <input
+                              type="email"
+                              value={editEmail}
+                              onChange={(e) => setEditEmail(e.target.value)}
+                              className="mt-1 w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs outline-none focus:border-[#8a0b26]"
+                            />
+                          </label>
+                          <label className="sm:col-span-2 inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                            <input type="checkbox" checked={editNotify} onChange={(e) => setEditNotify(e.target.checked)} />
+                            Kirim notifikasi
+                          </label>
                         </div>
                       ) : (
                         <div className="flex items-center gap-3 min-w-0">
