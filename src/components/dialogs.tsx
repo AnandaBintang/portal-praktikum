@@ -1,5 +1,5 @@
 /** Dialog konfirmasi/isian dan toast dalam aplikasi (pengganti alert/confirm/prompt bawaan). */
-import React, { useEffect, useRef, useSyncExternalStore } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 interface DialogOptions {
   title: string;
@@ -60,9 +60,10 @@ export function notify(message: string) {
 
 const Dialog: React.FC<{ request: DialogRequest }> = ({ request }) => {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-    return () => ref.current?.close();
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close(); // selagi masih di dokumen, agar fokus kembali ke pemicu
   }, []);
   const settle = (value: string | null) => {
     setState({ dialog: null });
@@ -76,6 +77,9 @@ const Dialog: React.FC<{ request: DialogRequest }> = ({ request }) => {
       onCancel={(e) => {
         e.preventDefault();
         settle(null);
+      }}
+      onClose={(e) => {
+        if (!e.currentTarget.open) settle(null);
       }}
       className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 p-0 shadow-2xl backdrop:bg-slate-900/50"
     >
@@ -126,12 +130,24 @@ const Dialog: React.FC<{ request: DialogRequest }> = ({ request }) => {
 
 export const DialogHost: React.FC = () => {
   const { dialog, toasts } = useSyncExternalStore(subscribe, () => state);
+  const toastRef = useRef<HTMLDivElement>(null);
+  // Popover masuk ke top layer lagi tiap ada toast, sehingga tampil di atas modal.
+  useEffect(() => {
+    const el = toastRef.current;
+    if (!el) return;
+    if (el.matches(":popover-open")) el.hidePopover();
+    if (toasts.length) el.showPopover();
+  }, [toasts]);
   return (
     <>
       {dialog && <Dialog key={`${dialog.title}|${dialog.message}`} request={dialog} />}
-      <div role="alert" aria-live="assertive" className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 max-w-sm">
+      <div
+        ref={toastRef}
+        popover="manual"
+        className="fixed inset-auto bottom-4 right-4 m-0 border-0 bg-transparent p-0 overflow-visible [&:popover-open]:flex flex-col gap-2 max-w-sm"
+      >
         {toasts.map((t) => (
-          <div key={t.id} className="rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold px-4 py-3 shadow-lg">
+          <div key={t.id} role="alert" className="rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold px-4 py-3 shadow-lg">
             {t.message}
           </div>
         ))}

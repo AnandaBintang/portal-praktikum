@@ -1380,3 +1380,26 @@ func main() {
 }
 
 console.log("All unit tests passed successfully!");
+
+// --- Sanitizer teks soal (DOMPurify): payload XSS umum dinetralkan ---
+{
+  const { JSDOM } = await import("jsdom");
+  const { default: createDOMPurify } = await import("dompurify");
+  const { sanitizeRichHtml } = await import("../src/utils/sanitizeHtml.ts");
+  const purify = createDOMPurify(new JSDOM("").window);
+  for (const payload of [
+    '<img src=x onerror=alert(1)>',
+    '<script>alert(1)</script>',
+    '<svg><script>alert(1)</script></svg>',
+    '<a href="javascript:alert(1)">klik</a>',
+    '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+    '<p onclick="alert(1)" style="x:expression(alert(1))">p</p>',
+    '<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>',
+    '<form action=//jahat><input name=a></form>',
+  ]) {
+    const clean = sanitizeRichHtml(payload, purify);
+    assert.ok(!/alert|<script|<img|<a\b|<iframe|<svg|<form|<input|on\w+=|style=/i.test(clean), `${payload} -> ${clean}`);
+  }
+  assert.strictEqual(sanitizeRichHtml('<p class="x"><b>tebal</b> <u>ok</u></p><ul><li>a</li></ul>', purify), "<p><b>tebal</b> <u>ok</u></p><ul><li>a</li></ul>");
+  console.log("Sanitizer tests passed.");
+}

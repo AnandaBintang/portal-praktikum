@@ -391,7 +391,7 @@ export function StudentCheckPage() {
             <ArrowLeft size={16} />
             Kembali
           </a>
-          <span className="text-xs font-mono uppercase tracking-wider text-slate-400">Cek Tugas &amp; Asesmen</span>
+          <span className="text-xs font-mono uppercase tracking-wider text-slate-500">Cek Tugas &amp; Asesmen</span>
         </div>
       </header>
 
@@ -403,7 +403,7 @@ export function StudentCheckPage() {
 
         <form onSubmit={submit} className="mt-6 flex flex-col gap-3 sm:flex-row">
           <div className="relative flex-1">
-            <MagnifyingGlass size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <MagnifyingGlass size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
             <input
               value={nim}
               onChange={(e) => setNim(e.target.value)}
@@ -442,7 +442,7 @@ export function StudentCheckPage() {
         {result && (
           <section className="mt-8 space-y-5">
             <div className="rounded-2xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-mono uppercase tracking-wider text-slate-400">Mahasiswa</p>
+              <p className="text-xs font-mono uppercase tracking-wider text-slate-500">Mahasiswa</p>
               <p className="mt-1 text-lg font-semibold">{result.student.name}</p>
               <p className="mt-1 text-sm text-slate-600">
                 {result.student.nim} &middot; {result.student.class}
@@ -515,7 +515,7 @@ export function StudentCheckPage() {
             <div className="rounded-2xl border border-slate-200 bg-white p-3">
               <div className="flex flex-col gap-2 md:flex-row md:items-center">
                 <div className="relative min-w-0 flex-1">
-                  <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
@@ -528,14 +528,14 @@ export function StudentCheckPage() {
                       type="button"
                       onClick={() => setSearch("")}
                       aria-label="Hapus pencarian"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
                     >
                       <X size={14} />
                     </button>
                   )}
                 </div>
                 <label className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-600">
-                  <Funnel size={14} className="shrink-0 text-slate-400" />
+                  <Funnel size={14} className="shrink-0 text-slate-500" />
                   <span className="sr-only">Filter status</span>
                   <select
                     aria-label="Filter status"
@@ -551,7 +551,7 @@ export function StudentCheckPage() {
                   </select>
                 </label>
                 <label className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-600">
-                  <ArrowsDownUp size={14} className="shrink-0 text-slate-400" />
+                  <ArrowsDownUp size={14} className="shrink-0 text-slate-500" />
                   <span className="sr-only">Urutkan</span>
                   <select
                     aria-label="Urutkan"
@@ -608,7 +608,7 @@ export function StudentCheckPage() {
                       <article key={item.assignmentId} className="rounded-2xl border border-slate-200 bg-white p-4">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0 flex-1">
-                            <p className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                            <p className="text-xs font-mono uppercase tracking-wider text-slate-500">
                               {item.week !== null ? `Week ${item.week}` : item.assignmentId}
                               {item.isGroupTask ? " \u00b7 Tugas kelompok" : ""}
                             </p>
@@ -626,7 +626,7 @@ export function StudentCheckPage() {
                             <p className="text-xs text-slate-500">Nilai tervalidasi</p>
                             <p className="text-lg font-bold text-slate-900">{item.score}</p>
                             {item.feedback && <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-slate-600">{item.feedback}</p>}
-                            <p className="mt-1 text-[11px] text-slate-400">
+                            <p className="mt-1 text-[11px] text-slate-500">
                               Dikumpul {formatDateTime(item.submittedAt)}
                               {item.daysLate > 0 ? ` (terlambat ${item.daysLate} hari)` : ""} &middot; divalidasi {formatDateTime(item.gradedAt)}
                             </p>
@@ -723,7 +723,7 @@ export function StudentCheckPage() {
                                 <p className="text-xs text-slate-500">Nilai asesmen tervalidasi</p>
                                 <p className="text-lg font-bold text-slate-900">{item.score ?? "-"}</p>
                               </div>
-                              <p className="text-[11px] text-slate-400">
+                              <p className="text-[11px] text-slate-500">
                                 Dikumpul {formatDateTime(item.submittedAt)} &middot; divalidasi {formatDateTime(item.validatedAt)}
                               </p>
                             </div>
@@ -731,7 +731,7 @@ export function StudentCheckPage() {
                               <details className="group mt-3 rounded-lg border border-slate-200 bg-white">
                                 <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-slate-700">
                                   <span>Rincian nilai &amp; catatan ({item.questionResults.length} soal)</span>
-                                  <CaretDown size={14} className="shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+                                  <CaretDown size={14} className="shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
                                 </summary>
                                 <div className="space-y-2 border-t border-slate-100 p-3">
                                   {item.questionResults.map((question, index) => (
@@ -756,7 +756,7 @@ export function StudentCheckPage() {
                                           {question.feedback}
                                         </p>
                                       ) : (
-                                        <p className="mt-2 text-xs text-slate-400">Belum ada catatan.</p>
+                                        <p className="mt-2 text-xs text-slate-500">Belum ada catatan.</p>
                                       )}
                                     </div>
                                   ))}

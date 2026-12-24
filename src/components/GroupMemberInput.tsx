@@ -44,7 +44,7 @@ export const GroupMemberInput: React.FC<GroupMemberInputProps> = ({
     <div className="space-y-2.5">
       <div className="flex gap-2">
         <div className="relative flex-1">
-          <Users size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Users size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input
             type="text"
             inputMode="numeric"

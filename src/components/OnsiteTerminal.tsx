@@ -310,7 +310,7 @@ export default function OnsiteTerminal({
               type="button"
               onClick={handleStart}
               disabled={disabled}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1"
             >
               <Play size={12} weight="fill" />
               {exit || error || status === "exited" ? "Jalankan Lagi" : "Jalankan"}
@@ -335,7 +335,7 @@ export default function OnsiteTerminal({
           onChange={(e) => setInput(e.target.value)}
           disabled={!canInput}
           placeholder={canInput ? "Ketik input lalu Enter..." : "Input aktif saat program berjalan"}
-          className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono outline-none focus:border-[#8a0b26] disabled:bg-slate-100 disabled:text-slate-400"
+          className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono outline-none focus:border-[#8a0b26] disabled:bg-slate-100 disabled:text-slate-500"
         />
         <button
           type="submit"

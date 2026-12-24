@@ -1,78 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { OnsitePromptFormat } from "../types/onsite";
-
-const RICH_ALLOWED_TAGS: Record<string, true> = {
-  B: true,
-  STRONG: true,
-  I: true,
-  EM: true,
-  U: true,
-  P: true,
-  DIV: true,
-  BR: true,
-  H1: true,
-  H2: true,
-  H3: true,
-  UL: true,
-  OL: true,
-  LI: true,
-  PRE: true,
-  CODE: true,
-  BLOCKQUOTE: true,
-  SPAN: true,
-};
-
-const RICH_DROP_TAGS: Record<string, true> = {
-  SCRIPT: true,
-  STYLE: true,
-  IFRAME: true,
-  OBJECT: true,
-  EMBED: true,
-  LINK: true,
-  META: true,
-  SVG: true,
-  MATH: true,
-  FORM: true,
-  INPUT: true,
-  TEXTAREA: true,
-  SELECT: true,
-  BUTTON: true,
-};
-
-function cleanRichChildren(parent: Node) {
-  for (const node of Array.from(parent.childNodes)) {
-    if (node.nodeType === Node.TEXT_NODE) continue;
-    if (node.nodeType !== Node.ELEMENT_NODE) {
-      node.parentNode?.removeChild(node);
-      continue;
-    }
-    const el = node as Element;
-    const tag = el.tagName.toUpperCase();
-    if (RICH_DROP_TAGS[tag]) {
-      el.remove();
-      continue;
-    }
-    if (!RICH_ALLOWED_TAGS[tag]) {
-      cleanRichChildren(el);
-      const children = Array.from(el.childNodes);
-      el.replaceWith(...children);
-      continue;
-    }
-    for (const attr of Array.from(el.attributes)) el.removeAttribute(attr.name);
-    cleanRichChildren(el);
-  }
-}
-
-export function sanitizeRichHtml(html: string): string {
-  const raw = String(html || "");
-  if (!raw.trim()) return "";
-  if (typeof window === "undefined" || typeof DOMParser === "undefined") {
-    return raw.replace(/<[^>]*>/g, "").trim();
-  }
-  const doc = new DOMParser().parseFromString(raw, "text/html");
-  cleanRichChildren(doc.body);
-  return doc.body.innerHTML.trim();
-}
+import { sanitizeRichHtml } from "../utils/sanitizeHtml";
 
 function escapeHtml(value: string): string {
   return value
@@ -99,7 +27,7 @@ function renderMarkdownInline(value: string): string {
 }
 
 // ponytail: subset markdown (heading 1-3, bold, italic, kode, list, kutipan);
-// ganti marked/markdown-it + sanitizer kalau butuh tabel, tautan, atau gambar.
+// ganti marked/markdown-it kalau butuh tabel, tautan, atau gambar.
 export function renderMarkdownToHtml(markdown: string): string {
   const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
   const html: string[] = [];

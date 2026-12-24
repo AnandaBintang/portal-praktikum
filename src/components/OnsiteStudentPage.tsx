@@ -853,7 +853,7 @@ export default function OnsiteStudentPage() {
             )}
           </div>
 
-          <p className="text-center text-[11px] text-slate-400 font-mono">
+          <p className="text-center text-[11px] text-slate-600 font-mono">
             Waktu berjalan di server. Jangan menutup halaman saat mengerjakan.
           </p>
         </main>
@@ -1105,7 +1105,7 @@ export default function OnsiteStudentPage() {
                     >
                       PENJELASAN SOLUSI
                     </label>
-                    <span className="text-[10px] font-mono text-slate-400">
+                    <span className="text-[10px] font-mono text-slate-500">
                       {currentAnswer.explanation.length} karakter
                     </span>
                   </div>
@@ -1174,7 +1174,7 @@ export default function OnsiteStudentPage() {
                       type="button"
                       onClick={handleSubmitClick}
                       disabled={isSubmitting}
-                      className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                      className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
                     >
                       {isSubmitting ? "Mengumpulkan..." : "Kumpulkan Jawaban"}
                     </button>
@@ -1226,7 +1226,7 @@ export default function OnsiteStudentPage() {
               </section>
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
               Tidak ada soal pada asesmen ini.
             </div>
           )}

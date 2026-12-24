@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { Modal } from "./Modal";
 import {
   X,
   FilePdf,
@@ -223,11 +224,11 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
+    <Modal onClose={onClose} label="Penilaian laporan" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto text-slate-800">
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+          className="absolute top-5 right-5 text-slate-500 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
         >
           <X size={20} />
         </button>
@@ -601,7 +602,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
                 {isBd ? "Skor Rubrik Draf" : "Skor Kualitas Draf"}
               </span>
               <span className="text-lg font-bold text-slate-900 font-mono">{submission.rawScore ?? "-"}</span>
-              <span className="text-[10px] text-slate-400 block">Skor Riil (0-100)</span>
+              <span className="text-[10px] text-slate-500 block">Skor Riil (0-100)</span>
             </div>
 
             <div>
@@ -609,7 +610,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               <span className="text-lg font-bold text-rose-600 font-mono">
                 {submission.penaltyPoints > 0 ? `-${submission.penaltyPoints}` : "0"}
               </span>
-              <span className="text-[10px] text-slate-400 block">-5/hari (Floor 2)</span>
+              <span className="text-[10px] text-slate-500 block">-5/hari (Floor 2)</span>
             </div>
 
             <div>
@@ -785,6 +786,6 @@ export const GradingModal: React.FC<GradingModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 };

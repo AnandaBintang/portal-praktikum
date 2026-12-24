@@ -478,7 +478,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                         <button
                           type="button"
                           onClick={() => void handleStart(assessment)}
-                          className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                         >
                           <Play size={14} weight="fill" />
                           <span>
@@ -615,7 +615,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                       type="button"
                       onClick={() => selectAssessment(assessment.id)}
                       disabled={assessment.status === "DRAFT"}
-                      className="mt-1 text-xs font-bold text-[#8a0b26] hover:underline disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed cursor-pointer"
+                      className="mt-1 text-xs font-bold text-[#8a0b26] hover:underline disabled:text-slate-500 disabled:no-underline disabled:cursor-not-allowed cursor-pointer"
                     >
                       {isSelected ? "Tutup Daftar Percobaan" : "Lihat Percobaan"}
                     </button>
@@ -718,7 +718,7 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                         </td>
                         <td className="py-3 px-4">
                           <div className="font-bold text-slate-900">{attempt.studentName}</div>
-                          <div className="text-[10px] font-mono text-slate-400">
+                          <div className="text-[10px] font-mono text-slate-500">
                             {attempt.studentClass}
                           </div>
                         </td>
@@ -745,14 +745,14 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
                               {hasSuspiciousIntegrity ? " · perlu ditinjau" : ""}
                             </span>
                           ) : (
-                            <span className="text-slate-400">0</span>
+                            <span className="text-slate-500">0</span>
                           )}
                         </td>
                         <td className="py-3 px-4 font-mono font-extrabold text-slate-900">
                           {attempt.finalScore !== null && attempt.finalScore !== undefined ? (
                             attempt.finalScore
                           ) : (
-                            <span className="text-slate-400 font-normal">-</span>
+                            <span className="text-slate-500 font-normal">-</span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-right">

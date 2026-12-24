@@ -410,7 +410,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                 </button>
                 <button
                   onClick={() => onDeleteAssignment(activeAssignment.id)}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 flex items-center gap-1 cursor-pointer transition-colors"
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Trash size={14} />
                   <span>Hapus</span>
@@ -566,6 +566,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             />
 
             <select
+              aria-label="Filter status"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value as any)}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer font-sans"
@@ -600,7 +601,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <tbody className="divide-y divide-slate-100">
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-400">
+                  <td colSpan={8} className="py-8 text-center text-slate-500">
                     Tidak ada mahasiswa yang sesuai dengan filter pencarian.
                   </td>
                 </tr>
@@ -614,7 +615,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                       </td>
                       <td className="py-3 px-4 font-medium text-slate-900">
                         <div className="font-bold">{row.student.name}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">
+                        <div className="text-[10px] text-slate-500 font-mono">
                           {row.student.class}
                         </div>
                       </td>
@@ -690,7 +691,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             ) : null}
                           </div>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-mono">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-mono">
                             Belum Kumpul
                           </span>
                         )}
@@ -726,7 +727,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             Bebas Laprak
                           </span>
                         ) : (
-                          <span className="text-slate-400 font-mono">-</span>
+                          <span className="text-slate-500 font-mono">-</span>
                         )}
                       </td>
 
@@ -759,7 +760,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-400">-</span>
+                          <span className="text-slate-500">-</span>
                         )}
                       </td>
 
@@ -812,14 +813,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             </div>
                           ) : (
                             <div className="space-y-1">
-                              <span className="text-slate-400 font-mono text-sm font-semibold">-</span>
+                              <span className="text-slate-500 font-mono text-sm font-semibold">-</span>
                               <span className="block px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 uppercase tracking-wide w-fit">
                                 Belum Valid
                               </span>
                             </div>
                           )
                         ) : (
-                          <span className="text-sm font-semibold text-slate-400 font-mono">-</span>
+                          <span className="text-sm font-semibold text-slate-500 font-mono">-</span>
                         )}
                       </td>
 
@@ -876,7 +877,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                           </button>
                           </div>
                         ) : (
-                          <span className="text-slate-400 text-[11px] font-mono">N/A</span>
+                          <span className="text-slate-500 text-[11px] font-mono">N/A</span>
                         )}
                       </td>
                     </tr>

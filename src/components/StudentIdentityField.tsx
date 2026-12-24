@@ -88,7 +88,7 @@ export const StudentIdentityField: React.FC<StudentIdentityFieldProps> = ({
     <div className="space-y-3">
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
         <div className="relative">
-          <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input
             type="text"
             inputMode="numeric"
@@ -102,7 +102,7 @@ export const StudentIdentityField: React.FC<StudentIdentityFieldProps> = ({
           />
         </div>
         <div className="relative">
-          <Key size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Key size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input
             type="password"
             autoComplete="current-password"

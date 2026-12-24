@@ -29,21 +29,11 @@ import { QuizBonusRecord } from "./components/QuizBonusModal";
 import { StudentCheckPage } from "./components/StudentCheckPage";
 import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
 import { OnsiteDashboard } from "./components/OnsiteDashboard";
+import { useLocation, useSearch } from "wouter";
 import { confirmDialog, notify } from "./components/dialogs";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const OnsiteStudentPage = lazy(() => import("./components/OnsiteStudentPage"));
-
-// Halaman cek tugas berdiri sendiri: tidak memakai state portal maupun prodi.
-function isCheckPath(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.location.pathname.toLowerCase().startsWith("/cek");
-}
-
-function isOnsitePath(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.location.pathname.toLowerCase().startsWith("/onsite");
-}
 
 /** Pengumpulan milik mahasiswa terverifikasi untuk tugas terpilih (dari /api/student/lookup). */
 interface OwnSubmission {
@@ -62,24 +52,19 @@ function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: strin
   return allowed.includes("bisnis-digital") ? "bisnis-digital" : "informatika";
 }
 
-function getProdiFromPath(): ProdiType | null {
-  if (typeof window !== "undefined") {
-    const path = window.location.pathname.toLowerCase();
-    if (path.startsWith("/bisnis-digital")) {
-      return "bisnis-digital";
-    }
-    if (path.startsWith("/informatika")) {
-      return "informatika";
-    }
-  }
+function prodiFromPath(path: string): ProdiType | null {
+  if (path.startsWith("/bisnis-digital")) return "bisnis-digital";
+  if (path.startsWith("/informatika")) return "informatika";
   return null;
 }
 
 export default function App() {
-  const [currentProdi, setCurrentProdi] = useState<ProdiType | null>(getProdiFromPath);
+  // URL adalah sumber keadaan navigasi: /<prodi>?view=dashboard&tab=onsite, /cek, /onsite.
+  const [location, setLocation] = useLocation();
+  const search = useSearch();
+  const path = location.toLowerCase();
+  const currentProdi = prodiFromPath(path);
   const prodiConfig = currentProdi ? PRODI_CONFIGS[currentProdi] : null;
-  const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">("mahasiswa");
-  const [dashboardView, setDashboardView] = useState<"tugas" | "onsite">("tugas");
 
   // Auth State
   const [asprakUser, setAsprakUser] = useState<{
@@ -91,6 +76,9 @@ export default function App() {
   } | null>(null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const deepLinkNimApplied = useRef(false);
+  const routeParams = new URLSearchParams(search);
+  const activePortal = routeParams.get("view") === "dashboard" && asprakUser ? "asprak" : "mahasiswa";
+  const dashboardView = routeParams.get("tab") === "onsite" ? "onsite" : "tugas";
 
   // App Data State
   const [students, setStudents] = useState<Student[]>([]);
@@ -102,9 +90,8 @@ export default function App() {
   // Student Form State
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>("");
   const [selectedClass, setSelectedClass] = useState<string>(() => {
-    const p = getProdiFromPath();
-    if (p) {
-      const cfg = PRODI_CONFIGS[p];
+    if (currentProdi) {
+      const cfg = PRODI_CONFIGS[currentProdi];
       return cfg.classes.length === 1 ? cfg.classes[0] : "";
     }
     return "";
@@ -175,9 +162,6 @@ export default function App() {
       .then((data) => {
         if (!data?.user || data.user.mustChangePassword) return;
         setAsprakUser(data.user);
-        if (new URLSearchParams(window.location.search).get("view") === "dashboard") {
-          setActivePortal("asprak");
-        }
       })
       .catch(() => {});
   }, []);
@@ -198,7 +182,6 @@ export default function App() {
         const body = await res.clone().json().catch(() => null);
         if (body?.code === "SESSION_REQUIRED") {
           setAsprakUser(null);
-          setActivePortal("mahasiswa");
           setIsLoginModalOpen(true);
         }
       }
@@ -211,16 +194,6 @@ export default function App() {
 
   useEffect(() => {
     fetchData();
-    const handlePopState = () => {
-      const p = getProdiFromPath();
-      setCurrentProdi(p);
-      const view = new URLSearchParams(window.location.search).get("view");
-      setActivePortal(view === "dashboard" && Boolean(asprakUser) ? "asprak" : "mahasiswa");
-      setSelectedClass(p ? (PRODI_CONFIGS[p].classes.length === 1 ? PRODI_CONFIGS[p].classes[0] : "") : "");
-      clearIdentity();
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
   }, [asprakUser]);
 
   /** Verifikasi berlaku untuk pasangan NIM+PIN yang diketik; mengubah salah satunya membatalkannya. */
@@ -300,24 +273,21 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [verifiedStudent, selectedAssignmentId]);
 
-  const handleSelectProdi = (prodi: ProdiType) => {
-    const cfg = PRODI_CONFIGS[prodi];
-    setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
+  // Pindah prodi (tautan, tombol, atau back/forward): form mahasiswa dimulai bersih.
+  const previousProdi = useRef(currentProdi);
+  useEffect(() => {
+    if (previousProdi.current === currentProdi) return;
+    previousProdi.current = currentProdi;
+    const classes = currentProdi ? PRODI_CONFIGS[currentProdi].classes : [];
+    setSelectedClass(classes.length === 1 ? classes[0] : "");
     clearIdentity();
-    navigate(prodi);
-  };
+  }, [currentProdi]);
 
   const navigate = (prodi: ProdiType | null, view: "mahasiswa" | "asprak" = "mahasiswa", replace = false) => {
-    setCurrentProdi(prodi);
-    setActivePortal(view);
-    const path = prodi ? `/${prodi}${view === "asprak" ? "?view=dashboard" : ""}` : "/";
-    if (replace) window.history.replaceState({}, "", path);
-    else window.history.pushState({}, "", path);
+    setLocation(prodi ? `/${prodi}${view === "asprak" ? "?view=dashboard" : ""}` : "/", { replace });
   };
 
   const handleNavigateHome = () => {
-    setSelectedClass("");
-    clearIdentity();
     navigate(null);
   };
 
@@ -567,8 +537,6 @@ export default function App() {
     prodi?: string[];
   }) => {
     setAsprakUser(user);
-    setActivePortal("asprak");
-
     // Automatically route to the appropriate dashboard based on user's role and prodi
     const userProdis = user.prodi || [];
     let targetProdi: ProdiType = "informatika";
@@ -592,16 +560,12 @@ export default function App() {
     if (activePortal === "asprak" && asprakUser && asprakUser.prodi && asprakUser.prodi.length === 1) {
       const allowedProdi = asprakUser.prodi[0] as ProdiType;
       if (currentProdi !== allowedProdi) {
-        setCurrentProdi(allowedProdi);
-        const targetPath = `/${allowedProdi}`;
-        if (typeof window !== "undefined" && window.location.pathname !== targetPath) {
-          window.history.pushState({}, "", targetPath);
-        }
+        navigate(allowedProdi, "asprak", true);
       }
     }
   }, [activePortal, asprakUser, currentProdi]);
 
-  if (isOnsitePath()) {
+  if (path.startsWith("/onsite")) {
     return (
       <ErrorBoundary key="onsite">
         <Suspense
@@ -617,7 +581,7 @@ export default function App() {
     );
   }
 
-  if (isCheckPath()) {
+  if (path.startsWith("/cek")) {
     return (
       <ErrorBoundary key="cek">
         <StudentCheckPage />
@@ -676,7 +640,7 @@ export default function App() {
               </button>
               <button
                 onClick={handleLogout}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                 title="Keluar"
               >
                 <SignOut size={16} />
@@ -721,7 +685,7 @@ export default function App() {
               {/* Option 1: S1 Informatika */}
               <button
                 type="button"
-                onClick={() => handleSelectProdi("informatika")}
+                onClick={() => navigate("informatika")}
                 className="w-full bg-white border border-slate-200 hover:border-[#8a0b26] hover:ring-2 hover:ring-[#8a0b26]/10 rounded-2xl p-6 text-left transition-all group cursor-pointer shadow-xs flex flex-col justify-between"
               >
                 <div className="space-y-3">
@@ -729,7 +693,7 @@ export default function App() {
                     <span className="px-2.5 py-1 rounded-lg bg-slate-100 group-hover:bg-[#fdf2f4] text-slate-700 group-hover:text-[#8a0b26] border border-slate-200 group-hover:border-[#fecdd3] text-[11px] font-mono font-bold transition-colors">
                       IF-50-REG-04
                     </span>
-                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
+                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
                       <ArrowSquareOut size={18} weight="bold" />
                     </div>
                   </div>
@@ -756,7 +720,7 @@ export default function App() {
               {/* Option 2: S1 Bisnis Digital */}
               <button
                 type="button"
-                onClick={() => handleSelectProdi("bisnis-digital")}
+                onClick={() => navigate("bisnis-digital")}
                 className="w-full bg-white border border-slate-200 hover:border-[#8a0b26] hover:ring-2 hover:ring-[#8a0b26]/10 rounded-2xl p-6 text-left transition-all group cursor-pointer shadow-xs flex flex-col justify-between"
               >
                 <div className="space-y-3">
@@ -771,7 +735,7 @@ export default function App() {
                         </span>
                       ))}
                     </div>
-                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
                       <ArrowSquareOut size={18} weight="bold" />
                     </div>
                   </div>
@@ -810,7 +774,7 @@ export default function App() {
                   Masukkan NIM, lihat status tiap pekan beserta nilai yang sudah divalidasi asisten.
                 </p>
               </div>
-              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
                 <ArrowSquareOut size={18} weight="bold" />
               </div>
             </a>
@@ -829,7 +793,7 @@ export default function App() {
                   Masukkan kode asesmen dari asisten praktikum untuk mengerjakan soal livecode dan penjelasan.
                 </p>
               </div>
-              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
                 <ArrowSquareOut size={18} weight="bold" />
               </div>
             </a>
@@ -911,7 +875,7 @@ export default function App() {
                           }`}
                         >
                           <div className="text-sm">{cls}</div>
-                          <div className="text-[10px] text-slate-400 font-sans font-normal mt-0.5">
+                          <div className="text-[10px] text-slate-500 font-sans font-normal mt-0.5">
                             Kelas {cls}
                           </div>
                         </button>
@@ -1160,7 +1124,7 @@ export default function App() {
                         <span className={`px-2 py-0.5 rounded-md ${currentProdi === "informatika" ? "bg-rose-50 text-[#8a0b26] border border-rose-200" : "bg-blue-50 text-blue-700 border border-blue-200"} text-[10px] font-mono font-bold`}>
                           TEMPLATE RESMI
                         </span>
-                        <span className="text-[11px] font-mono text-slate-400">
+                        <span className="text-[11px] font-mono text-slate-500">
                           Microsoft Word (.docx) | {prodiConfig.templateFile.size}
                         </span>
                       </div>
@@ -1219,6 +1183,7 @@ export default function App() {
                 <div className="relative border-2 border-dashed border-slate-300 hover:border-[#8a0b26] rounded-xl p-5 text-center cursor-pointer transition-colors bg-slate-50/60">
                   <input
                     type="file"
+                    aria-label="Berkas laporan (PDF atau ZIP)"
                     accept=".pdf,.zip,application/pdf,application/zip,application/x-zip-compressed"
                     required
                     disabled={isSubmitting}
@@ -1256,7 +1221,7 @@ export default function App() {
                     <div className="flex flex-col items-center justify-center gap-1.5 text-xs py-2">
                       <UploadSimple size={24} className="text-[#8a0b26]" />
                       <p className="font-semibold text-slate-800">Tambahkan File Laporan</p>
-                      <p className="text-[11px] text-slate-400 font-mono">
+                      <p className="text-[11px] text-slate-500 font-mono">
                         Pilih file PDF atau ZIP dari perangkat Anda (Maksimal 25 MB)
                       </p>
                     </div>
@@ -1303,7 +1268,7 @@ export default function App() {
                     setSubmitError("");
                     setIsTaskPreviewOpen(false);
                   }}
-                  className="text-xs text-slate-500 hover:text-slate-800 px-3 py-2 cursor-pointer font-medium"
+                  className="text-xs text-slate-600 hover:text-slate-800 px-3 py-2 cursor-pointer font-medium"
                 >
                   Kosongkan formulir
                 </button>
@@ -1315,10 +1280,12 @@ export default function App() {
         {/* VIEW 2: ASPRAK & DOSEN DASHBOARD */}
         {activePortal === "asprak" && asprakUser && (
           <div className="max-w-7xl mx-auto space-y-4">
-            <div className="flex gap-1.5 bg-white border border-slate-200 p-1.5 rounded-2xl w-fit shadow-xs">
+            <div role="tablist" aria-label="Tampilan dashboard" className="flex gap-1.5 bg-white border border-slate-200 p-1.5 rounded-2xl w-fit shadow-xs">
               <button
                 type="button"
-                onClick={() => setDashboardView("tugas")}
+                role="tab"
+                aria-selected={dashboardView === "tugas"}
+                onClick={() => setLocation(`/${currentProdi}?view=dashboard`)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
                   dashboardView === "tugas"
                     ? "bg-[#8a0b26] text-white"
@@ -1329,7 +1296,9 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setDashboardView("onsite")}
+                role="tab"
+                aria-selected={dashboardView === "onsite"}
+                onClick={() => setLocation(`/${currentProdi}?view=dashboard&tab=onsite`)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
                   dashboardView === "onsite"
                     ? "bg-[#8a0b26] text-white"
@@ -1443,7 +1412,7 @@ export default function App() {
       />
 
       {/* ── Minimal Footer ── */}
-      <footer className="mt-auto border-t border-slate-200 py-6 text-center text-xs text-slate-500 font-mono">
+      <footer className="mt-auto border-t border-slate-200 py-6 text-center text-xs text-slate-600 font-mono">
         {prodiConfig
           ? `Praktikum ${prodiConfig.courseName} - ${prodiConfig.name}`
           : "Portal Resmi Praktikum Mandiri Mahasiswa"}

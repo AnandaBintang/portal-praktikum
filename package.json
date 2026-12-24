@@ -34,6 +34,7 @@
     "codemirror": "^6.0.2",
     "compression": "^1.8.2",
     "cors": "^2.8.5",
+    "dompurify": "^3.5.2",
     "express": "^4.21.2",
     "multer": "^1.4.5-lts.1",
     "mysql2": "^3.24.6",
@@ -41,6 +42,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.0.2",
+    "wouter": "^3.13.0",
     "ws": "^8.23.3"
   },
   "devDependencies": {
@@ -52,6 +54,8 @@
     "@types/react-dom": "^19.0.3",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.3.0",
     "postcss": "^8.4.49",
     "puppeteer-core": "^25.12.0",
     "tailwindcss": "^3.4.17",

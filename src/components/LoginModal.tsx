@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Modal } from "./Modal";
 import { Lock, User, X, ArrowRight } from "@phosphor-icons/react";
 
 interface LoginUser {
@@ -102,11 +103,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
+    <Modal onClose={close} label="Login pengelola" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative text-slate-800">
         <button
           onClick={close}
-          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+          className="absolute top-5 right-5 text-slate-500 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
         >
           <X size={20} />
         </button>
@@ -181,7 +182,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   placeholder="admin"
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 pl-10 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
                 />
-                <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
               </div>
             </div>
 
@@ -198,7 +199,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   placeholder="••••••••"
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 pl-10 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26]"
                 />
-                <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
               </div>
             </div>
 
@@ -213,6 +214,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </form>
         )}
       </div>
-    </div>
+    </Modal>
   );
 };

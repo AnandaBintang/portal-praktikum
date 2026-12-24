@@ -1,4 +1,5 @@
 import React from "react";
+import { Modal } from "./Modal";
 import { WarningCircle, ArrowsClockwise, FilePdf, X } from "@phosphor-icons/react";
 
 interface ResubmitConfirmModalProps {
@@ -38,12 +39,12 @@ export const ResubmitConfirmModal: React.FC<ResubmitConfirmModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+    <Modal onClose={onClose} label="Konfirmasi pengumpulan ulang" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-lg bg-white border border-slate-200 rounded-3xl p-6 sm:p-7 shadow-2xl space-y-5 relative text-slate-800">
         <button
           onClick={onClose}
           disabled={isSubmitting}
-          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+          className="absolute top-5 right-5 text-slate-500 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
         >
           <X size={20} />
         </button>
@@ -138,6 +139,6 @@ export const ResubmitConfirmModal: React.FC<ResubmitConfirmModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

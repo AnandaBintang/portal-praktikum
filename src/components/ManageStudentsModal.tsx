@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Modal } from "./Modal";
 import { confirmDialog } from "./dialogs";
 import { Key, MagnifyingGlass, PencilSimple, Trash, X } from "@phosphor-icons/react";
 import { Student } from "../types/student";
@@ -306,11 +307,11 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
+    <Modal onClose={onClose} label="Kelola mahasiswa" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-3xl bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5 relative max-h-[90vh] flex flex-col text-slate-800">
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+          className="absolute top-5 right-5 text-slate-500 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
         >
           <X size={20} />
         </button>
@@ -378,7 +379,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
           </p>
           <div className="flex gap-2 flex-wrap">
             {classes.length === 0 ? (
-              <span className="text-xs text-slate-400">Belum ada kelas.</span>
+              <span className="text-xs text-slate-500">Belum ada kelas.</span>
             ) : (
               classes.map((cls) => {
                 const isActive = currentClass === cls;
@@ -483,7 +484,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
               <div className="relative">
                 <MagnifyingGlass
                   size={15}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
                 />
                 <input
                   type="text"
@@ -495,11 +496,11 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
               </div>
 
               {activeClassStudents.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">
+                <div className="py-10 text-center text-xs text-slate-500">
                   Belum ada mahasiswa di kelas {currentClass || "ini"}.
                 </div>
               ) : filteredStudents.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-400">
+                <div className="py-10 text-center text-xs text-slate-500">
                   Tidak ada mahasiswa yang cocok dengan pencarian &ldquo;{searchQuery.trim()}&rdquo;.
                 </div>
               ) : (
@@ -549,7 +550,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                         </div>
                       ) : (
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className="font-mono text-slate-400 text-[11px] w-6 shrink-0">
+                          <span className="font-mono text-slate-500 text-[11px] w-6 shrink-0">
                             {i + 1}.
                           </span>
                           <div className="min-w-0">
@@ -589,7 +590,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleResetPin(std)}
-                              className="p-1.5 text-slate-400 hover:text-amber-600 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 hover:text-amber-600 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
                               title={std.hasPin ? "Reset PIN" : "Buat PIN"}
                               aria-label={std.hasPin ? `Reset PIN ${std.name}` : `Buat PIN ${std.name}`}
                             >
@@ -598,7 +599,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                             <button
                               type="button"
                               onClick={() => startEdit(std)}
-                              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
                               title="Edit"
                             >
                               <PencilSimple size={15} />
@@ -606,7 +607,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleDelete(std.nim, std.name)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                              className="p-1.5 text-slate-500 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
                               title="Hapus"
                             >
                               <Trash size={15} />
@@ -729,6 +730,6 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };

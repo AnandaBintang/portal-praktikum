@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { Modal } from "./Modal";
 import { X, Trophy, FloppyDisk, Plus, Trash } from "@phosphor-icons/react";
 import { Student } from "../types/student";
 import { AssignmentItem } from "./AssignmentModal";
@@ -124,7 +125,7 @@ function RankField({
                 setQuery("");
                 setShowList(false);
               }}
-              className="w-full text-left px-3 py-2 text-xs text-slate-400 hover:bg-slate-50 cursor-pointer"
+              className="w-full text-left px-3 py-2 text-xs text-slate-500 hover:bg-slate-50 cursor-pointer"
             >
               Kosongkan
             </button>
@@ -256,7 +257,7 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
+    <Modal onClose={onClose} label="Bonus quiz" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between p-5 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
@@ -342,7 +343,7 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
                         }
                         disabled={entries.length <= 1}
                         title="Hapus peringkat"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                       >
                         <Trash size={15} />
                       </button>
@@ -401,6 +402,6 @@ export const QuizBonusModal: React.FC<QuizBonusModalProps> = ({
           </button>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 };

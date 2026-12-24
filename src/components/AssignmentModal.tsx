@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { Modal } from "./Modal";
 import { X, BookOpen, UploadSimple, FloppyDisk, Users } from "@phosphor-icons/react";
 
 export interface AssignmentItem {
@@ -180,11 +181,11 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
+    <Modal onClose={onClose} label="Tugas pekanan" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-xl bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto text-slate-800">
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+          className="absolute top-5 right-5 text-slate-500 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
         >
           <X size={20} />
         </button>
@@ -290,7 +291,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
             ) : (
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700 flex items-center justify-between">
                 <span>Kelas Target: <strong>{classesList[0]}</strong></span>
-                <span className="text-[10px] text-slate-400 font-sans">Single class</span>
+                <span className="text-[10px] text-slate-500 font-sans">Single class</span>
               </div>
             )}
           </div>
@@ -306,7 +307,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               onChange={(e) => setDeadline(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono cursor-pointer"
             />
-            <p className="text-[10px] text-slate-400 font-mono">
+            <p className="text-[10px] text-slate-500 font-mono">
               Pengumpulan melebihi batas waktu akan otomatis dikenakan penalti -5 poin per hari.
             </p>
           </div>
@@ -354,7 +355,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
                 <span className="font-semibold text-slate-800">
                   {file ? file.name : "Pilih atau seret berkas lampiran soal (PDF / Gambar)"}
                 </span>
-                <span className="text-[10px] text-slate-400 font-mono">
+                <span className="text-[10px] text-slate-500 font-mono">
                   Maksimal 15 MB. Judul dan deskripsi otomatis terisi dari berkas ini.
                 </span>
               </div>
@@ -374,7 +375,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               <label className="block text-[11px] font-semibold text-slate-600 font-mono">
                 JUDUL TUGAS PEKANAN
               </label>
-              <span className="text-[10px] text-slate-400 font-mono">
+              <span className="text-[10px] text-slate-500 font-mono">
                 Otomatis di-generate dari berkas jika dikosongkan
               </span>
             </div>
@@ -392,7 +393,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
               <label className="block text-[11px] font-semibold text-slate-600 font-mono">
                 DESKRIPSI & BUTIR SOAL TUGAS MANDIRI
               </label>
-              <span className="text-[10px] text-slate-400 font-mono">
+              <span className="text-[10px] text-slate-500 font-mono">
                 Otomatis di-generate dari berkas jika dikosongkan
               </span>
             </div>
@@ -430,6 +431,6 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 };
