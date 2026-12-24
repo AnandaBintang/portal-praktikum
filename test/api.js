@@ -464,6 +464,7 @@ const MANAGER_ROUTES = [
   ["PUT", "/api/submissions/sub-1/grade"],
   ["POST", "/api/submissions/sub-1/on-time"],
   ["GET", "/api/rekap/csv"],
+  ["GET", "/api/rekap/onsite-csv"],
 ];
 
 test("route pengelola tugas pekanan menolak request tanpa sesi dengan 401", async () => {
@@ -2368,6 +2369,65 @@ test("backup menghasilkan arsip DB dan unggahan, membuang yang lama, dan restore
   } finally {
     await conn.end();
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("rekap CSV: sel berawalan formula dinetralkan, rata-rata diberi label dan dasar hitungnya jelas", async () => {
+  await seedClasses();
+  await sql("UPDATE students SET name='=HYPERLINK(\"http://x\",\"y\")' WHERE nim='9900000001'");
+  await sql("UPDATE assignments SET title='=1+1' WHERE id='asg-if'");
+  const dl = (id, title) => sql("INSERT INTO assignments (id, week, title, prodi, target_classes, deadline) VALUES (?, 2, ?, 'informatika', ?, '2099-01-01 00:00:00')", [id, title, JSON.stringify(["IF-50-REG-04"])]);
+  await dl("asg-if2", "@Tugas Kedua");
+  await dl("asg-if3", "Tugas Ketiga");
+  await sql("UPDATE submissions SET is_validated=1, status='VALIDATED', final_score=80 WHERE id='sub-if'");
+  await sql("INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi, status) VALUES ('sub-if3', 'asg-if3', '9900000001', 'x', 'IF-50-REG-04', 'informatika', 'PENDING_REVIEW')");
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const res = await admin.request("GET", "/api/rekap/csv?class=IF-50-REG-04");
+    assert.equal(res.status, 200);
+    const [header, row] = res.text.split("\n");
+    assert.ok(header.includes('"\'=1+1 (Nilai)"') && header.includes('"\'@Tugas Kedua (Nilai)"'), header);
+    assert.ok(row.includes('"\'=HYPERLINK(""http://x"",""y"")"'), row);
+    // Dasar rata-rata ada di header: tervalidasi saja, dan semua tugas (belum kumpul = 0, menunggu review dilewati).
+    assert.match(header, /Jumlah Tugas Tervalidasi,Rata-Rata Tervalidasi,"Rata-Rata Semua Tugas \(Belum Kumpul = 0; Menunggu Review tidak dihitung\)"$/);
+    assert.ok(row.endsWith(",1,80.0,40.0"), `1 tervalidasi, rata-rata 80.0, semua tugas (80 + 0) / 2 = 40.0: ${row}`);
+    for (const cell of res.text.split("\n").flatMap((l) => l.match(/"(?:[^"]|"")*"|[^,]+/g) || [])) {
+      assert.ok(!/^"?[=+\-@\t\r]/.test(cell) || /^-?\d+(\.\d+)?$/.test(cell), `sel berbahaya: ${cell}`);
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test("ekspor nilai Asesmen Onsite per kelas: kolom lengkap, status jelas, tunduk pada scope kelas", async () => {
+  await seedLiveOnsite();
+  await sql("UPDATE onsite_assessments SET title='=Asesmen Uji' WHERE id='on-if'");
+  await sql("UPDATE students SET name='+Mhs Dua' WHERE nim='9900000003'");
+  await sql("INSERT INTO onsite_attempts (id, assessment_id, student_nim, student_name, student_class, prodi, status, started_at, final_score, validated_by) VALUES ('att-1', 'on-if', '9900000001', 'Mhs Informatika', 'IF-50-REG-04', 'informatika', 'VALIDATED', UTC_TIMESTAMP(), 85.5, 'Penilai')");
+  await sql("UPDATE onsite_assessments SET status='LIVE', started_at=UTC_TIMESTAMP(), ends_at=DATE_ADD(UTC_TIMESTAMP(), INTERVAL 60 MINUTE) WHERE id='on-bd'");
+  const server = await startServer(testDbEnv);
+  try {
+    assert.equal((await client(server).request("GET", "/api/rekap/onsite-csv")).status, 401);
+    const asprakIf = await loginReady(server, "asprak.if");
+    const res = await asprakIf.request("GET", "/api/rekap/onsite-csv");
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-disposition"), /Rekap_Onsite_Alpro1_\d{4}-\d{2}-\d{2}\.csv/);
+    const lines = res.text.split("\n");
+    assert.equal(lines[0], "NIM,Nama Mahasiswa,Kelas,Asesmen,Mode,Status,Nilai Akhir");
+    assert.deepEqual(lines.slice(1).sort(), [
+      '9900000001,"Mhs Informatika",IF-50-REG-04,"\'=Asesmen Uji",onsite,Divalidasi,85.5',
+      '9900000003,"\'+Mhs Dua",IF-50-REG-04,"\'=Asesmen Uji",onsite,Belum Mulai,',
+    ]);
+    assert.ok(!res.text.includes("Bisdig"), "kelas lain tidak ikut");
+
+    assert.equal((await asprakIf.request("GET", "/api/rekap/onsite-csv?class=05-01")).status, 403);
+    const asprakBd = await loginReady(server, "asprak.bd");
+    const bd = await asprakBd.request("GET", "/api/rekap/onsite-csv?class=05-01");
+    assert.equal(bd.status, 200);
+    assert.deepEqual(bd.text.split("\n").slice(1), ['9900000002,"Mhs Bisdig 1",05-01,"Asesmen on-bd",onsite,Menunggu Validasi,']);
+  } finally {
+    await server.stop();
   }
 });
 

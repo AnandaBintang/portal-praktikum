@@ -29,6 +29,8 @@ import * as repo from "./server/repo.js";
 import { lockLegacyPasswords } from "./server/userStore.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions, loadSubmissionsWhere } from "./server/mysqlRead.js";
 import { buildStudentCheck, prodiForClass } from "./server/studentCheck.js";
+import { csvCell, plainCell } from "./server/csv.js";
+import { isStudentEligible } from "./server/onsiteLogic.js";
 import { extOf, hasExpectedSignature, MIME_BY_EXT, QUESTION_EXTS, randomUploadName, storedFileName, SUBMISSION_EXTS } from "./server/uploads.js";
 import * as onsiteStore from "./server/onsiteStore.js";
 import onsiteRouter from "./server/onsiteRoutes.js";
@@ -1162,6 +1164,13 @@ app.post("/api/submissions/:id/on-time", requireManager, async (req, res) => {
 });
 
 // ── REKAP CSV EXPORT ──
+const sendCsv = (res, filename, lines) => {
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.send(lines.join("\n"));
+};
+const today = () => new Date().toISOString().split("T")[0];
+
 app.get("/api/rekap/csv", requireManager, async (req, res) => {
   const { prodi, class: targetClass } = req.query;
   if (targetClass && targetClass !== "ALL" && !isClassAuthorized(req.user, targetClass)) {
@@ -1178,55 +1187,82 @@ app.get("/api/rekap/csv", requireManager, async (req, res) => {
   }
   if (targetClass && targetClass !== "ALL") {
     students = students.filter((s) => s.class === targetClass);
-    assignments = assignments.filter(
-      (a) => !a.targetClasses || a.targetClasses.includes("*") || a.targetClasses.includes(targetClass)
-    );
+    assignments = filterAssignmentsForStudent(assignments, prodiForClass(targetClass), targetClass);
   }
 
-  // Header
-  const headers = ["NIM", "Nama Mahasiswa", "Kelas"];
-  assignments.forEach((asg) => {
-    headers.push(`"${asg.title.replace(/"/g, '""')} (Nilai)"`);
-    headers.push(`"${asg.title.replace(/"/g, '""')} (Status)"`);
-  });
-  headers.push("Rata-Rata Nilai");
+  // Dua rata-rata dengan dasar hitung di header: hanya yang sudah divalidasi, dan semua tugas
+  // (belum kumpul = 0; menunggu review tidak dihitung karena nilainya belum final).
+  const headers = [plainCell("NIM"), plainCell("Nama Mahasiswa"), plainCell("Kelas")];
+  for (const asg of assignments) headers.push(csvCell(`${asg.title} (Nilai)`), csvCell(`${asg.title} (Status)`));
+  headers.push(
+    plainCell("Jumlah Tugas Tervalidasi"),
+    plainCell("Rata-Rata Tervalidasi"),
+    csvCell("Rata-Rata Semua Tugas (Belum Kumpul = 0; Menunggu Review tidak dihitung)")
+  );
 
+  const subByKey = new Map(submissions.map((s) => [`${s.assignmentId}|${s.studentNim}`, s]));
   const rows = students.map((std) => {
-    const row = [std.nim, `"${std.name.replace(/"/g, '""')}"`, std.class];
-    let totalScore = 0;
+    const cells = [plainCell(std.nim), csvCell(std.name), plainCell(std.class)];
+    let validatedCount = 0;
+    let validatedTotal = 0;
+    let notSubmitted = 0;
+    // "*" berarti semua kelas di prodi tugas itu, bukan lintas prodi.
+    const applicable = new Set(filterAssignmentsForStudent(assignments, prodiForClass(std.class), std.class));
 
-    assignments.forEach((asg) => {
-      const sub = submissions.find(
-        (s) => s.assignmentId === asg.id && s.studentNim === std.nim
-      );
+    for (const asg of assignments) {
+      const sub = subByKey.get(`${asg.id}|${std.nim}`);
+      const lateStatus = sub?.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu";
       if (sub && sub.isValidated && sub.finalScore !== null && sub.finalScore !== undefined) {
-        row.push(sub.finalScore);
-        const lateStatus = sub.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu";
-        const aiStatus = sub.isAiIndicated ? `${lateStatus} (AI Indicated)` : lateStatus;
-        row.push(`"${aiStatus} (Divalidasi)"`);
-        totalScore += sub.finalScore;
+        cells.push(csvCell(Number(sub.finalScore)), csvCell(`${sub.isAiIndicated ? `${lateStatus} (AI Indicated)` : lateStatus} (Divalidasi)`));
+        validatedCount += 1;
+        validatedTotal += Number(sub.finalScore);
       } else if (sub) {
-        row.push('"Belum Divalidasi"');
-        const lateStatus = sub.isLate ? `Terlambat ${sub.daysLate}h` : "Tepat Waktu";
-        row.push(`"${lateStatus} (Menunggu Review)"`);
+        cells.push(csvCell("Belum Divalidasi"), csvCell(`${lateStatus} (Menunggu Review)`));
+      } else if (applicable.has(asg)) {
+        cells.push(csvCell(0), csvCell("Belum Kumpul"));
+        notSubmitted += 1;
       } else {
-        // Tidak mengumpulkan tugas mendapatkan nilai 0
-        row.push(0);
-        row.push('"Belum Kumpul"');
+        cells.push("", csvCell("Tidak Berlaku"));
       }
-    });
+    }
 
-    const avg = assignments.length > 0 ? (totalScore / assignments.length).toFixed(1) : "0.0";
-    row.push(avg);
-    return row.join(",");
+    const mean = (total, n) => (n > 0 ? (total / n).toFixed(1) : "0.0");
+    cells.push(
+      csvCell(validatedCount),
+      plainCell(mean(validatedTotal, validatedCount)),
+      plainCell(mean(validatedTotal, validatedCount + notSubmitted))
+    );
+    return cells.join(",");
   });
 
-  const csvContent = [headers.join(","), ...rows].join("\n");
-  const filename = `Rekap_Nilai_Alpro1_${new Date().toISOString().split("T")[0]}.csv`;
+  sendCsv(res, `Rekap_Nilai_Alpro1_${today()}.csv`, [headers.join(","), ...rows]);
+});
 
-  res.setHeader("Content-Type", "text/csv; charset=utf-8");
-  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-  res.send(csvContent);
+// Nilai Asesmen Onsite per mahasiswa dan asesmen (kelas dan prodi sesuai wewenang pengguna).
+app.get("/api/rekap/onsite-csv", requireManager, async (req, res) => {
+  const { prodi, class: targetClass } = req.query;
+  if (targetClass && targetClass !== "ALL" && !isClassAuthorized(req.user, targetClass)) {
+    return forbidScope(res, "mengunduh rekap kelas ini");
+  }
+  let students = filterByAuthorizedClass(req.user, await loadStudents(), (s) => s.class);
+  if (targetClass && targetClass !== "ALL") students = students.filter((s) => s.class === targetClass);
+  const assessments = (await onsiteStore.listAssessments()).filter(
+    (a) => a.status !== "DRAFT" && isProdiAuthorized(req.user, a.prodi) && (!prodi || a.prodi === prodi)
+  );
+
+  const STATUS = { IN_PROGRESS: "Berjalan", SUBMITTED: "Menunggu Validasi", VALIDATED: "Divalidasi" };
+  const lines = ["NIM,Nama Mahasiswa,Kelas,Asesmen,Mode,Status,Nilai Akhir"];
+  for (const assessment of assessments) {
+    const attempts = new Map((await onsiteStore.listAttemptsByAssessment(assessment.id)).map((a) => [a.studentNim, a]));
+    for (const student of students.filter((s) => isStudentEligible(s, assessment))) {
+      const attempt = attempts.get(student.nim);
+      const score = attempt?.status === "VALIDATED" && attempt.finalScore !== null ? attempt.finalScore : null;
+      lines.push(
+        [plainCell(student.nim), csvCell(student.name), plainCell(student.class), csvCell(assessment.title), plainCell(assessment.mode), plainCell(STATUS[attempt?.status] || "Belum Mulai"), csvCell(score)].join(",")
+      );
+    }
+  }
+  sendCsv(res, `Rekap_Onsite_Alpro1_${today()}.csv`, lines);
 });
 
 // Unknown /api routes harus JSON, bukan fallback index.html.

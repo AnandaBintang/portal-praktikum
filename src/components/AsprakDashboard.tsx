@@ -236,8 +236,8 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
 
   // fetch (bukan <a download>) agar sesi yang berakhir tampil sebagai layar login, bukan berkas JSON galat.
-  const downloadRekapCsv = async () => {
-    const res = await fetch(`/api/rekap/csv?prodi=${currentProdi}&class=${selectedClass}`);
+  const downloadRekapCsv = async (report: "csv" | "onsite-csv") => {
+    const res = await fetch(`/api/rekap/${report}?prodi=${currentProdi}&class=${selectedClass}`);
     if (!res.ok) return;
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
@@ -301,14 +301,17 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             <span>Kelola Mahasiswa ({classStudents.length})</span>
           </button>
 
-          <button
-            type="button"
-            onClick={downloadRekapCsv}
-            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
-          >
-            <DownloadSimple size={16} weight="bold" />
-            <span>Unduh Rekap CSV</span>
-          </button>
+          {([["csv", "Unduh Rekap CSV"], ["onsite-csv", "Unduh Nilai Onsite"]] as const).map(([report, label]) => (
+            <button
+              key={report}
+              type="button"
+              onClick={() => downloadRekapCsv(report)}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <DownloadSimple size={16} weight="bold" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
       </div>
 

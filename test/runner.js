@@ -11,6 +11,7 @@ import {
   startInteractiveGoProgram,
 } from "../server/onsiteRunner.js";
 import { createAttemptRateLimiter, createRunLimiter, RunnerBusyError } from "../server/runnerLimits.js";
+import { csvCell } from "../server/csv.js";
 import {
   calculateLatePenalty,
   clampGrade,
@@ -1300,6 +1301,18 @@ func main() {
     if (previous === undefined) delete process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS;
     else process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS = previous;
   }
+}
+
+// --- CSV: sel berawalan formula dinetralkan ---
+{
+  assert.strictEqual(csvCell("biasa"), '"biasa"');
+  assert.strictEqual(csvCell(85.5), "85.5");
+  assert.strictEqual(csvCell(null), "");
+  assert.strictEqual(csvCell('ada "kutip", koma\ndan baris'), '"ada ""kutip"", koma\ndan baris"');
+  for (const danger of ["=1+1", "+62812", "-2+3", "@SUM(A1)", "\tTab", "\rCR", `=HYPERLINK("http://x")`]) {
+    assert.ok(csvCell(danger).startsWith(`"'`), `${JSON.stringify(danger)} harus diawali tanda kutip tunggal: ${csvCell(danger)}`);
+  }
+  assert.strictEqual(csvCell("tengah=aman"), '"tengah=aman"');
 }
 
 // --- Runner: konfigurasi production, antrean, rate limit, dan batas sumber daya ---
