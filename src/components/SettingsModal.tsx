@@ -86,6 +86,14 @@ export const SettingsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
             </div>
           </form>
         )}
+        <form method="post" action="/api/archive" className="border-t border-slate-100 pt-4 space-y-2 text-xs">
+          <p className="text-slate-600">
+            Arsip semester memuat seluruh data dan berkas, termasuk hash password. Simpan di tempat aman.
+          </p>
+          <button type="submit" className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 font-bold cursor-pointer">
+            Unduh Arsip Semester
+          </button>
+        </form>
       </div>
     </Modal>
   );

@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
+import { loopbackAuth } from "./db.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const MIGRATIONS_DIR = path.join(ROOT, "db/migrations");
@@ -32,7 +33,8 @@ export function adminDbConfig(env = process.env) {
   };
 }
 
-export const connect = (config = adminDbConfig()) => mysql.createConnection({ ...config, dateStrings: true });
+export const connect = (config = adminDbConfig()) =>
+  mysql.createConnection({ ...config, dateStrings: true, ...loopbackAuth(config.host) });
 
 /** Pecah berkas SQL menjadi pernyataan; komentar baris `--` dibuang. */
 export function splitStatements(sql) {

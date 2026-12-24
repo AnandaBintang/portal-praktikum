@@ -7,6 +7,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import multer from "multer";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import os from "node:os";
 import { calculateLatePenalty, clearLatePenalty, findQuizReward, withQuizBonusApplied, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { warnIfPdfExtractionUnavailable } from "./server/pdfExtractor.js";
 import { generateAssignmentDetailsFromFile } from "./server/aiService.js";
@@ -17,6 +18,8 @@ import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
 import { ensureSettings, getSettings, parseSettings, prodiClasses, saveSettings } from "./server/settings.js";
 import { listAudit } from "./server/gradeAudit.js";
+import { createArchive } from "./server/backup.js";
+import { adminDbConfig } from "./server/migrate.js";
 import { listSimilarity } from "./server/similarity.js";
 import { getContact, loadContacts, notifyResubmitted, parseEmail, setContact, startNotifier } from "./server/notifications.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
@@ -201,6 +204,22 @@ app.put("/api/settings", requireManager, async (req, res) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/users", userRouter);
+// Arsip semester: seluruh tabel dan berkas unggahan dalam satu unduhan.
+app.post("/api/archive", requireManager, async (req, res, next) => {
+  if (req.user.role !== "admin") return res.status(403).json({ success: false, message: "Hanya Admin yang dapat membuat arsip." });
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "portal-unduh-"));
+  const cleanup = () => fs.rmSync(work, { recursive: true, force: true });
+  try {
+    const semester = getSettings().semester.replace(/[^A-Za-z0-9]+/g, "-") || "semester";
+    const outFile = path.join(work, `arsip-${semester}-${today()}.tar`);
+    await createArchive({ outFile, dbConfig: adminDbConfig({ ...process.env, DB_ADMIN_USER: "", DB_ADMIN_PASSWORD: "" }), uploadsDir: UPLOADS_DIR }); // server hanya memakai DB_*
+    res.download(outFile, cleanup);
+  } catch (err) {
+    cleanup();
+    next(err);
+  }
+});
+
 // Hanya baca: log audit tidak punya route ubah atau hapus.
 app.get("/api/audit", requireManager, async (req, res) => {
   if (req.user.role !== "admin") return res.status(403).json({ success: false, message: "Hanya Admin yang dapat melihat log audit." });

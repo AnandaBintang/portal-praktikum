@@ -47,6 +47,10 @@ Jadwal harian (cron, 02:00), dengan log:
 
 Salin folder `backups/` ke penyimpanan lain (mesin berbeda) secara berkala; backup di disk yang sama tidak melindungi dari kegagalan disk.
 
+## Arsip semester
+
+Admin mengunduhnya lewat **Pengaturan → Unduh Arsip Semester**: satu `.tar` berisi dump database dan folder unggahan. Server memakai `DB_*` dan perlu `mysqldump` serta `tar` di PATH. Arsip memuat hash password dan data mahasiswa: simpan terbatas. Pulihkan ke instalasi kosong dengan `pnpm restore arsip-….tar`.
+
 ## Restore
 
 ```bash

@@ -4,6 +4,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import zlib from "node:zlib";
@@ -63,10 +64,33 @@ export async function createBackup({ outDir, dbConfig, uploadsDir, keep = 14 }) 
 }
 
 /**
+ * Arsip satu berkas (.tar berisi hasil backup) untuk penutupan semester. Memuat seluruh data,
+ * termasuk hash password: perlakukan sebagai rahasia.
+ */
+export async function createArchive({ outFile, dbConfig, uploadsDir }) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "portal-arsip-"));
+  try {
+    const dir = await createBackup({ outDir: work, dbConfig, uploadsDir });
+    await run("tar", ["-cf", outFile, "-C", dir, "."]);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/**
  * Pulihkan backup ke database dan folder unggahan tujuan. Menolak bila tujuan sudah berisi data
  * kecuali force: restore tidak boleh menimpa data hidup secara tak sengaja.
  */
 export async function restoreBackup({ backupDir, dbConfig, uploadsDir, force = false }) {
+  if (fs.statSync(backupDir, { throwIfNoEntry: false })?.isFile()) {
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "portal-pulih-"));
+    try {
+      await run("tar", ["-xf", backupDir, "-C", work]);
+      return await restoreBackup({ backupDir: work, dbConfig, uploadsDir, force });
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+  }
   const dump = path.join(backupDir, "db.sql.gz");
   const uploads = path.join(backupDir, "uploads.tar.gz");
   if (!fs.existsSync(dump) || !fs.existsSync(uploads)) throw new Error(`Folder backup tidak lengkap: ${backupDir}`);

@@ -3008,6 +3008,45 @@ test("indikasi kemiripan: laporan hampir identik muncul, yang berbeda tidak; nil
   }
 });
 
+test("arsip semester: admin mengunduh satu berkas dengan user DB hak minimum; restore ke database kosong cocok barisnya", async () => {
+  await seedClasses();
+  const marker = path.join(ROOT, "uploads/submissions", `lap_arsip_${process.pid}.zip`);
+  fs.writeFileSync(marker, "PK isi arsip");
+  await sql("DROP USER IF EXISTS 'portal_dml_test'@'127.0.0.1'");
+  await sql("CREATE USER 'portal_dml_test'@'127.0.0.1' IDENTIFIED BY 'sandi-uji-arsip'");
+  await sql(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${TEST_DB.name}\`.* TO 'portal_dml_test'@'127.0.0.1'`);
+  const server = await startServer({ ...testDbEnv, DB_HOST: "127.0.0.1", DB_USER: "portal_dml_test", DB_PASSWORD: "sandi-uji-arsip", DB_ADMIN_USER: "", DB_ADMIN_PASSWORD: "" });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arsip-"));
+  const conn = await emptyDatabase("praktikum_arsip_test");
+  try {
+    const download = (cookie) => fetch(`${server.url}/api/archive`, { method: "POST", headers: cookie ? { Cookie: cookie } : {} });
+    assert.equal((await download()).status, 401);
+    const asprak = await loginReady(server, "asprak.if");
+    assert.equal((await download(asprak.cookie)).status, 403);
+
+    const admin = await loginReady(server, "admin");
+    const res = await download(admin.cookie);
+    assert.equal(res.status, 200, server.log());
+    assert.match(res.headers.get("content-disposition"), /arsip-Ganjil-2026-2027-\d{4}-\d{2}-\d{2}\.tar/);
+    const file = path.join(tmp, "arsip.tar");
+    fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+
+    await restoreBackup({ backupDir: file, dbConfig: scratchConfig("praktikum_arsip_test"), uploadsDir: path.join(tmp, "uploads") });
+    for (const table of ["students", "assignments", "submissions", "quiz_bonus", "users", "app_settings"]) {
+      const [src] = await sql(`SELECT COUNT(*) n FROM ${table}`);
+      const [[dst]] = await conn.query(`SELECT COUNT(*) n FROM ${table}`);
+      assert.equal(dst.n, src.n, `jumlah baris ${table}`);
+    }
+    assert.equal(fs.readFileSync(path.join(tmp, "uploads/submissions", path.basename(marker)), "utf8"), "PK isi arsip");
+  } finally {
+    await conn.end();
+    await server.stop();
+    await sql("DROP USER IF EXISTS 'portal_dml_test'@'127.0.0.1'");
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(marker, { force: true });
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;
