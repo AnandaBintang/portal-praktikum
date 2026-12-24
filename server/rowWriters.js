@@ -26,8 +26,8 @@ export async function upsertSubmission(db, s) {
        quiz_previous_status, quiz_previous_graded_at, quiz_previous_graded_by,
        quiz_previous_feedback, late_override_by, late_override_at, late_override_note,
        regraded_at, regrade_model, regrade_rubric,
-       group_id, group_members, is_group_leader, resubmit_unlocked_by, resubmit_unlocked_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       group_id, group_members, is_group_leader, resubmit_unlocked_by, resubmit_unlocked_at, ai_status, ai_error)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON DUPLICATE KEY UPDATE assignment_id=VALUES(assignment_id), student_nim=VALUES(student_nim),
        student_name=VALUES(student_name), student_class=VALUES(student_class), prodi=VALUES(prodi),
        submitted_at=VALUES(submitted_at), file_name=VALUES(file_name), file_path=VALUES(file_path),
@@ -48,7 +48,8 @@ export async function upsertSubmission(db, s) {
        late_override_at=VALUES(late_override_at), late_override_note=VALUES(late_override_note),
        regraded_at=VALUES(regraded_at), regrade_model=VALUES(regrade_model), regrade_rubric=VALUES(regrade_rubric),
        group_id=VALUES(group_id), group_members=VALUES(group_members), is_group_leader=VALUES(is_group_leader),
-       resubmit_unlocked_by=VALUES(resubmit_unlocked_by), resubmit_unlocked_at=VALUES(resubmit_unlocked_at)`,
+       resubmit_unlocked_by=VALUES(resubmit_unlocked_by), resubmit_unlocked_at=VALUES(resubmit_unlocked_at),
+       ai_status=VALUES(ai_status), ai_error=VALUES(ai_error)`,
     [
       str(s.id), str(s.assignmentId), str(s.studentNim), str(s.studentName),
       str(s.studentClass), str(s.prodi || "informatika"), dt(s.submittedAt),
@@ -70,6 +71,7 @@ export async function upsertSubmission(db, s) {
       dt(s.regradedAt), s.regradeModel ?? null, s.regradeRubric ?? null,
       s.groupId ?? null, jstr(s.groupMembers), s.isGroupLeader ? 1 : 0,
       s.resubmitUnlockedBy ?? null, dt(s.resubmitUnlockedAt),
+      s.aiStatus ?? null, s.aiError ? String(s.aiError).slice(0, 500) : null,
     ]
   );
 }

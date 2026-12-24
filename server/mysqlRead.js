@@ -100,6 +100,9 @@ function submissionFromRow(r) {
     resubmissionCount: Number(r.resubmission_count || 0),
   };
 
+  if (r.ai_status) out.aiStatus = r.ai_status;
+  if (r.ai_error) out.aiError = r.ai_error;
+
   const rubric = parseJson(r.rubric_scores, null);
   if (rubric !== null && rubric !== undefined) out.rubricScores = rubric;
 

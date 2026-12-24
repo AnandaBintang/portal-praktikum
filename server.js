@@ -7,9 +7,10 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import multer from "multer";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { calculateLatePenalty, clearLatePenalty, applyQuizBonus, normalizeQuizBonusEntries, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
-import { extractTextFromPdf } from "./server/pdfExtractor.js";
-import { gradeSubmissionWithAi, generateAssignmentDetailsFromFile } from "./server/aiService.js";
+import { calculateLatePenalty, clearLatePenalty, findQuizReward, withQuizBonusApplied, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
+import { warnIfPdfExtractionUnavailable } from "./server/pdfExtractor.js";
+import { generateAssignmentDetailsFromFile } from "./server/aiService.js";
+import { gradeSubmissions } from "./server/aiGrading.js";
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
@@ -209,51 +210,6 @@ app.get(["/api/templates/informatika", "/api/templates/alpro"], (_req, res) => {
 });
 
 // ── QUIZ BONUS (peringkat Quizizz mingguan per kelas) ──
-// Cari reward quiz (rank + behavior + points) seorang mahasiswa untuk assignment + kelas.
-function findQuizReward(quizRecords, assignmentId, studentClass, studentNim) {
-  const rec = (quizRecords || []).find(
-    (r) => r.assignmentId === assignmentId && r.studentClass === studentClass
-  );
-  if (!rec) return null;
-  const nim = String(studentNim).trim();
-  return normalizeQuizBonusEntries(rec).find((entry) => entry.nim === nim) || null;
-}
-
-// Terapkan efek bonus ke satu submission dan kembalikan submission baru.
-function withQuizBonusApplied(submission, reward, quizBy) {
-  const rank = Number(reward?.rank) || 0;
-  const freeLaprak = reward?.behavior === "free_laprak";
-  const alreadyRanked = Number(submission.quizRank) > 0;
-  const baseScore = Number(
-    submission.quizBaseScore ??
-    (alreadyRanked ? submission.draftScore ?? submission.rawScore : submission.finalScore ?? submission.draftScore ?? submission.rawScore) ??
-    0
-  );
-  const { score, bonus } = applyQuizBonus(baseScore, reward);
-  return {
-    ...submission,
-    quizBaseScore: baseScore,
-    quizPreviousFinalScore: alreadyRanked ? submission.quizPreviousFinalScore : submission.finalScore ?? null,
-    quizPreviousIsValidated: alreadyRanked ? submission.quizPreviousIsValidated : Boolean(submission.isValidated),
-    quizPreviousStatus: alreadyRanked ? submission.quizPreviousStatus : submission.status,
-    quizPreviousGradedAt: alreadyRanked ? submission.quizPreviousGradedAt : submission.gradedAt,
-    quizPreviousGradedBy: alreadyRanked ? submission.quizPreviousGradedBy : submission.gradedBy,
-    quizPreviousFeedback: alreadyRanked ? submission.quizPreviousFeedback : submission.feedback,
-    finalScore: score,
-    isValidated: true,
-    status: "VALIDATED",
-    gradedAt: new Date().toISOString(),
-    gradedBy: `${quizBy || "Pengajar"} (Quiz Rank ${rank}${freeLaprak ? " - Bebas Laprak" : ` +${bonus}`})`,
-    feedback: freeLaprak
-      ? `Peringkat ${rank} Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.`
-      : `Peringkat ${rank} Quizizz mingguan: bonus +${bonus} dari nilai akhir (maks 100).`,
-    quizRank: rank,
-    quizBonus: bonus,
-    quizBonusBy: quizBy || "Pengajar",
-    quizBonusAt: new Date().toISOString(),
-  };
-}
-
 app.get("/api/quiz-bonus", requireManager, async (req, res) => {
   const { assignmentId, class: studentClass } = req.query;
   let records = filterByAuthorizedClass(req.user, await loadQuizBonus(), (r) => r.studentClass);
@@ -844,26 +800,6 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
     const uploadedFilePath = path.join(SUBMISSIONS_DIR, req.file.filename);
     const publicFilePath = `/uploads/submissions/${req.file.filename}`;
 
-    // Extract report text only from PDFs; ZIP source archives are reviewed manually.
-    let pdfText = "";
-    if (req.file.originalname.toLowerCase().endsWith(".pdf")) {
-      try {
-        pdfText = await extractTextFromPdf(uploadedFilePath);
-      } catch (e) {
-        console.error(`[${req.id}] Text extract failed:`, e.message);
-      }
-    }
-
-    // Trigger AI evaluation only for readable PDF reports.
-    const gradeResult = req.file.originalname.toLowerCase().endsWith(".pdf")
-      ? await gradeSubmissionWithAi(
-          asg,
-          student,
-          pdfText || "Laporan praktikum format PDF.",
-          penalty.penaltyPoints
-        )
-      : { rawScore: 0, finalScore: 0, feedback: "Arsip ZIP diterima. Pemeriksaan kode dilakukan manual." };
-
     // GroupId: pakai yang lama jika ketua resubmit grup yang sama
     let groupId = null;
     let groupSnapshot = null;
@@ -919,18 +855,20 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
         isLate: penalty.isLate,
         daysLate: penalty.daysLate,
         penaltyPoints: penalty.penaltyPoints,
-        rawScore: gradeResult.rawScore,
-        draftScore: req.file.originalname.toLowerCase().endsWith(".pdf") ? gradeResult.finalScore : null,
-        rubricScores: gradeResult.rubricScores || undefined,
+        rawScore: null,
+        draftScore: null,
+        rubricScores: undefined,
         finalScore: null,
         isValidated: false,
-        feedback: gradeResult.feedback,
-        isAiIndicated: Boolean(gradeResult.isAiIndicated),
-        aiIndicatedReason: gradeResult.aiIndicatedReason || "",
+        feedback: "",
+        isAiIndicated: false,
+        aiIndicatedReason: "",
         status: "PENDING_REVIEW",
         gradedAt: null,
         gradedBy: "Draf Rekomendasi Sistem",
-        extractedSnippet: (pdfText || "").slice(0, 500),
+        extractedSnippet: "",
+        aiStatus: "QUEUED",
+        aiError: null,
         isResubmission,
         resubmittedAt: isResubmission ? submittedAt : undefined,
         previousSubmittedAt: previousSubmissionInfo?.previousSubmittedAt,
@@ -954,40 +892,9 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
       }
     }
 
-    // Jika bonus quiz sudah dicatat sebelum mahasiswa upload,
-    // terapkan bonus ke submission yang baru masuk (per anggota).
-    const quizRecordsForUpload = await loadQuizBonus({ assignmentId });
-    for (const tid of touchedIds) {
-      const savedIdx = submissions.findIndex((s) => s.id === tid);
-      if (savedIdx === -1) continue;
-      const quizRecords = quizRecordsForUpload;
-      const reward = findQuizReward(quizRecords, assignmentId, submissions[savedIdx].studentClass, submissions[savedIdx].studentNim);
-      if (reward) {
-        // Nilai dasar = draf sistem dari penilaian berkas yang baru diupload.
-        // withQuizBonusApplied menghitung dari finalScore, jadi set dulu
-        // finalScore sementara ke draf agar bonus dihitung dari draf baru.
-        const rec = quizRecords.find(
-          (r) => r.assignmentId === assignmentId && r.studentClass === submissions[savedIdx].studentClass
-        );
-        const bonusBy = rec?.createdBy || submissions[savedIdx].quizBonusBy || "Pengajar";
-        const draftBase = submissions[savedIdx].draftScore ?? gradeResult.finalScore ?? 0;
-        const prevFeedback = submissions[savedIdx].feedback;
-        submissions[savedIdx] = withQuizBonusApplied(
-          { ...submissions[savedIdx], finalScore: draftBase },
-          reward,
-          bonusBy
-        );
-        if (reward.behavior !== "free_laprak") {
-          // Pertahankan catatan draf berkas, tambah info bonus di belakang
-          submissions[savedIdx] = {
-            ...submissions[savedIdx],
-            feedback: `${prevFeedback} Bonus Quiz Rank ${reward.rank} diterapkan otomatis.`,
-          };
-        }
-      }
-    }
-
     await repo.saveSubmissionChanges(submissionsBefore, submissions);
+    // Draf (dan bonus quiz yang menunggu draf) diisi setelah berkas tersimpan.
+    await gradeSubmissions(touchedIds[0]).catch((err) => console.error(`[${req.id}] Penilaian otomatis gagal:`, err));
 
     // Berkas lama dibuang setelah record baru tersimpan, kecuali masih dipakai submission lain (berkas kelompok).
     for (const oldPath of replacedFiles) {
@@ -1021,6 +928,19 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
   } catch (err) {
     next(err);
   }
+});
+
+// Coba ulang penilaian otomatis (hanya untuk draf; nilai tervalidasi tidak disentuh).
+app.post("/api/submissions/:id/ai-retry", requireManager, async (req, res) => {
+  const [target] = await loadSubmissionsWhere({ id: req.params.id });
+  if (!target) return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
+  if (!isClassAuthorized(req.user, target.studentClass)) return forbidScope(res, "menilai ulang pengumpulan ini");
+  if (target.isValidated) {
+    return res.status(409).json({ success: false, message: "Nilai sudah divalidasi, tidak dinilai ulang otomatis." });
+  }
+  await gradeSubmissions(target.id);
+  const [updated] = await loadSubmissionsWhere({ id: target.id });
+  res.json({ success: true, data: presentSubmission(updated) });
 });
 
 // Asprak Override / Regrade & Validation Endpoint
@@ -1341,5 +1261,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   attachOnsiteTerminal(server);
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
+    warnIfPdfExtractionUnavailable();
   });
 }

@@ -33,6 +33,8 @@ export interface SubmissionItem {
   rawScore?: number;
   draftScore?: number;
   rubricScores?: RubricScores;
+  aiStatus?: "QUEUED" | "GRADING" | "DONE" | "FAILED" | "MANUAL";
+  aiError?: string;
   finalScore?: number | null;
   feedback?: string;
   status: string;
@@ -90,7 +92,8 @@ export const GradingModal: React.FC<GradingModalProps> = ({
     if (sub.isValidated && sub.finalScore !== null && sub.finalScore !== undefined) {
       return sub.finalScore;
     }
-    return sub.draftScore ?? sub.rawScore ?? 75;
+    // 0 = belum ada nilai (draf sistem tidak pernah di bawah 2); pengajar wajib mengisi dulu.
+    return sub.draftScore ?? sub.rawScore ?? 0;
   };
 
   const [score, setScore] = useState<number>(() => getInitialScore(submission));
@@ -597,7 +600,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
               <span className="text-[10px] font-mono text-slate-500 block">
                 {isBd ? "Skor Rubrik Draf" : "Skor Kualitas Draf"}
               </span>
-              <span className="text-lg font-bold text-slate-900 font-mono">{submission.rawScore ?? 75}</span>
+              <span className="text-lg font-bold text-slate-900 font-mono">{submission.rawScore ?? "-"}</span>
               <span className="text-[10px] text-slate-400 block">Skor Riil (0-100)</span>
             </div>
 
@@ -612,11 +615,17 @@ export const GradingModal: React.FC<GradingModalProps> = ({
             <div>
               <span className="text-[10px] font-mono text-slate-500 block">Usulan Draf Nilai</span>
               <span className="text-xl font-extrabold text-[#8a0b26] font-mono">
-                {submission.draftScore ?? submission.rawScore ?? 75}
+                {submission.draftScore ?? submission.rawScore ?? "-"}
               </span>
               <span className="text-[10px] text-slate-500 block font-medium">Bahan Asistensi</span>
             </div>
           </div>
+
+          {submission.aiError && (
+            <p role="status" className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              Belum dinilai otomatis: {submission.aiError}
+            </p>
+          )}
 
           {/* AI Indicated Banner */}
           {submission.isAiIndicated && (
@@ -767,7 +776,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSaving}
+              disabled={isSaving || score === 0}
               className="px-6 py-2.5 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white font-bold text-xs shadow-md transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
             >
               <FloppyDisk size={16} weight="bold" />

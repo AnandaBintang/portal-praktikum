@@ -313,7 +313,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   const prompt = buildGradingPrompt(
     { title: "Week 1", description: "Buat skema relasi perpustakaan lengkap." },
     { nim: "9900000001", name: "Mahasiswa Uji" },
-    "isi laporan uji",
     "bisnis-digital"
   );
   assert.strictEqual(prompt.includes("Tugas Guided"), false, "Prompt BD tidak boleh lagi memakai aspek guided");
@@ -326,7 +325,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   const promptIf = buildGradingPrompt(
     { title: "Week 1", description: "Buat program Golang." },
     { nim: "9900000002", name: "Mahasiswa Uji" },
-    "isi laporan uji",
     "informatika"
   );
   assert.ok(promptIf.includes("86"), "Prompt Informatika harus memuat target 86-100");
@@ -1300,6 +1298,13 @@ func main() {
   } finally {
     if (previous === undefined) delete process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS;
     else process.env.ONSITE_RUNNER_IDLE_TIMEOUT_MS = previous;
+  }
+}
+
+// --- Parser AI: respons tak terbaca tidak boleh menghasilkan skor tebakan ---
+{
+  for (const output of ["", "maaf, tidak bisa", '{"feedback":"tanpa skor"}']) {
+    assert.strictEqual(parseAiGradingResponse(output).rawScore, null, JSON.stringify(output));
   }
 }
 

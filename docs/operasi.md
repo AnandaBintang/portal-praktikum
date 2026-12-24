@@ -1,5 +1,9 @@
 # Operasi: migrasi, backup, restore
 
+## Ekstraksi PDF (penilaian otomatis)
+
+Butuh Python 3 dengan `pypdf`: `pip install -r requirements.txt` (atau pakai venv dan setel `PDF_PYTHON=/path/venv/bin/python`). Tanpa itu server memperingatkan saat start dan setiap laporan ditandai untuk penilaian manual.
+
 ## Migrasi skema
 
 Skema berubah lewat berkas di `db/migrations/NNNN_nama.sql`; runner menjalankannya berurutan, tepat satu kali, dan mencatatnya di tabel `schema_migrations`.

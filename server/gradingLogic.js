@@ -221,7 +221,8 @@ export function reconcileQuizBonusSubmissions(submissions, assignmentId, student
     if (nextRank) handled.add(nim);
     if (auto && !nextRank) continue;
 
-    const baseScore = Number(source.quizBaseScore ?? source.draftScore ?? source.rawScore ?? 0);
+    const base = source.quizBaseScore ?? source.draftScore ?? source.rawScore ?? (oldRank ? null : source.finalScore);
+    const baseScore = Number(base ?? 0);
     const restored = oldRank || auto
       ? {
           ...source,
@@ -234,7 +235,8 @@ export function reconcileQuizBonusSubmissions(submissions, assignmentId, student
         }
       : { ...source };
     for (const key of ["quizRank", "quizBonus", "quizBonusBy", "quizBonusAt", "quizAutoSubmission", "quizBaseScore", "quizPreviousFinalScore", "quizPreviousIsValidated", "quizPreviousStatus", "quizPreviousGradedAt", "quizPreviousGradedBy", "quizPreviousFeedback"]) delete restored[key];
-    if (!nextRank) {
+    // Belum ada draf maupun nilai: bonus poin menunggu penilaian, bukan menjadi nilai akhir.
+    if (!nextRank || (base == null && reward.behavior !== "free_laprak")) {
       rows.push(restored);
       continue;
     }
@@ -427,7 +429,52 @@ export function detectAiIndicators(text) {
   return { isAiIndicated: false, aiIndicatedReason: "" };
 }
 
-export function buildGradingPrompt(assignment, student, pdfText, prodi = "informatika") {
+/** Cari reward quiz (rank + behavior + points) seorang mahasiswa untuk assignment + kelas. */
+export function findQuizReward(quizRecords, assignmentId, studentClass, studentNim) {
+  const rec = (quizRecords || []).find(
+    (r) => r.assignmentId === assignmentId && r.studentClass === studentClass
+  );
+  if (!rec) return null;
+  const nim = String(studentNim).trim();
+  return normalizeQuizBonusEntries(rec).find((entry) => entry.nim === nim) || null;
+}
+
+/** Terapkan efek bonus ke satu submission; bonus poin tanpa nilai dasar tidak mengubah apa pun. */
+export function withQuizBonusApplied(submission, reward, quizBy) {
+  const rank = Number(reward?.rank) || 0;
+  const freeLaprak = reward?.behavior === "free_laprak";
+  const alreadyRanked = Number(submission.quizRank) > 0;
+  const base =
+    submission.quizBaseScore ??
+    (alreadyRanked ? submission.draftScore ?? submission.rawScore : submission.finalScore ?? submission.draftScore ?? submission.rawScore);
+  if (base == null && !freeLaprak) return submission;
+  const baseScore = Number(base ?? 0);
+  const { score, bonus } = applyQuizBonus(baseScore, reward);
+  return {
+    ...submission,
+    quizBaseScore: baseScore,
+    quizPreviousFinalScore: alreadyRanked ? submission.quizPreviousFinalScore : submission.finalScore ?? null,
+    quizPreviousIsValidated: alreadyRanked ? submission.quizPreviousIsValidated : Boolean(submission.isValidated),
+    quizPreviousStatus: alreadyRanked ? submission.quizPreviousStatus : submission.status,
+    quizPreviousGradedAt: alreadyRanked ? submission.quizPreviousGradedAt : submission.gradedAt,
+    quizPreviousGradedBy: alreadyRanked ? submission.quizPreviousGradedBy : submission.gradedBy,
+    quizPreviousFeedback: alreadyRanked ? submission.quizPreviousFeedback : submission.feedback,
+    finalScore: score,
+    isValidated: true,
+    status: "VALIDATED",
+    gradedAt: new Date().toISOString(),
+    gradedBy: `${quizBy || "Pengajar"} (Quiz Rank ${rank}${freeLaprak ? " - Bebas Laprak" : ` +${bonus}`})`,
+    feedback: freeLaprak
+      ? `Peringkat ${rank} Quizizz mingguan: bebas laporan praktikum, nilai otomatis 100.`
+      : `Peringkat ${rank} Quizizz mingguan: bonus +${bonus} dari nilai akhir (maks 100).`,
+    quizRank: rank,
+    quizBonus: bonus,
+    quizBonusBy: quizBy || "Pengajar",
+    quizBonusAt: new Date().toISOString(),
+  };
+}
+
+export function buildGradingPrompt(assignment, student, prodi = "informatika") {
   if (prodi === "bisnis-digital") {
     return `Anda adalah asisten dosen penilai praktikum Sistem Basis Data untuk Program Studi S1 Bisnis Digital.
 Tugas Mahasiswa: "${assignment.title}"
@@ -457,10 +504,7 @@ Prinsip Penilaian Longgar (wajib dipatuhi):
 Deteksi AI (AI Indicated):
 Periksa apakah laporan memuat teks yang di-generate langsung oleh AI tanpa diedit mahasiswa.
 
-Laporan Praktikum Mahasiswa (${student.nim} - ${student.name}):
-"""
-${pdfText.slice(0, 7000)}
-"""
+Laporan milik ${student.nim} - ${student.name} ada pada pesan berikutnya.
 
 Keluarkan HANYA JSON murni tanpa markdown lain:
 {
@@ -508,10 +552,7 @@ Catatan Tambahan:
 - Jangan mengurangi nilai karena keterlambatan waktu, karena penalti waktu (-5 per hari) dihitung terpisah oleh sistem.
 - Berikan feedback evaluasi yang objektif, konstruktif, dan to-the-point dalam Bahasa Indonesia (2-3 kalimat) merujuk pada 4 kriteria rubrik di atas.
 
-Laporan Praktikum Mahasiswa (${student.nim} - ${student.name}):
-"""
-${pdfText.slice(0, 7000)}
-"""
+Laporan milik ${student.nim} - ${student.name} ada pada pesan berikutnya.
 
 Keluarkan HANYA JSON murni tanpa markdown lain:
 {
@@ -523,21 +564,8 @@ Keluarkan HANYA JSON murni tanpa markdown lain:
 }
 
 export function parseAiGradingResponse(rawOutput, prodi = "informatika") {
-  if (!rawOutput) {
-    return {
-      rawScore: 75,
-      feedback: "Laporan berhasil dikumpulkan.",
-      isAiIndicated: false,
-      aiIndicatedReason: "",
-      rubricScores: prodi === "bisnis-digital" ? {
-        strukturLaporan: 75,
-        tugasGuided: 75,
-        tugasUnguided: 75,
-        analisisPemahaman: 75,
-        kreativitasInisiatif: 75,
-      } : undefined,
-    };
-  }
+  const unreadable = { rawScore: null, feedback: "", isAiIndicated: false, aiIndicatedReason: "" };
+  if (!rawOutput) return unreadable;
 
   let parsed = null;
   try {
@@ -552,7 +580,7 @@ export function parseAiGradingResponse(rawOutput, prodi = "informatika") {
   }
 
   if (parsed && typeof parsed === "object") {
-    let rawScore = 75;
+    let rawScore = null;
     let rubricScores = undefined;
 
     if (prodi === "bisnis-digital" && parsed.rubricScores && typeof parsed.rubricScores === "object") {
@@ -581,17 +609,5 @@ export function parseAiGradingResponse(rawOutput, prodi = "informatika") {
     };
   }
 
-  return {
-    rawScore: 75,
-    feedback: "Format evaluasi standar.",
-    isAiIndicated: false,
-    aiIndicatedReason: "",
-    rubricScores: prodi === "bisnis-digital" ? {
-      strukturLaporan: 75,
-      tugasGuided: 75,
-      tugasUnguided: 75,
-      analisisPemahaman: 75,
-      kreativitasInisiatif: 75,
-    } : undefined,
-  };
+  return unreadable;
 }

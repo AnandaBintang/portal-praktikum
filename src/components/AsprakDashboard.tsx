@@ -174,6 +174,21 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
     }
   };
 
+  const [retrySubId, setRetrySubId] = useState<string | null>(null);
+  const handleAiRetry = async (sub: SubmissionItem) => {
+    setRetrySubId(sub.id);
+    try {
+      const response = await fetch(`/api/submissions/${sub.id}/ai-retry`, { method: "POST" });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.message || "Gagal mencoba ulang penilaian.");
+      onRefresh();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Gagal mencoba ulang penilaian.");
+    } finally {
+      setRetrySubId(null);
+    }
+  };
+
   // Nilai VALIDATED terkunci terhadap pengumpulan ulang; membuka kunci memungkinkan mahasiswa menimpanya satu kali.
   const handleUnlockResubmit = async (sub: SubmissionItem) => {
     const ok = window.confirm(
@@ -707,7 +722,23 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
                       {/* Draft System Score */}
                       <td className="py-3 px-4 font-mono">
-                        {sub ? (
+                        {sub && sub.draftScore == null && sub.aiStatus && sub.aiStatus !== "DONE" ? (
+                          <div className="space-y-1" title={sub.aiError}>
+                            <span className="text-[11px] font-semibold text-amber-700 block">
+                              {sub.aiStatus === "QUEUED" ? "Antri dinilai" : sub.aiStatus === "GRADING" ? "Sedang dinilai" : "Belum dinilai otomatis"}
+                            </span>
+                            {(sub.aiStatus === "FAILED" || sub.aiStatus === "MANUAL") && !sub.isValidated && (
+                              <button
+                                type="button"
+                                onClick={() => handleAiRetry(sub)}
+                                disabled={retrySubId === sub.id}
+                                className="text-[11px] underline text-[#8a0b26] cursor-pointer disabled:opacity-50"
+                              >
+                                {retrySubId === sub.id ? "Menilai..." : "Coba ulang"}
+                              </button>
+                            )}
+                          </div>
+                        ) : sub ? (
                           <div className="flex items-center gap-1.5" title="Draf rekomendasi sistem (wajib direviu pengajar)">
                             <Robot size={15} className="text-[#8a0b26]" />
                             <span className="text-slate-700 font-bold">
