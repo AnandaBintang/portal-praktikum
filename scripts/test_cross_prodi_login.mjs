@@ -2,7 +2,7 @@ import puppeteer from "puppeteer-core";
 
 async function run() {
   const browser = await puppeteer.launch({
-    executablePath: "/snap/bin/chromium",
+    executablePath: process.env.CHROME_PATH || "/snap/bin/chromium",
     args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
     defaultViewport: { width: 1280, height: 950 },
   });
@@ -24,7 +24,7 @@ async function run() {
   await new Promise((r) => setTimeout(r, 400));
 
   await page.type('input[placeholder="admin"]', "asprak.bd01");
-  await page.type('input[type="password"]', "***REMOVED***");
+  await page.type('input[type="password"]', process.env.UI_PASSWORD);
   await page.keyboard.press("Enter");
   await new Promise((r) => setTimeout(r, 800));
 
@@ -49,7 +49,7 @@ async function run() {
   await new Promise((r) => setTimeout(r, 400));
 
   await page.type('input[placeholder="admin"]', "asprak.if");
-  await page.type('input[type="password"]', "***REMOVED***");
+  await page.type('input[type="password"]', process.env.UI_PASSWORD);
   await page.keyboard.press("Enter");
   await new Promise((r) => setTimeout(r, 800));
 
@@ -74,7 +74,7 @@ async function run() {
   await new Promise((r) => setTimeout(r, 400));
 
   await page.type('input[placeholder="admin"]', "asprak.bd05");
-  await page.type('input[type="password"]', "***REMOVED***");
+  await page.type('input[type="password"]', process.env.UI_PASSWORD);
   await page.keyboard.press("Enter");
   await new Promise((r) => setTimeout(r, 800));
 

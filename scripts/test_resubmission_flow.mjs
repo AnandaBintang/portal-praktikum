@@ -9,7 +9,7 @@ async function run() {
   );
 
   const browser = await puppeteer.launch({
-    executablePath: "/snap/bin/chromium",
+    executablePath: process.env.CHROME_PATH || "/snap/bin/chromium",
     args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
     defaultViewport: { width: 1280, height: 950 },
   });

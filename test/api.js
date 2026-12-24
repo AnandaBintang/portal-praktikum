@@ -3012,9 +3012,9 @@ test("arsip semester: admin mengunduh satu berkas dengan user DB hak minimum; re
   await seedClasses();
   const marker = path.join(ROOT, "uploads/submissions", `lap_arsip_${process.pid}.zip`);
   fs.writeFileSync(marker, "PK isi arsip");
-  await sql("DROP USER IF EXISTS 'portal_dml_test'@'127.0.0.1'");
-  await sql("CREATE USER 'portal_dml_test'@'127.0.0.1' IDENTIFIED BY 'sandi-uji-arsip'");
-  await sql(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${TEST_DB.name}\`.* TO 'portal_dml_test'@'127.0.0.1'`);
+  await sql("DROP USER IF EXISTS 'portal_dml_test'@'%'");
+  await sql("CREATE USER 'portal_dml_test'@'%' IDENTIFIED BY 'sandi-uji-arsip'");
+  await sql(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${TEST_DB.name}\`.* TO 'portal_dml_test'@'%'`);
   const server = await startServer({ ...testDbEnv, DB_HOST: "127.0.0.1", DB_USER: "portal_dml_test", DB_PASSWORD: "sandi-uji-arsip", DB_ADMIN_USER: "", DB_ADMIN_PASSWORD: "" });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "arsip-"));
   const conn = await emptyDatabase("praktikum_arsip_test");
@@ -3041,7 +3041,7 @@ test("arsip semester: admin mengunduh satu berkas dengan user DB hak minimum; re
   } finally {
     await conn.end();
     await server.stop();
-    await sql("DROP USER IF EXISTS 'portal_dml_test'@'127.0.0.1'");
+    await sql("DROP USER IF EXISTS 'portal_dml_test'@'%'");
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(marker, { force: true });
   }
