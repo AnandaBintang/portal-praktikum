@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { calculateLatePenalty, clearLatePenalty, findQuizReward, withQuizBonusApplied, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { warnIfPdfExtractionUnavailable } from "./server/pdfExtractor.js";
 import { generateAssignmentDetailsFromFile } from "./server/aiService.js";
-import { gradeSubmissions } from "./server/aiGrading.js";
+import { enqueueGrading, startGradingWorker } from "./server/aiGrading.js";
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
@@ -893,8 +893,8 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
     }
 
     await repo.saveSubmissionChanges(submissionsBefore, submissions);
-    // Draf (dan bonus quiz yang menunggu draf) diisi setelah berkas tersimpan.
-    await gradeSubmissions(touchedIds[0]).catch((err) => console.error(`[${req.id}] Penilaian otomatis gagal:`, err));
+    // Draf (dan bonus quiz yang menunggu draf) diisi di latar belakang; baris sudah berstatus QUEUED.
+    await enqueueGrading(touchedIds).catch((err) => console.error(`[${req.id}] Antrean penilaian:`, err.message));
 
     // Berkas lama dibuang setelah record baru tersimpan, kecuali masih dipakai submission lain (berkas kelompok).
     for (const oldPath of replacedFiles) {
@@ -938,7 +938,13 @@ app.post("/api/submissions/:id/ai-retry", requireManager, async (req, res) => {
   if (target.isValidated) {
     return res.status(409).json({ success: false, message: "Nilai sudah divalidasi, tidak dinilai ulang otomatis." });
   }
-  await gradeSubmissions(target.id);
+  // Sudah antri atau sedang dinilai: biarkan, agar tidak dinilai dua kali.
+  if (target.aiStatus !== "QUEUED" && target.aiStatus !== "GRADING") {
+    const group = target.groupId
+      ? await loadSubmissionsWhere({ assignmentId: target.assignmentId, groupId: target.groupId })
+      : [target];
+    await enqueueGrading(group.filter((s) => s.filePath === target.filePath).map((s) => s.id));
+  }
   const [updated] = await loadSubmissionsWhere({ id: target.id });
   res.json({ success: true, data: presentSubmission(updated) });
 });
@@ -1262,5 +1268,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`Praktikum Alpro 1 Portal server listening on port ${PORT}`);
     warnIfPdfExtractionUnavailable();
+    startGradingWorker().catch((err) => console.warn("Antrean penilaian tidak berjalan:", err.message));
   });
 }

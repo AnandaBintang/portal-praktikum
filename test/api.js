@@ -2298,9 +2298,9 @@ test("migrasi: database kosong dibuat dari skema terkini, dijalankan sekali, sta
     assert.deepEqual(status.modified, ["9999_uji-kolom.sql"]);
 
     // Migrasi rusak menghentikan runner dengan pesan jelas dan tidak dicatat.
-    fs.writeFileSync(path.join(tmp, "0012_rusak.sql"), "ALTER TABLE tabel_tidak_ada ADD COLUMN x INT;\n");
-    await assert.rejects(migrate(conn, { dir: tmp }), /0012_rusak\.sql gagal/);
-    assert.ok(!(await migrationStatus(conn, { dir: tmp })).applied.some((a) => a.version === "0012"));
+    fs.writeFileSync(path.join(tmp, "9998_rusak.sql"), "ALTER TABLE tabel_tidak_ada ADD COLUMN x INT;\n");
+    await assert.rejects(migrate(conn, { dir: tmp }), /9998_rusak\.sql gagal/);
+    assert.ok(!(await migrationStatus(conn, { dir: tmp })).applied.some((a) => a.version === "9998"));
   } finally {
     await conn.end();
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -2605,6 +2605,69 @@ test("bonus quiz poin tidak memvalidasi submission yang belum punya draf; ditera
     row = await gradedSub(["DONE"]);
     assert.equal(Number(row.final_score), 65, "draf 60 + bonus 5");
     assert.equal(Number(row.is_validated), 1);
+  } finally {
+    await server.stop();
+    await ai.close();
+  }
+});
+
+test("upload langsung dijawab; status antri/menilai/selesai terlihat lewat API dan pekerjaan yang sama tidak dinilai dua kali", async () => {
+  const ai = await startFakeAi({ delayMs: 2500 });
+  await seedUpload();
+  const server = await startServer(ai.env);
+  try {
+    const asprak = await loginReady(server, "asprak.if");
+    const started = Date.now();
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    assert.ok(Date.now() - started < 2000, `upload menunggu AI: ${Date.now() - started} ms`);
+
+    const view = async () => (await asprak.request("GET", "/api/submissions")).body.data[0];
+    const first = await view();
+    assert.ok(["QUEUED", "GRADING"].includes(first.aiStatus), first.aiStatus);
+    await gradedSub(["GRADING"]);
+    for (let i = 0; i < 2; i++) assert.equal((await asprak.request("POST", `/api/submissions/${first.id}/ai-retry`)).status, 200);
+    await gradedSub(["DONE"]);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(ai.requests.length, 1);
+    assert.equal((await view()).draftScore, 88);
+  } finally {
+    await server.stop();
+    await ai.close();
+  }
+});
+
+test("kegagalan AI transien diulang otomatis dengan backoff, lalu gagal setelah jatah habis", async () => {
+  const ai = await startFakeAi();
+  await seedUpload();
+  const server = await startServer({ ...ai.env, AI_RETRY_DELAYS_MS: "50,50" });
+  try {
+    ai.failTimes = 1;
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    assert.equal(Number((await gradedSub(["DONE"])).draft_score), 88);
+    assert.equal(ai.requests.length, 2);
+
+    ai.requests.length = 0;
+    ai.mode = "error";
+    assert.equal((await sendReport(server, "laporan baru")).status, 200);
+    const row = await gradedSub(["FAILED"]);
+    assert.equal(ai.requests.length, 3, "satu percobaan + dua ulangan");
+    assert.match(row.ai_error, /503/);
+  } finally {
+    await server.stop();
+    await ai.close();
+  }
+});
+
+test("penilaian yang belum selesai dilanjutkan setelah server restart", async () => {
+  const ai = await startFakeAi({ delayMs: 3000 });
+  await seedUpload();
+  let server = await startServer(ai.env);
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["GRADING"]);
+    await server.stop();
+    server = await startServer(ai.env);
+    assert.equal(Number((await gradedSub(["DONE"])).draft_score), 88);
   } finally {
     await server.stop();
     await ai.close();

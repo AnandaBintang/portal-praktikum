@@ -174,6 +174,13 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
     }
   };
 
+  // Selama ada penilaian di latar belakang, muat ulang berkala agar statusnya ikut berubah.
+  useEffect(() => {
+    if (!submissions.some((s) => s.aiStatus === "QUEUED" || s.aiStatus === "GRADING")) return;
+    const timer = setTimeout(onRefresh, 5000);
+    return () => clearTimeout(timer);
+  }, [submissions]);
+
   const [retrySubId, setRetrySubId] = useState<string | null>(null);
   const handleAiRetry = async (sub: SubmissionItem) => {
     setRetrySubId(sub.id);
