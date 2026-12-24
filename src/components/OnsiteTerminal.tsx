@@ -313,7 +313,7 @@ export default function OnsiteTerminal({
               className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1"
             >
               <Play size={12} weight="fill" />
-              {exit || error || status === "exited" ? "Jalankan Lagi" : "Mulai Terminal"}
+              {exit || error || status === "exited" ? "Jalankan Lagi" : "Jalankan"}
             </button>
           )}
         </div>
@@ -322,9 +322,9 @@ export default function OnsiteTerminal({
       <div className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
         <pre
           ref={outputRef}
-          className="h-52 overflow-auto p-3 text-[11px] leading-relaxed font-mono text-slate-100 whitespace-pre-wrap break-words"
+          className="h-28 overflow-auto p-3 text-[11px] leading-relaxed font-mono text-slate-100 whitespace-pre-wrap break-words"
         >
-          {output || (isActive ? "Menunggu output..." : "Belum ada output. Klik Mulai Terminal untuk menjalankan kode.")}
+          {output || (isActive ? "Menunggu output..." : "Belum ada output. Klik Jalankan; input program diketik di bawah.")}
         </pre>
       </div>
 

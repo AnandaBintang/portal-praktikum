@@ -139,7 +139,10 @@ export default function OnsiteStudentPage() {
   const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedInfo, setSubmittedInfo] = useState<SubmittedInfo | null>(null);
+  const [hasUnsaved, setHasUnsaved] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
 
+  const unsavedRef = useRef<Set<string>>(new Set());
   const answersRef = useRef<Record<string, AnswerState>>({});
   const questionsRef = useRef<StudentOnsiteQuestion[]>([]);
   const activeIndexRef = useRef(0);
@@ -299,6 +302,8 @@ export default function OnsiteStudentPage() {
     submittingRef.current = false;
     autoSubmitRef.current = false;
     burstRef.current = {};
+    unsavedRef.current.clear();
+    setHasUnsaved(false);
     setStage("live");
   };
 
@@ -395,6 +400,11 @@ export default function OnsiteStudentPage() {
       saveTimersRef.current.delete(questionId);
     }
     setSaveState("saving");
+    const markUnsaved = (failed: boolean) => {
+      if (failed) unsavedRef.current.add(questionId);
+      else unsavedRef.current.delete(questionId);
+      setHasUnsaved(unsavedRef.current.size > 0);
+    };
     try {
       const res = await attemptFetch(`/api/onsite/attempts/${id}/answers/${questionId}`, {
         method: "PUT",
@@ -413,8 +423,12 @@ export default function OnsiteStudentPage() {
       if (!res.ok || !payload.success) {
         throw new Error(payload.message || "Gagal menyimpan jawaban.");
       }
+      const wasUnsaved = unsavedRef.current.has(questionId);
+      markUnsaved(false);
       setSavedAt(payload.data?.savedAt || new Date().toISOString());
       setSaveState("saved");
+      // Simpan yang sempat gagal berarti koneksi baru pulih: ambil juga jam dan batas waktu terbaru.
+      if (wasUnsaved) void resyncClock();
       if (payload.data?.serverNow) {
         const newOffset = new Date(payload.data.serverNow).getTime() - Date.now();
         setServerOffset(newOffset);
@@ -424,10 +438,65 @@ export default function OnsiteStudentPage() {
       }
       return true;
     } catch {
+      markUnsaved(true);
       setSaveState("error");
       return false;
     }
   };
+
+  /** Sinkronkan jam dan batas waktu dengan server (resume tidak mengubah apa pun di server). */
+  const resyncClock = async () => {
+    const id = attemptIdRef.current;
+    if (!id || stageRef.current !== "live" || submittedRef.current) return;
+    try {
+      const res = await attemptFetch(`/api/onsite/attempts/${id}/resume`, { method: "POST" });
+      const payload = await res.json();
+      if (!res.ok || !payload.success) return;
+      const data = payload.data as StudentOnsiteLivePayload | StudentOnsiteSubmittedPayload;
+      if (data.submitted) {
+        applySubmittedPayload(data);
+        return;
+      }
+      setServerOffset(new Date(data.serverNow).getTime() - Date.now());
+      setEndsAtIso(data.assessment.endsAt);
+    } catch {
+      /* masih terputus; dicoba lagi saat koneksi pulih */
+    }
+  };
+
+  /** Simpan ulang yang gagal dan sinkronkan jam. */
+  const reconnectRef = useRef(() => {});
+  reconnectRef.current = () => {
+    for (const questionId of [...unsavedRef.current]) void saveQuestion(questionId);
+    void resyncClock();
+  };
+
+  useEffect(() => {
+    if (stage !== "live") return;
+    const onOnline = () => {
+      setIsOnline(true);
+      reconnectRef.current();
+    };
+    const onOffline = () => setIsOnline(false);
+    const onVisible = () => {
+      if (!document.hidden) reconnectRef.current();
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [stage]);
+
+  // Server bisa mati tanpa browser menjadi "offline": ulangi berkala selama ada yang belum tersimpan.
+  useEffect(() => {
+    if (stage !== "live" || !hasUnsaved) return;
+    const timer = window.setInterval(() => reconnectRef.current(), 5000);
+    return () => window.clearInterval(timer);
+  }, [stage, hasUnsaved]);
 
   const queueSave = (questionId: string) => {
     const existing = saveTimersRef.current.get(questionId);
@@ -460,9 +529,14 @@ export default function OnsiteStudentPage() {
     setSubmitError("");
     try {
       if (flushActive) {
+        // Semua yang belum sampai ke server: soal aktif, yang gagal, dan yang masih menunggu autosave.
+        const pending = new Set([...unsavedRef.current, ...saveTimersRef.current.keys()]);
         const activeQuestion = questionsRef.current[activeIndexRef.current];
-        if (activeQuestion) {
-          await saveQuestion(activeQuestion.id);
+        if (activeQuestion) pending.add(activeQuestion.id);
+        const saved = await Promise.all([...pending].map(saveQuestion));
+        // Kumpul manual dibatalkan agar jawaban tidak hilang; saat waktu habis tetap dikumpulkan.
+        if (saved.includes(false) && !autoSubmitRef.current) {
+          throw new Error("Sebagian jawaban belum tersimpan. Periksa koneksi, lalu kumpulkan lagi.");
         }
       }
       const id = attemptIdRef.current;
@@ -521,7 +595,7 @@ export default function OnsiteStudentPage() {
       setIntegrityWarning(
         type === "tab_hidden"
           ? "Sistem mencatat Anda berpindah tab. Tetap fokus pada asesmen."
-          : "Sistem mencatat Anda keluar dari mode layar penuh."
+          : "Anda keluar dari layar penuh. Ini dicatat sebagai Event Integritas yang akan ditinjau pengelola."
       );
     };
     const handleVisibility = () => {
@@ -545,8 +619,10 @@ export default function OnsiteStudentPage() {
 
   useEffect(() => {
     if (stage !== "live") return;
-    const flushOnUnload = () => {
+    const flushOnUnload = (event: BeforeUnloadEvent) => {
       if (submittedRef.current) return;
+      event.preventDefault();
+      event.returnValue = ""; // browser menampilkan konfirmasi sebelum tab ditutup atau dimuat ulang
       const id = attemptIdRef.current;
       const q = questionsRef.current[activeIndexRef.current];
       const answer = q ? answersRef.current[q.id] : null;
@@ -818,7 +894,7 @@ export default function OnsiteStudentPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f1f5f9] text-slate-900 font-sans flex flex-col">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#f1f5f9] text-slate-900 font-sans flex flex-col">
       <div className="lg:hidden bg-amber-50 border-b border-amber-200 px-4 py-2 text-[11px] text-amber-800 flex items-start gap-2">
         <WarningCircle size={15} weight="fill" className="shrink-0 mt-0.5" />
         <span>Layar sempit terdeteksi. Editor livecode nyaman dipakai di layar minimal 1024px.</span>
@@ -877,6 +953,18 @@ export default function OnsiteStudentPage() {
         </div>
       )}
 
+      {(hasUnsaved || !isOnline) && (
+        <div role="alert" className="bg-amber-100 border-b border-amber-300 px-4 sm:px-6 py-2 text-xs font-semibold text-amber-900 flex items-center gap-2">
+          <WarningCircle size={15} weight="fill" className="shrink-0" />
+          <span>
+            {!isOnline ? "Koneksi terputus. " : ""}
+            {hasUnsaved
+              ? "Jawaban belum tersimpan ke server; dicoba lagi otomatis. Jangan tutup halaman ini."
+              : "Jawaban akan disimpan setelah koneksi pulih."}
+          </span>
+        </div>
+      )}
+
       {submitError && (
         <div className="bg-rose-50 border-b border-rose-200 px-4 sm:px-6 py-2.5 text-xs text-rose-700 flex items-center justify-between gap-3">
           <span>{submitError}</span>
@@ -891,8 +979,8 @@ export default function OnsiteStudentPage() {
         </div>
       )}
 
-      <div className="flex-1 max-w-[1500px] w-full mx-auto px-3 sm:px-5 py-4 grid grid-cols-1 lg:grid-cols-[220px_1fr] gap-4">
-        <aside className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 h-fit lg:sticky lg:top-[84px]">
+      <div className="flex-1 lg:min-h-0 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-4 lg:py-3 grid grid-cols-1 lg:grid-cols-[180px_1fr] lg:grid-rows-[minmax(0,1fr)] gap-4">
+        <aside className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 h-fit lg:max-h-full lg:overflow-y-auto">
           <div>
             <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2">
               Daftar Soal
@@ -974,20 +1062,20 @@ export default function OnsiteStudentPage() {
           </button>
         </aside>
 
-        <main className="min-w-0 space-y-4">
-          {assessmentInstructions && (
-            <details className="bg-white border border-slate-200 rounded-2xl p-4">
-              <summary className="text-xs font-bold text-slate-800 cursor-pointer">
-                Instruksi Asesmen
-              </summary>
-              <p className="mt-2 text-xs text-slate-600 whitespace-pre-line leading-relaxed">
-                {assessmentInstructions}
-              </p>
-            </details>
-          )}
-
+        <main className="min-w-0 lg:min-h-0">
           {currentQuestion ? (
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] lg:grid-rows-[minmax(0,1fr)] gap-4 lg:h-full">
+              <div className="contents lg:block lg:space-y-4 lg:min-h-0 lg:overflow-y-auto">
+              {assessmentInstructions && (
+                <details className="bg-white border border-slate-200 rounded-2xl p-4">
+                  <summary className="text-xs font-bold text-slate-800 cursor-pointer">
+                    Instruksi Asesmen
+                  </summary>
+                  <p className="mt-2 text-xs text-slate-600 whitespace-pre-line leading-relaxed">
+                    {assessmentInstructions}
+                  </p>
+                </details>
+              )}
               <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#8a0b26]">
@@ -1009,53 +1097,7 @@ export default function OnsiteStudentPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4">
-                <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
-                  <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-900 text-white flex items-center justify-between">
-                    <span className="text-[11px] font-mono font-bold">LIVECODE EDITOR</span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {languageLabel(currentQuestion.language)}
-                    </span>
-                  </div>
-                  <div className="h-[380px] lg:h-[calc(100vh-360px)] lg:min-h-[320px]">
-                    <OnsiteCodeEditor
-                      key={currentQuestion.id}
-                      language={currentQuestion.language}
-                      value={
-                        currentAnswer.codeTouched
-                          ? currentAnswer.code
-                          : currentAnswer.code || currentQuestion.starterCode || ""
-                      }
-                      onChange={(value) =>
-                        updateAnswer(currentQuestion.id, { code: value ?? "" })
-                      }
-                      onPaste={(chars, detail) =>
-                        markPaste("code", currentQuestion.id, chars, detail)
-                      }
-                      onInsert={(added, detail) =>
-                        registerInsertion("code", currentQuestion.id, added, detail)
-                      }
-                    />
-                  </div>
-                  {isCurrentGo ? (
-                    <div className="border-t border-slate-200 bg-slate-50 p-3">
-                      <OnsiteTerminal
-                        key={`${attemptId}-${currentQuestion.id}`}
-                        attemptId={attemptId}
-                        attemptToken={attemptTokenRef.current}
-                        questionId={currentQuestion.id}
-                        code={currentCode}
-                        disabled={isSubmitting || remaining <= 0}
-                      />
-                    </div>
-                  ) : (
-                    <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-                      Runner saat ini hanya tersedia untuk soal berbahasa Go.
-                    </div>
-                  )}
-                </section>
-
-                <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+                <section className="order-2 lg:order-none bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
                   <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                     <label
                       htmlFor="onsite-explanation"
@@ -1103,12 +1145,11 @@ export default function OnsiteStudentPage() {
                       });
                     }}
                     placeholder="Tuliskan penjelasan logika, kompleksitas, dan cara kerja kode Anda di sini..."
-                    className="flex-1 w-full min-h-[220px] lg:min-h-0 h-[380px] lg:h-[calc(100vh-360px)] resize-none p-4 text-sm leading-relaxed text-slate-800 bg-white outline-none focus:ring-2 focus:ring-inset focus:ring-[#8a0b26]/20"
+                    className="w-full h-[220px] resize-y p-4 text-sm leading-relaxed text-slate-800 bg-white outline-none focus:ring-2 focus:ring-inset focus:ring-[#8a0b26]/20"
                   />
                 </section>
-              </div>
 
-              <div className="flex items-center justify-between gap-3">
+              <div className="order-3 lg:order-none flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => switchQuestion(activeIndex - 1)}
@@ -1140,6 +1181,49 @@ export default function OnsiteStudentPage() {
                   )}
                 </div>
               </div>
+              </div>
+
+              <section className="order-1 lg:order-none bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col lg:min-h-0 lg:overflow-y-auto">
+                <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-900 text-white flex items-center justify-between">
+                  <span className="text-[11px] font-mono font-bold">LIVECODE EDITOR</span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {languageLabel(currentQuestion.language)}
+                  </span>
+                </div>
+                <div className="h-[380px] lg:h-auto lg:flex-1 lg:min-h-[180px]">
+                  <OnsiteCodeEditor
+                    key={currentQuestion.id}
+                    language={currentQuestion.language}
+                    value={currentCode}
+                    onChange={(value) =>
+                      updateAnswer(currentQuestion.id, { code: value ?? "" })
+                    }
+                    onPaste={(chars, detail) =>
+                      markPaste("code", currentQuestion.id, chars, detail)
+                    }
+                    onInsert={(added, detail) =>
+                      registerInsertion("code", currentQuestion.id, added, detail)
+                    }
+                  />
+                </div>
+                {isCurrentGo ? (
+                  <div className="border-t border-slate-200 bg-slate-50 p-3 shrink-0">
+                    <OnsiteTerminal
+                      key={`${attemptId}-${currentQuestion.id}`}
+                      attemptId={attemptId}
+                      attemptToken={attemptTokenRef.current}
+                      questionId={currentQuestion.id}
+                      code={currentCode}
+                      disabled={isSubmitting || remaining <= 0}
+                    />
+                  </div>
+                ) : (
+                  <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 shrink-0">
+                    Tidak ada tombol Jalankan: server hanya dapat menjalankan program Go. Soal{" "}
+                    {languageLabel(currentQuestion.language)} dinilai dari kode dan penjelasan Anda.
+                  </div>
+                )}
+              </section>
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">
