@@ -29,6 +29,8 @@ import { QuizBonusRecord } from "./components/QuizBonusModal";
 import { StudentCheckPage } from "./components/StudentCheckPage";
 import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
 import { OnsiteDashboard } from "./components/OnsiteDashboard";
+import { confirmDialog, notify } from "./components/dialogs";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const OnsiteStudentPage = lazy(() => import("./components/OnsiteStudentPage"));
 
@@ -530,14 +532,24 @@ export default function App() {
   };
 
   const handleDeleteAssignment = async (id: string) => {
-    if (!confirm("Hapus tugas pekanan ini? Seluruh data terkait akan dihapus.")) return;
+    const title = assignments.find((a) => a.id === id)?.title ?? id;
+    const ok = await confirmDialog({
+      title: `Hapus tugas "${title}"?`,
+      message: "Tugas yang sudah memiliki pengumpulan atau bonus quiz tidak dapat dihapus.",
+      confirmLabel: "Hapus tugas",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/assignments/${id}`, { method: "DELETE" });
       if (res.ok) {
         fetchData();
+      } else {
+        notify((await res.json().catch(() => null))?.message || "Gagal menghapus tugas.");
       }
     } catch (e) {
       console.error(e);
+      notify("Terjadi kesalahan koneksi.");
     }
   };
 
@@ -591,20 +603,26 @@ export default function App() {
 
   if (isOnsitePath()) {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen flex items-center justify-center bg-[#f1f5f9] text-xs font-mono text-slate-500">
-            Memuat halaman asesmen...
-          </div>
-        }
-      >
-        <OnsiteStudentPage />
-      </Suspense>
+      <ErrorBoundary key="onsite">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-[#f1f5f9] text-xs font-mono text-slate-500">
+              Memuat halaman asesmen...
+            </div>
+          }
+        >
+          <OnsiteStudentPage />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   if (isCheckPath()) {
-    return <StudentCheckPage />;
+    return (
+      <ErrorBoundary key="cek">
+        <StudentCheckPage />
+      </ErrorBoundary>
+    );
   }
 
   return (
@@ -1322,6 +1340,7 @@ export default function App() {
               </button>
             </div>
 
+            <ErrorBoundary key={dashboardView}>
             {dashboardView === "tugas" ? (
               <AsprakDashboard
                 students={students}
@@ -1353,6 +1372,7 @@ export default function App() {
                 currentProdi={currentProdi || "informatika"}
               />
             )}
+            </ErrorBoundary>
           </div>
         )}
       </main>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { confirmDialog } from "./dialogs";
 import { Key, MagnifyingGlass, PencilSimple, Trash, X } from "@phosphor-icons/react";
 import { Student } from "../types/student";
 
@@ -166,7 +167,13 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   };
 
   const handleDelete = async (nim: string, name: string) => {
-    if (!confirm(`Hapus mahasiswa ${name} (${nim}) dari daftar?`)) return;
+    const ok = await confirmDialog({
+      title: `Hapus mahasiswa ${name} (${nim})?`,
+      message: "Mahasiswa dikeluarkan dari daftar. Yang sudah punya pengumpulan tidak dapat dihapus.",
+      confirmLabel: "Hapus",
+      danger: true,
+    });
+    if (!ok) return;
     setMsg("");
     try {
       const res = await fetch(`/api/students/${encodeURIComponent(nim)}`, {
@@ -214,7 +221,13 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
   };
 
   const handleResetPin = async (std: Student) => {
-    if (!confirm(`Buat PIN baru untuk ${std.name} (${std.nim})? PIN lama langsung tidak berlaku.`)) return;
+    const ok = await confirmDialog({
+      title: `Buat PIN baru untuk ${std.name} (${std.nim})?`,
+      message: "PIN lama langsung tidak berlaku.",
+      confirmLabel: "Buat PIN baru",
+      danger: true,
+    });
+    if (!ok) return;
     setMsg("");
     try {
       const res = await fetch(`/api/students/${encodeURIComponent(std.nim)}/reset-pin`, { method: "POST" });

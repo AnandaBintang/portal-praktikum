@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { confirmDialog } from "./dialogs";
 import {
   ArrowLeft,
   ArrowRight,
@@ -620,14 +621,13 @@ export default function OnsiteStudentPage() {
     }
   };
 
-  const handleSubmitClick = () => {
-    if (
-      window.confirm(
-        "Kumpulkan jawaban sekarang? Setelah dikumpulkan, jawaban tidak dapat diubah lagi."
-      )
-    ) {
-      void finishSubmission(true);
-    }
+  const handleSubmitClick = async () => {
+    const ok = await confirmDialog({
+      title: "Kumpulkan jawaban sekarang?",
+      message: "Setelah dikumpulkan, jawaban tidak dapat diubah lagi.",
+      confirmLabel: "Kumpulkan",
+    });
+    if (ok) void finishSubmission(true);
   };
 
   const resetToJoin = () => {

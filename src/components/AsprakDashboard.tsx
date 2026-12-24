@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { confirmDialog, notify, promptDialog } from "./dialogs";
 import {
   FileText,
   CheckCircle,
@@ -147,12 +148,12 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   // Hapus status terlambat atas izin pengajar; draf nilai dihitung ulang
   // tanpa potongan waktu di server.
   const handleMarkOnTime = async (sub: SubmissionItem) => {
-    const note = window.prompt(
-      `Tandai pengumpulan ${sub.studentName} (${sub.studentNim}) sebagai tepat waktu?\n` +
-        "Status terlambat dihapus dan draf nilai dihitung ulang tanpa potongan.\n\n" +
-        "Catatan pengajar (opsional):",
-      ""
-    );
+    const note = await promptDialog({
+      title: `Tandai ${sub.studentName} (${sub.studentNim}) tepat waktu?`,
+      message: "Status terlambat dihapus dan draf nilai dihitung ulang tanpa potongan.",
+      confirmLabel: "Tandai tepat waktu",
+      input: { label: "Catatan pengajar (opsional)" },
+    });
     if (note === null) return;
 
     setOnTimeSubId(sub.id);
@@ -168,7 +169,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       }
       onRefresh();
     } catch (err: any) {
-      window.alert(err.message || "Gagal menandai tepat waktu.");
+      notify(err.message || "Gagal menandai tepat waktu.");
     } finally {
       setOnTimeSubId(null);
     }
@@ -190,7 +191,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       if (!response.ok || !data.success) throw new Error(data.message || "Gagal mencoba ulang penilaian.");
       onRefresh();
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "Gagal mencoba ulang penilaian.");
+      notify(err instanceof Error ? err.message : "Gagal mencoba ulang penilaian.");
     } finally {
       setRetrySubId(null);
     }
@@ -198,10 +199,12 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   // Nilai VALIDATED terkunci terhadap pengumpulan ulang; membuka kunci memungkinkan mahasiswa menimpanya satu kali.
   const handleUnlockResubmit = async (sub: SubmissionItem) => {
-    const ok = window.confirm(
-      `Buka kunci pengumpulan ulang untuk ${sub.studentName} (${sub.studentNim})?\n` +
-        "Mahasiswa dapat mengumpulkan ulang satu kali; nilai tervalidasi akan dihapus dan harus dinilai ulang."
-    );
+    const ok = await confirmDialog({
+      title: `Buka kunci pengumpulan ulang ${sub.studentName} (${sub.studentNim})?`,
+      message: "Mahasiswa dapat mengumpulkan ulang satu kali; nilai tervalidasi akan dihapus dan harus dinilai ulang.",
+      confirmLabel: "Buka kunci",
+      danger: true,
+    });
     if (!ok) return;
     setUnlockSubId(sub.id);
     try {
@@ -210,7 +213,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       if (!response.ok || !data.success) throw new Error(data.message || "Gagal membuka kunci.");
       onRefresh();
     } catch (err: any) {
-      window.alert(err.message || "Gagal membuka kunci.");
+      notify(err.message || "Gagal membuka kunci.");
     } finally {
       setUnlockSubId(null);
     }

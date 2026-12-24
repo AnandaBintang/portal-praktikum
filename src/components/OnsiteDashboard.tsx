@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { confirmDialog, notify, promptDialog } from "./dialogs";
 import {
   ArrowsClockwise,
   CheckCircle,
@@ -175,22 +176,21 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
       await refreshAll();
       return payload;
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : fallbackMessage);
+      notify(err instanceof Error ? err.message : fallbackMessage);
       return null;
     }
   };
 
   const handleStart = async (assessment: OnsiteAssessment) => {
     const isTakehome = assessment.mode === "takehome";
-    if (
-      !window.confirm(
-        isTakehome
-          ? `Publikasikan take-home "${assessment.title}" sekarang?\nMahasiswa dapat mulai kapan saja sebelum deadline ${formatOnsiteDateTime(assessment.endsAt)}. Tiap percobaan mendapat timer ${assessment.durationMinutes} menit (dipotong deadline).`
-          : `Mulai "${assessment.title}" sekarang?\nTimer ${assessment.durationMinutes} menit langsung berjalan untuk semua mahasiswa.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: isTakehome ? `Publikasikan take-home "${assessment.title}"?` : `Mulai "${assessment.title}" sekarang?`,
+      message: isTakehome
+        ? `Mahasiswa dapat mulai kapan saja sebelum deadline ${formatOnsiteDateTime(assessment.endsAt)}. Tiap percobaan mendapat timer ${assessment.durationMinutes} menit (dipotong deadline).`
+        : `Timer ${assessment.durationMinutes} menit langsung berjalan untuk semua mahasiswa.`,
+      confirmLabel: isTakehome ? "Publikasikan" : "Mulai",
+    });
+    if (!ok) return;
     await runAction(
       `/api/onsite/${assessment.id}/start`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
@@ -199,13 +199,14 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   };
 
   const handleExtend = async (assessment: OnsiteAssessment) => {
-    const raw = window.prompt("Tambahan waktu (menit):", "10");
+    const raw = await promptDialog({
+      title: `Tambah waktu "${assessment.title}"`,
+      message: "Waktu tambahan berlaku untuk asesmen ini.",
+      confirmLabel: "Tambah waktu",
+      input: { label: "Tambahan waktu (menit)", type: "number", defaultValue: "10", min: 1, max: 600, required: true },
+    });
     if (raw === null) return;
     const extraMinutes = Number(raw);
-    if (!Number.isInteger(extraMinutes) || extraMinutes < 1 || extraMinutes > 600) {
-      window.alert("Tambahan waktu harus bilangan bulat 1 sampai 600 menit.");
-      return;
-    }
     await runAction(
       `/api/onsite/${assessment.id}/extend`,
       {
@@ -218,13 +219,13 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   };
 
   const handleClose = async (assessment: OnsiteAssessment) => {
-    if (
-      !window.confirm(
-        `Tutup "${assessment.title}"? Semua jawaban yang masih dikerjakan akan dikumpulkan otomatis dan tidak bisa diubah lagi.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Tutup "${assessment.title}"?`,
+      message: "Semua jawaban yang masih dikerjakan akan dikumpulkan otomatis dan tidak bisa diubah lagi.",
+      confirmLabel: "Tutup asesmen",
+      danger: true,
+    });
+    if (!ok) return;
     await runAction(
       `/api/onsite/${assessment.id}/close`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
@@ -235,15 +236,16 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   const handleDelete = async (assessment: OnsiteAssessment) => {
     const label = assessment.status === "DRAFT" ? "draft asesmen" : "asesmen";
     const totalAttempts = assessment.stats?.totalAttempts ?? 0;
-    if (
-      !window.confirm(
+    const ok = await confirmDialog({
+      title: `Hapus ${label} "${assessment.title}"?`,
+      message:
         totalAttempts > 0
-          ? `Hapus ${label} "${assessment.title}" secara permanen beserta ${totalAttempts} percobaan, jawaban, dan nilainya? Tindakan ini tidak dapat dibatalkan.`
-          : `Hapus ${label} "${assessment.title}" secara permanen?`
-      )
-    ) {
-      return;
-    }
+          ? `Dihapus permanen beserta ${totalAttempts} percobaan, jawaban, dan nilainya. Tindakan ini tidak dapat dibatalkan.`
+          : "Dihapus permanen.",
+      confirmLabel: "Hapus",
+      danger: true,
+    });
+    if (!ok) return;
     const result = await runAction(
       `/api/onsite/${assessment.id}`,
       { method: "DELETE" },
@@ -256,7 +258,13 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   };
 
   const handleRegenerateCode = async (assessment: OnsiteAssessment) => {
-    if (!window.confirm("Acak ulang kode asesmen? Kode lama tidak berlaku lagi.")) return;
+    const ok = await confirmDialog({
+      title: `Acak ulang kode "${assessment.title}"?`,
+      message: "Kode lama tidak berlaku lagi.",
+      confirmLabel: "Acak kode",
+      danger: true,
+    });
+    if (!ok) return;
     await runAction(
       `/api/onsite/${assessment.id}/regenerate-code`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
@@ -265,17 +273,15 @@ export function OnsiteDashboard({ currentUser, currentProdi }: OnsiteDashboardPr
   };
 
   const handleResetAttempt = async (assessment: OnsiteAssessment, attempt: OnsiteAttempt) => {
-    if (
-      !window.confirm(
-        `Reset percobaan ${attempt.studentName} (${attempt.studentNim})?\nJawaban dan event integritas akan dihapus; ${
-          assessment.mode === "takehome"
-            ? "timer percobaan dimulai ulang (dibatasi deadline)"
-            : "timer asesmen tetap berjalan"
-        }.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirmDialog({
+      title: `Reset percobaan ${attempt.studentName} (${attempt.studentNim})?`,
+      message: `Jawaban dan event integritas akan dihapus; ${
+        assessment.mode === "takehome" ? "timer percobaan dimulai ulang (dibatasi deadline)" : "timer asesmen tetap berjalan"
+      }.`,
+      confirmLabel: "Reset percobaan",
+      danger: true,
+    });
+    if (!ok) return;
     await runAction(
       `/api/onsite/${assessment.id}/attempts/${attempt.id}/reset`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
