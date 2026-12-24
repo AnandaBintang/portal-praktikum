@@ -15,6 +15,7 @@ import { countStudentsByClass, countSubmissions, loadMonitoringPage } from "./se
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
+import { ensureSettings, getSettings, parseSettings, prodiClasses, saveSettings } from "./server/settings.js";
 import { listAudit } from "./server/gradeAudit.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
@@ -57,6 +58,9 @@ if (process.env.TRUST_PROXY) {
 }
 
 /** 403 untuk operasi di luar kelas/prodi pengguna. */
+/** Kelas bawaan untuk mahasiswa baru: kelas pertama di prodi pertama pengguna. */
+const defaultClassFor = (user) => prodiClasses(user.prodi?.[0] ?? "informatika")[0] ?? "";
+
 const forbidScope = (res, what) =>
   res.status(403).json({ success: false, message: `Anda tidak berwenang ${what}.` });
 
@@ -175,6 +179,24 @@ app.get("/api/health", (_req, res) => {
 });
 
 // ── AUTH ENDPOINTS ──
+// Pemetaan kelas dibutuhkan hampir semua route; bila database belum siap, route itu sendiri yang melaporkan galatnya.
+app.use("/api", (_req, _res, next) => {
+  ensureSettings()
+    .catch((err) => console.error("Pengaturan tidak termuat:", err.message))
+    .then(() => next());
+});
+app.get("/api/settings", (_req, res) => res.json({ success: true, data: getSettings() }));
+app.put("/api/settings", requireManager, async (req, res) => {
+  if (req.user.role !== "admin") return res.status(403).json({ success: false, message: "Hanya Admin yang dapat mengubah pengaturan." });
+  const next = parseSettings(req.body);
+  if (next.problem) return res.status(400).json({ success: false, message: next.problem });
+  const orphaned = await saveSettings(next);
+  if (orphaned.length) {
+    return res.status(409).json({ success: false, message: `Kelas ${orphaned.join(", ")} masih memiliki mahasiswa dan tidak dapat dihapus.` });
+  }
+  res.json({ success: true, data: getSettings() });
+});
+
 app.use("/api/auth", authRouter);
 app.use("/api/users", userRouter);
 // Hanya baca: log audit tidak punya route ubah atau hapus.
@@ -312,8 +334,7 @@ app.get("/api/assignments", loadOptionalManager, async (req, res) => {
     if (asg.targetClasses && Array.isArray(asg.targetClasses) && !asg.targetClasses.includes("*")) {
       eligible = (cls) => asg.targetClasses.includes(cls);
     } else if (asg.prodi) {
-      const prodiClasses = asg.prodi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"];
-      eligible = (cls) => prodiClasses.includes(cls);
+      eligible = (cls) => prodiClasses(asg.prodi).includes(cls);
     }
 
     return {
@@ -572,7 +593,7 @@ app.post("/api/students", requireManager, async (req, res) => {
   if (!nim || !name) {
     return res.status(400).json({ success: false, message: "NIM dan Nama wajib diisi!" });
   }
-  const newStudent = { nim: String(nim).trim(), name: String(name).trim(), class: (studentClass || "IF-50-REG-04").trim() };
+  const newStudent = { nim: String(nim).trim(), name: String(name).trim(), class: (studentClass || defaultClassFor(req.user)).trim() };
   const problem = studentDataProblem(newStudent);
   if (problem) return res.status(400).json({ success: false, message: problem });
   if (!isClassAuthorized(req.user, newStudent.class)) return forbidScope(res, "menambah mahasiswa di kelas ini");
@@ -628,7 +649,7 @@ app.post("/api/students/bulk", requireManager, async (req, res) => {
   const rows = lines
     .map((line) => line.split(/[,;\t]/).map((p) => p.trim()))
     .filter((parts) => parts.length >= 2 && parts[0] && parts[1])
-    .map(([nim, name, cls]) => ({ nim, name, class: String(cls || defaultClass || "IF-50-REG-04").trim() }));
+    .map(([nim, name, cls]) => ({ nim, name, class: String(cls || defaultClass || defaultClassFor(req.user)).trim() }));
   if (rows.some((r) => !isClassAuthorized(req.user, r.class))) {
     return forbidScope(res, "menambah mahasiswa di kelas pada daftar ini");
   }
@@ -1136,8 +1157,7 @@ app.get("/api/rekap/csv", requireManager, async (req, res) => {
   const submissions = await loadSubmissions();
 
   if (prodi) {
-    const prodiClasses = prodi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"];
-    students = students.filter((s) => prodiClasses.includes(s.class));
+    students = students.filter((s) => prodiClasses(prodi).includes(s.class));
     assignments = assignments.filter((a) => !a.prodi || a.prodi === prodi);
   }
   if (targetClass && targetClass !== "ALL") {

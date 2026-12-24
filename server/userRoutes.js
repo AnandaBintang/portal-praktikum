@@ -3,10 +3,9 @@ import { randomBytes } from "node:crypto";
 import express from "express";
 import { asyncHandler as wrap } from "./http.js";
 import { MANAGER_ROLES, requireManager } from "./sessions.js";
-import { prodiForClass } from "./studentCheck.js";
+import { PRODI_IDS, prodiForClass } from "./settings.js";
 import { createUser, listUsers, setTemporaryPassword, updateUser } from "./userStore.js";
 
-const PRODI = new Set(["informatika", "bisnis-digital"]);
 const USERNAME_FORMAT = /^[a-z0-9._-]{3,64}$/;
 
 const router = express.Router();
@@ -25,7 +24,7 @@ function accountFrom(body) {
   const assignedClasses = Array.isArray(body?.assignedClasses) ? [...new Set(body.assignedClasses)] : [];
   if (!name || name.length > 255) return { problem: "Nama wajib diisi (maksimal 255 karakter)." };
   if (!MANAGER_ROLES.has(role)) return { problem: "Peran harus admin, dosen, atau asprak." };
-  if (prodi.length === 0 || !prodi.every((p) => PRODI.has(p))) return { problem: "Pilih prodi yang valid." };
+  if (prodi.length === 0 || !prodi.every((p) => PRODI_IDS.includes(p))) return { problem: "Pilih prodi yang valid." };
   if (assignedClasses.length === 0 || !assignedClasses.every((c) => c === "*" || prodiForClass(c))) {
     return { problem: "Pilih kelas yang valid." };
   }

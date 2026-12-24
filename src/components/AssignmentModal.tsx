@@ -1,3 +1,4 @@
+import { PRODI_CONFIGS, type ProdiType } from "../types/prodi";
 import React, { useState, useEffect } from "react";
 import { Modal } from "./Modal";
 import { X, BookOpen, UploadSimple, FloppyDisk, Users } from "@phosphor-icons/react";
@@ -50,7 +51,7 @@ export const AssignmentModal: React.FC<AssignmentModalProps> = ({
 
   const classesList = availableClasses && availableClasses.length > 0
     ? availableClasses
-    : (currentProdi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"]);
+    : PRODI_CONFIGS[currentProdi as ProdiType].classes;
 
   useEffect(() => {
     if (assignment) {

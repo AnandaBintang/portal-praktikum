@@ -654,7 +654,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                     <input
                       type="text"
                       required
-                      placeholder="IF-50-REG-04"
+                      placeholder={currentClass}
                       value={newClass}
                       onChange={(e) => setNewClass(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono"
@@ -702,7 +702,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                   required
                   value={bulkText}
                   onChange={(e) => setBulkText(e.target.value)}
-                  placeholder={`108072600125, Daffa Alfarizi, ${currentClass || "IF-50-REG-04"}\n108072600126, Elsa Maharani, ${currentClass || "IF-50-REG-04"}`}
+                  placeholder={`108072600125, Daffa Alfarizi, ${currentClass}\n108072600126, Elsa Maharani, ${currentClass}`}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white focus:ring-1 focus:ring-[#8a0b26] font-mono"
                 />
                 <p className="text-[10px] text-slate-500">

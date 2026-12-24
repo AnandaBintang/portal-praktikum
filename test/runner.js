@@ -1,4 +1,5 @@
 import assert from "node:assert";
+import { setSettings } from "../server/settings.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -67,6 +68,9 @@ import {
   validateAutosavePayload,
   validateReviewScores,
 } from "../server/onsiteLogic.js";
+
+// Pemetaan kelas berasal dari pengaturan; unit test memakai nilai awal yang sama dengan migrasi.
+setSettings(JSON.parse(fs.readFileSync(new URL("../db/migrations/0015_app-settings.sql", import.meta.url), "utf8").match(/VALUES \(1, '(.*)'\)/)[1]));
 
 console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
 

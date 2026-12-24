@@ -5,6 +5,10 @@
  * Kept free of HTTP and file access so it can be tested directly.
  */
 import { filterAssignmentsForStudent } from "./authLogic.js";
+// Nama kelas menentukan prodi; pemetaannya ada di pengaturan.
+import { prodiForClass } from "./settings.js";
+
+export { prodiForClass };
 
 export const CHECK_STATUS = {
   GRADED: "graded",
@@ -12,18 +16,6 @@ export const CHECK_STATUS = {
   OPEN: "open",
   LATE: "late",
 };
-
-// Class names carry the study program; students.json does not store it.
-const CLASS_PRODI = {
-  "IF-50-REG-04": "informatika",
-  "05-01": "bisnis-digital",
-  "05-02": "bisnis-digital",
-  "05-05": "bisnis-digital",
-};
-
-export function prodiForClass(studentClass) {
-  return CLASS_PRODI[String(studentClass || "").trim()] || null;
-}
 
 function submittedBy(submission, nim) {
   if (String(submission.studentNim || "").trim() === nim) return true;

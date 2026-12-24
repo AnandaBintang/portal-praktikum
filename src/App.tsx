@@ -27,7 +27,8 @@ import { ManageStudentsModal } from "./components/ManageStudentsModal";
 import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
 import { QuizBonusRecord } from "./components/QuizBonusModal";
 import { StudentCheckPage } from "./components/StudentCheckPage";
-import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
+import { ProdiType, PRODI_CONFIGS, activeSemester } from "./types/prodi";
+import { SettingsModal } from "./components/SettingsModal";
 import { OnsiteDashboard } from "./components/OnsiteDashboard";
 import { useLocation, useSearch } from "wouter";
 import { confirmDialog, notify } from "./components/dialogs";
@@ -123,6 +124,7 @@ export default function App() {
   const [isManageStudentsOpen, setIsManageStudentsOpen] = useState(false);
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [isAuditOpen, setIsAuditOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [manageStudentsInitialClass, setManageStudentsInitialClass] = useState("");
 
   // Fetch Core Data
@@ -699,7 +701,7 @@ export default function App() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="px-2.5 py-1 rounded-lg bg-slate-100 group-hover:bg-[#fdf2f4] text-slate-700 group-hover:text-[#8a0b26] border border-slate-200 group-hover:border-[#fecdd3] text-[11px] font-mono font-bold transition-colors">
-                      IF-50-REG-04
+                      {PRODI_CONFIGS.informatika.classes.join(", ")}
                     </span>
                     <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
                       <ArrowSquareOut size={18} weight="bold" />
@@ -711,10 +713,10 @@ export default function App() {
                       Mata Kuliah: Algoritma Pemrograman 1
                     </span>
                     <h3 className="font-display font-bold text-lg text-slate-900 group-hover:text-[#8a0b26] transition-colors">
-                      S1 Informatika
+                      {PRODI_CONFIGS.informatika.name}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                      Pengumpulan tugas praktikum Algoritma Pemrograman 1, unduh template resmi Word (.docx), dan monitoring kelas IF-50-REG-04.
+                      Pengumpulan tugas praktikum Algoritma Pemrograman 1, unduh template resmi Word (.docx), dan monitoring kelas {PRODI_CONFIGS.informatika.classes.join(", ")}.
                     </p>
                   </div>
                 </div>
@@ -753,10 +755,10 @@ export default function App() {
                       Mata Kuliah: Basis Data
                     </span>
                     <h3 className="font-display font-bold text-lg text-slate-900 group-hover:text-[#8a0b26] transition-colors">
-                      S1 Bisnis Digital
+                      {PRODI_CONFIGS["bisnis-digital"].name}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                      Pengumpulan laporan praktikum Sistem Basis Data, unduh template resmi Word (.docx), dan monitoring kelas 05-01, 05-02, dan 05-05.
+                      Pengumpulan laporan praktikum Sistem Basis Data, unduh template resmi Word (.docx), dan monitoring kelas {PRODI_CONFIGS["bisnis-digital"].classes.join(", ")}.
                     </p>
                   </div>
                 </div>
@@ -1336,6 +1338,16 @@ export default function App() {
               </button>
             )}
             {isAuditOpen && asprakUser.role === "admin" && <AuditLogModal onClose={() => setIsAuditOpen(false)} />}
+            {asprakUser.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setIsSettingsOpen(true)}
+                className="ml-2 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Pengaturan
+              </button>
+            )}
+            {isSettingsOpen && asprakUser.role === "admin" && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
             {isStaffModalOpen && asprakUser.role === "admin" && (
               <StaffAccountsModal currentUsername={asprakUser.username} onClose={() => setIsStaffModalOpen(false)} />
             )}
@@ -1446,6 +1458,7 @@ export default function App() {
         {prodiConfig
           ? `Praktikum ${prodiConfig.courseName} - ${prodiConfig.name}`
           : "Portal Resmi Praktikum Mandiri Mahasiswa"}
+        {" · "}Semester {activeSemester}
       </footer>
     </div>
   );

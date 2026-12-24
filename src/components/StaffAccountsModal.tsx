@@ -17,7 +17,6 @@ interface Account {
 
 const EMPTY: Account = { id: "", username: "", name: "", role: "asprak", prodi: [], assignedClasses: [], active: true, mustChangePassword: true };
 const PRODI = Object.values(PRODI_CONFIGS);
-const CLASSES = ["*", ...PRODI.flatMap((p) => p.classes)];
 const FIELD = "mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-normal";
 const BUTTON = "px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50";
 
@@ -26,6 +25,7 @@ export const StaffAccountsModal: React.FC<{ currentUsername: string; onClose: ()
   const [draft, setDraft] = useState<Account>(EMPTY);
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const classOptions = ["*", ...PRODI.flatMap((p) => p.classes)];
 
   /** null bila gagal (pesan sudah ditampilkan). */
   const call = async <T,>(url: string, method = "GET", body?: unknown): Promise<T | null> => {
@@ -148,7 +148,7 @@ export const StaffAccountsModal: React.FC<{ currentUsername: string; onClose: ()
           </fieldset>
           <fieldset className="text-xs">
             <legend className="font-semibold">Kelas yang diampu</legend>
-            {CLASSES.map((c) => (
+            {classOptions.map((c) => (
               <label key={c} className="mr-4 inline-flex items-center gap-1.5">
                 <input type="checkbox" checked={draft.assignedClasses.includes(c)} onChange={() => toggle("assignedClasses", c)} />
                 {c === "*" ? "Semua kelas" : c}

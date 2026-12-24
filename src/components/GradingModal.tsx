@@ -1,3 +1,4 @@
+import { PRODI_CONFIGS } from "../types/prodi";
 import React, { useState, useEffect } from "react";
 import { Modal } from "./Modal";
 import {
@@ -87,7 +88,7 @@ export const GradingModal: React.FC<GradingModalProps> = ({
   const isBd =
     isBisnisDigital ||
     Boolean(submission.rubricScores) ||
-    ["05-01", "05-02", "05-05"].includes(submission.studentClass);
+    PRODI_CONFIGS["bisnis-digital"].classes.includes(submission.studentClass);
 
   const getInitialScore = (sub: SubmissionItem) => {
     if (sub.isValidated && sub.finalScore !== null && sub.finalScore !== undefined) {

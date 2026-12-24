@@ -8,7 +8,6 @@ export interface ProdiConfig {
   courseName: string;
   classes: string[];
   defaultClass: string;
-  subTitle: string;
   description: string;
   templateFile?: {
     name: string;
@@ -20,18 +19,18 @@ export interface ProdiConfig {
   requiredComponents: string[];
 }
 
+// Nama prodi dan daftar kelas berasal dari pengaturan server (applySettings), dimuat sebelum render.
 export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
   informatika: {
     id: "informatika",
-    name: "S1 Informatika",
+    name: "",
     slug: "informatika",
-    shortName: "Informatika",
+    shortName: "",
     courseName: "Algoritma Pemrograman 1",
-    classes: ["IF-50-REG-04"],
-    defaultClass: "IF-50-REG-04",
-    subTitle: "Algoritma Pemrograman 1 - Kelas IF-50-REG-04",
+    classes: [],
+    defaultClass: "",
     description:
-      "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma Pemrograman 1 untuk mahasiswa Program Studi S1 Informatika.",
+      "Formulir pengumpulan tugas mandiri mingguan praktikum Algoritma Pemrograman 1.",
     templateFile: {
       name: "Template Laporan Praktikum Alpro Informatika 2026.docx",
       url: "/api/templates/informatika",
@@ -49,15 +48,14 @@ export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
   },
   "bisnis-digital": {
     id: "bisnis-digital",
-    name: "S1 Bisnis Digital",
+    name: "",
     slug: "bisnis-digital",
-    shortName: "Bisnis Digital",
+    shortName: "",
     courseName: "Basis Data",
-    classes: ["05-01", "05-02", "05-05"],
-    defaultClass: "05-01",
-    subTitle: "Praktikum Basis Data - S1 Bisnis Digital",
+    classes: [],
+    defaultClass: "",
     description:
-      "Formulir pengumpulan tugas praktikum Sistem Basis Data untuk mahasiswa Program Studi S1 Bisnis Digital.",
+      "Formulir pengumpulan tugas praktikum Sistem Basis Data.",
     templateFile: {
       name: "Template Laporan Praktikum Basis Data 2026.docx",
       url: "/api/templates/basis-data",
@@ -75,3 +73,21 @@ export const PRODI_CONFIGS: Record<ProdiType, ProdiConfig> = {
   },
 };
 
+
+export interface AppSettings {
+  semester: string;
+  prodi: Record<ProdiType, { name: string; classes: string[] }>;
+}
+
+export let activeSemester = "";
+
+export function applySettings(settings: AppSettings) {
+  activeSemester = settings.semester;
+  for (const config of Object.values(PRODI_CONFIGS)) {
+    const { name, classes } = settings.prodi[config.id];
+    config.name = name;
+    config.shortName = name.replace(/^S1\s+/, "");
+    config.classes = classes;
+    config.defaultClass = classes[0] ?? "";
+  }
+}

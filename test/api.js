@@ -2857,6 +2857,49 @@ test("log audit nilai onsite mencatat penilai serta skor lama dan baru", async (
   }
 });
 
+test("pengaturan: kelas dan nama prodi baru langsung dipakai; kelas berpenghuni tak bisa dihapus; hanya admin", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  let admin;
+  const original = (await client(server).request("GET", "/api/settings")).body.data;
+  try {
+    assert.deepEqual(original.prodi.informatika.classes, ["IF-50-REG-04"]);
+    admin = await loginReady(server, "admin");
+    const changed = structuredClone(original);
+    changed.semester = "Genap 2026/2027";
+    changed.prodi.informatika = { name: "S1 Teknik Informatika", classes: ["IF-51-REG-01", "IF-50-REG-04"] };
+
+    const asprak = await loginReady(server, "asprak.if");
+    assert.equal((await asprak.request("PUT", "/api/settings", changed)).status, 403);
+    assert.equal((await client(server).request("PUT", "/api/settings", changed)).status, 401);
+    for (const broken of [{ semester: "" }, { prodi: { ...changed.prodi, informatika: { name: "X", classes: [] } } }, { prodi: { ...changed.prodi, informatika: { name: "X", classes: ["05-01"] } } }, { prodi: { ...changed.prodi, informatika: { name: "X", classes: ["a b"] } } }]) {
+      assert.equal((await admin.request("PUT", "/api/settings", { ...changed, ...broken })).status, 400, JSON.stringify(broken));
+    }
+    const removal = structuredClone(changed);
+    removal.prodi.informatika.classes = ["IF-51-REG-01"];
+    const rejected = await admin.request("PUT", "/api/settings", removal);
+    assert.equal(rejected.status, 409, rejected.text);
+    assert.match(rejected.body.message, /IF-50-REG-04/);
+
+    assert.equal((await admin.request("PUT", "/api/settings", changed)).status, 200);
+    assert.equal((await client(server).request("GET", "/api/settings")).body.data.prodi.informatika.name, "S1 Teknik Informatika");
+
+    // Tanpa kelas: memakai kelas pertama prodi pengelola (kelas bawaan dari pengaturan).
+    assert.equal((await admin.request("POST", "/api/students", { nim: "9900000051", name: "Mhs Kelas Baru" })).status, 200);
+    assert.equal((await sql("SELECT class FROM students WHERE nim='9900000051'"))[0].class, "IF-51-REG-01");
+    await sql("UPDATE assignments SET target_classes='[\"*\"]' WHERE id='asg-if'");
+    const asg = (await admin.request("GET", "/api/assignments")).body.data.find((a) => a.id === "asg-if");
+    assert.equal(asg.totalStudents, 2, "peserta mencakup kelas baru");
+    const csv = await admin.request("GET", "/api/rekap/csv?prodi=informatika&class=IF-51-REG-01");
+    assert.equal(csv.status, 200);
+    assert.match(csv.text, /9900000051,"Mhs Kelas Baru",IF-51-REG-01,0,"Belum Kumpul"/);
+  } finally {
+    await sql("DELETE FROM students WHERE nim='9900000051'");
+    await sql("UPDATE app_settings SET data=? WHERE id=1", [JSON.stringify(original)]);
+    await server.stop();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;
