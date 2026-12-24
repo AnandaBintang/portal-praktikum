@@ -29,7 +29,7 @@ async function findSessionUser(token) {
   const pool = getPool();
   const id = hashToken(token);
   const [rows] = await pool.query(
-    "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > UTC_TIMESTAMP()",
+    "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > UTC_TIMESTAMP() AND u.is_active = 1",
     [id]
   );
   if (!rows[0]) return null;

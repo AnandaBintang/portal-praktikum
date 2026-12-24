@@ -2721,6 +2721,63 @@ test("monitoring dashboard: halaman, filter, pencarian, urutan, ringkasan penuh,
   }
 });
 
+test("akun staf: hanya admin; buat, reset, ubah scope, dan nonaktifkan berlaku langsung", async () => {
+  await seedClasses();
+  const server = await startServer(testDbEnv);
+  try {
+    const input = { username: "Asprak.Baru", name: "Asprak Baru", role: "asprak", prodi: ["informatika"], assignedClasses: ["IF-50-REG-04"] };
+    assert.equal((await client(server).request("GET", "/api/users")).status, 401);
+    const asprak = await loginReady(server, "asprak.if");
+    for (const [method, url] of [["GET", "/api/users"], ["POST", "/api/users"], ["PUT", "/api/users/x"], ["POST", "/api/users/x/reset-password"]]) {
+      assert.equal((await asprak.request(method, url, method === "GET" ? undefined : input)).status, 403, `${method} ${url}`);
+    }
+
+    const admin = await loginReady(server, "admin");
+    const created = await admin.request("POST", "/api/users", input);
+    assert.equal(created.status, 200, created.text);
+    const { id, username } = created.body.data.user;
+    const temp = created.body.data.password;
+    assert.equal(username, "asprak.baru");
+    assert.ok(temp.length >= 12);
+    assert.equal((await admin.request("POST", "/api/users", input)).status, 409, "username ganda");
+    for (const bad of [{ role: "superadmin" }, { prodi: ["hukum"] }, { assignedClasses: ["ZZ"] }, { username: "a b" }, { name: "" }, { prodi: [] }]) {
+      assert.equal((await admin.request("POST", "/api/users", { ...input, username: "lain", ...bad })).status, 400, JSON.stringify(bad));
+    }
+    const list = await admin.request("GET", "/api/users");
+    assert.ok(!/scrypt|password"/.test(list.text), "hash tidak pernah dikirim");
+
+    const staff = client(server);
+    const login = (password) => staff.request("POST", "/api/auth/login", { username: "asprak.baru", password });
+    const first = await login(temp);
+    assert.equal(first.body.user.mustChangePassword, true);
+    assert.equal((await staff.request("POST", "/api/auth/change-password", { currentPassword: temp, newPassword: "Sandi-Baru-98765" })).status, 200);
+    assert.deepEqual(nimsOf(await staff.request("GET", "/api/students")), ["9900000001"]);
+
+    const update = { name: "Asprak Baru", role: "asprak", prodi: ["bisnis-digital"], assignedClasses: ["05-02"], active: true };
+    assert.equal((await admin.request("PUT", `/api/users/${id}`, update)).status, 200);
+    assert.deepEqual(nimsOf(await staff.request("GET", "/api/students")), ["9900000003"], "scope baru berlaku pada sesi berjalan");
+
+    const reset = await admin.request("POST", `/api/users/${id}/reset-password`, {});
+    assert.equal(reset.status, 200, reset.text);
+    assert.equal((await staff.request("GET", "/api/students")).status, 401, "reset mengakhiri sesi");
+    assert.equal((await login("Sandi-Baru-98765")).status, 401);
+    assert.equal((await login(reset.body.data.password)).body.user.mustChangePassword, true);
+
+    assert.equal((await admin.request("PUT", `/api/users/${id}`, { ...update, active: false })).status, 200);
+    assert.equal((await staff.request("GET", "/api/auth/me")).status, 401, "sesi berakhir");
+    assert.equal((await login(reset.body.data.password)).status, 401, "akun nonaktif tidak bisa login");
+
+    const me = (await admin.request("GET", "/api/auth/me")).body.user;
+    for (const self of [{ active: false }, { role: "asprak" }]) {
+      const res = await admin.request("PUT", `/api/users/${me.id}`, { name: me.name, role: "admin", prodi: me.prodi, assignedClasses: me.assignedClasses, active: true, ...self });
+      assert.equal(res.status, 409, "admin tidak bisa mengunci dirinya sendiri");
+    }
+    assert.equal((await admin.request("PUT", "/api/users/tidak-ada", update)).status, 404);
+  } finally {
+    await server.stop();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

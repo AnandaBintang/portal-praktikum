@@ -35,7 +35,7 @@ router.post(
 
     const found = username ? await findUserByUsername(username) : null;
     const valid = await verifyPassword(password, found ? found.passwordHash : await dummyHash);
-    if (!found || !valid) {
+    if (!found || !valid || !found.active) {
       return res.status(401).json({ success: false, message: "Kredensial login salah!" });
     }
 

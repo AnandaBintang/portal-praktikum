@@ -31,6 +31,7 @@ import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
 import { OnsiteDashboard } from "./components/OnsiteDashboard";
 import { useLocation, useSearch } from "wouter";
 import { confirmDialog, notify } from "./components/dialogs";
+import { StaffAccountsModal } from "./components/StaffAccountsModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const OnsiteStudentPage = lazy(() => import("./components/OnsiteStudentPage"));
@@ -119,6 +120,7 @@ export default function App() {
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<AssignmentItem | null>(null);
   const [isManageStudentsOpen, setIsManageStudentsOpen] = useState(false);
+  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [manageStudentsInitialClass, setManageStudentsInitialClass] = useState("");
 
   // Fetch Core Data
@@ -1312,6 +1314,19 @@ export default function App() {
                 Asesmen Onsite
               </button>
             </div>
+
+            {asprakUser.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setIsStaffModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Akun Staf
+              </button>
+            )}
+            {isStaffModalOpen && asprakUser.role === "admin" && (
+              <StaffAccountsModal currentUsername={asprakUser.username} onClose={() => setIsStaffModalOpen(false)} />
+            )}
 
             <ErrorBoundary key={dashboardView}>
             {dashboardView === "tugas" ? (

@@ -14,6 +14,7 @@ import { enqueueGrading, startGradingWorker } from "./server/aiGrading.js";
 import { countStudentsByClass, countSubmissions, loadMonitoringPage } from "./server/monitoring.js";
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
+import userRouter from "./server/userRoutes.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import {
@@ -174,6 +175,7 @@ app.get("/api/health", (_req, res) => {
 
 // ── AUTH ENDPOINTS ──
 app.use("/api/auth", authRouter);
+app.use("/api/users", userRouter);
 
 // ── HEALTH CHECK ── (didefinisikan di atas, sudah termasuk status mysql)
 

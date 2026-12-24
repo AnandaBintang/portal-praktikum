@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS users (
   role VARCHAR(32) NOT NULL DEFAULT 'asprak',
   prodi JSON NULL,
   assigned_classes JSON NULL,
-  must_change_password TINYINT(1) NOT NULL DEFAULT 0
+  must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+  is_active TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Sesi pengelola. id = SHA-256 (hex) dari token cookie; token asli tidak disimpan.

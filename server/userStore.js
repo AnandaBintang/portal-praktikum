@@ -4,12 +4,12 @@ import { getPool } from "./db.js";
 import { userFromRow } from "./mysqlRead.js";
 import { hashPassword, isHashed } from "./passwords.js";
 
-/** { user, passwordHash } atau null. Username tidak peka huruf besar/kecil. */
+/** { user, passwordHash, active } atau null. Username tidak peka huruf besar/kecil. */
 export async function findUserByUsername(username) {
   const [rows] = await getPool().query("SELECT * FROM users WHERE LOWER(username) = ? LIMIT 1", [
     String(username).toLowerCase(),
   ]);
-  return rows[0] ? { user: userFromRow(rows[0]), passwordHash: rows[0].password } : null;
+  return rows[0] ? { user: userFromRow(rows[0]), passwordHash: rows[0].password, active: Boolean(rows[0].is_active) } : null;
 }
 
 export async function getPasswordHash(userId) {
@@ -69,4 +69,42 @@ export async function lockLegacyPasswords() {
     locked += result.affectedRows;
   }
   return locked;
+}
+
+const account = (row) => ({ ...userFromRow(row), active: Boolean(row.is_active) });
+
+export async function listUsers() {
+  const [rows] = await getPool().query("SELECT * FROM users ORDER BY username");
+  return rows.map(account);
+}
+
+/** null bila username sudah dipakai. */
+export async function createUser({ username, password, name, role, prodi, assignedClasses }) {
+  const id = `user-${randomBytes(8).toString("hex")}`;
+  try {
+    await getPool().execute(
+      "INSERT INTO users (id, username, password, name, role, prodi, assigned_classes, must_change_password) VALUES (?,?,?,?,?,?,?,1)",
+      [id, username, await hashPassword(password), name, role, JSON.stringify(prodi), JSON.stringify(assignedClasses)]
+    );
+  } catch (err) {
+    if (err?.code === "ER_DUP_ENTRY") return null;
+    throw err;
+  }
+  return (await listUsers()).find((u) => u.id === id);
+}
+
+/** null bila akun tidak ada. Menonaktifkan sekaligus mengakhiri sesinya. */
+export async function updateUser(id, { name, role, prodi, assignedClasses, active }) {
+  const pool = getPool();
+  const [result] = await pool.execute("UPDATE users SET name=?, role=?, prodi=?, assigned_classes=?, is_active=? WHERE id=?", [
+    name,
+    role,
+    JSON.stringify(prodi),
+    JSON.stringify(assignedClasses),
+    active ? 1 : 0,
+    id,
+  ]);
+  if (result.affectedRows === 0) return null;
+  if (!active) await pool.execute("DELETE FROM sessions WHERE user_id = ?", [id]);
+  return (await listUsers()).find((u) => u.id === id);
 }
