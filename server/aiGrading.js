@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { gradeReport } from "./aiService.js";
 import { getPool } from "./db.js";
 import { SYSTEM } from "./gradeAudit.js";
+import { refreshSimilarity, saveFingerprint } from "./similarity.js";
 import { clampGrade, findQuizReward, withQuizBonusApplied } from "./gradingLogic.js";
 import { loadAssignments, loadQuizBonus, loadSubmissionsWhere } from "./mysqlRead.js";
 import * as repo from "./repo.js";
@@ -81,6 +82,7 @@ async function gradeSubmission(submissionId) {
     path.join(SUBMISSIONS_DIR, storedFileName(first.filePath) || ""),
     first.fileName
   );
+  if (outcome.text) await saveFingerprint(first.filePath, first.assignmentId, outcome.text);
   if (outcome.status === "FAILED" && (await scheduleRetry(first.filePath, outcome.error))) return;
 
   const current = (await loadSharingFile(submissionId)).filter((s) => s.filePath === first.filePath);
@@ -123,6 +125,7 @@ function wake() {
         }
       }
     }
+    await refreshSimilarity(); // setelah antrean kosong
   })()
     .catch((err) => console.error("Antrean penilaian:", err.message))
     .finally(() => (draining = false));

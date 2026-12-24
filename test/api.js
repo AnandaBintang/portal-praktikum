@@ -2959,6 +2959,55 @@ test("notifikasi: nilai, pengumpulan ulang, dan deadline ke penerima benar; seka
   }
 });
 
+test("indikasi kemiripan: laporan hampir identik muncul, yang berbeda tidak; nilai tak berubah; hanya pengelola berwenang", async () => {
+  const ai = await startFakeAi();
+  await seedUpload();
+  await sql("DELETE FROM report_similarity");
+  await sql("DELETE FROM report_fingerprints");
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000021', 'Penyalin', 'IF-50-REG-04'), ('9900000022', 'Mandiri', 'IF-50-REG-04')");
+  await givePin("9900000021", "123456");
+  await givePin("9900000022", "123456");
+  const words = (prefix) => Array.from({ length: 200 }, (_, i) => `${prefix}${i}`).join(" ");
+  const server = await startServer(ai.env);
+  const send = async (nim, text) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries({ assignmentId: "asg-if", studentNim: nim, studentPin: "123456" })) form.append(k, v);
+    form.append("pdfFile", new Blob([`%PDF-1.4\n${text}`]), "laporan.pdf");
+    assert.equal((await fetch(`${server.url}/api/submissions`, { method: "POST", body: form })).status, 200);
+  };
+  try {
+    await send("9900000001", words("kata"));
+    await send("9900000021", `${words("kata")} tambahan sedikit di akhir`);
+    await send("9900000022", words("lain"));
+    const asprak = await loginReady(server, "asprak.if");
+    const get = async () => (await asprak.request("GET", "/api/assignments/asg-if/similarity")).body.data;
+    const until = Date.now() + 15000;
+    let pairs = await get();
+    while (pairs.length === 0 && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 100));
+      pairs = await get();
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    pairs = await get();
+    assert.equal(pairs.length, 1, JSON.stringify(pairs));
+    assert.deepEqual(pairs[0].sides.map((s) => s[0].nim).sort(), ["9900000001", "9900000021"]);
+    assert.ok(pairs[0].score > 0.9);
+    const rows = await sql("SELECT draft_score, final_score, status, is_validated FROM submissions");
+    assert.ok(rows.every((r) => Number(r.draft_score) === 88 && r.final_score === null && r.status === "PENDING_REVIEW" && !r.is_validated));
+
+    assert.equal((await client(server).request("GET", "/api/assignments/asg-if/similarity")).status, 401);
+    const asprakBd = await loginReady(server, "asprak.bd");
+    assert.equal((await asprakBd.request("GET", "/api/assignments/asg-if/similarity")).status, 403);
+
+    await send("9900000021", words("baru"));
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal((await get()).length, 0, "berkas yang diganti tidak lagi dibandingkan");
+  } finally {
+    await server.stop();
+    await ai.close();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

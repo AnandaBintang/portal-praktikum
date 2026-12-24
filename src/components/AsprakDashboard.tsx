@@ -21,6 +21,7 @@ import { Student } from "../types/student";
 import { AssignmentItem } from "./AssignmentModal";
 import { SubmissionItem } from "./GradingModal";
 import { QuizBonusModal, QuizBonusRecord } from "./QuizBonusModal";
+import { SimilarityModal } from "./SimilarityModal";
 import { ProdiType, PRODI_CONFIGS } from "../types/prodi";
 
 interface AsprakDashboardProps {
@@ -167,6 +168,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   // Daftar lengkap sekelas hanya dibutuhkan saat mengisi bonus quiz.
   const [classStudents, setClassStudents] = useState<Student[]>([]);
   const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
+  const [isSimilarityOpen, setIsSimilarityOpen] = useState(false);
   const [onTimeSubId, setOnTimeSubId] = useState<string | null>(null);
   const [unlockSubId, setUnlockSubId] = useState<string | null>(null);
 
@@ -410,6 +412,13 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                 >
                   <Trophy size={14} weight="fill" />
                   <span>Bonus Quiz{activeQuizRecord ? " (Terisi)" : ""}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSimilarityOpen(true)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Kemiripan
                 </button>
                 <button
                   onClick={() => onEditAssignment(activeAssignment)}
@@ -932,6 +941,10 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           </button>
         </nav>
       </div>
+
+      {isSimilarityOpen && activeAssignment && (
+        <SimilarityModal assignmentId={activeAssignment.id} title={activeAssignment.title} onClose={() => setIsSimilarityOpen(false)} />
+      )}
 
       <QuizBonusModal
         isOpen={isQuizModalOpen}

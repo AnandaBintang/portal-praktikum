@@ -109,7 +109,7 @@ export async function gradeReport(assignment, student, filePath, fileName) {
   if (!text) return manual("PDF tidak berisi teks (mungkin hasil pindaian). Nilai laporan ini secara manual.");
 
   const heuristic = detectAiIndicators(text);
-  const base = { ...blank, isAiIndicated: heuristic.isAiIndicated, aiIndicatedReason: heuristic.aiIndicatedReason, snippet: text.slice(0, 500) };
+  const base = { ...blank, isAiIndicated: heuristic.isAiIndicated, aiIndicatedReason: heuristic.aiIndicatedReason, snippet: text.slice(0, 500), text };
   try {
     const parsed = await requestGrade(assignment, student, text);
     return {

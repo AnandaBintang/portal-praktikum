@@ -17,6 +17,7 @@ import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
 import { ensureSettings, getSettings, parseSettings, prodiClasses, saveSettings } from "./server/settings.js";
 import { listAudit } from "./server/gradeAudit.js";
+import { listSimilarity } from "./server/similarity.js";
 import { getContact, loadContacts, notifyResubmitted, parseEmail, setContact, startNotifier } from "./server/notifications.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
@@ -347,6 +348,15 @@ app.get("/api/assignments", loadOptionalManager, async (req, res) => {
   });
 
   res.json({ success: true, data: enriched });
+});
+
+// Sinyal kemiripan: hanya pasangan yang kedua pihaknya berada di kelas wewenang pengguna.
+app.get("/api/assignments/:id/similarity", requireManager, async (req, res) => {
+  const asg = (await loadAssignments()).find((a) => a.id === req.params.id);
+  if (!asg) return res.status(404).json({ success: false, message: "Tugas pekanan tidak ditemukan!" });
+  if (!isProdiAuthorized(req.user, asg.prodi)) return forbidScope(res, "melihat kemiripan tugas ini");
+  const pairs = (await listSimilarity(asg.id)).filter((p) => p.sides.flat().every((s) => isClassAuthorized(req.user, s.studentClass)));
+  res.json({ success: true, data: pairs });
 });
 
 app.get("/api/assignments/:id", async (req, res) => {
