@@ -83,7 +83,7 @@ export default function App() {
   // App Data State
   const [students, setStudents] = useState<Student[]>([]);
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
-  const [submissions, setSubmissions] = useState<SubmissionItem[]>([]);
+  const [dataVersion, setDataVersion] = useState(0);
   const [quizBonus, setQuizBonus] = useState<QuizBonusRecord[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
 
@@ -129,29 +129,33 @@ export default function App() {
       return body.success ? (body.data as T) : null;
     };
     try {
-      const [asg, std, sub, quiz] = await Promise.all([
+      const [asg, quiz] = await Promise.all([
         getData<AssignmentItem[]>("/api/assignments"),
-        asprakUser ? getData<Student[]>("/api/students") : null,
-        asprakUser ? getData<SubmissionItem[]>("/api/submissions") : null,
         asprakUser ? getData<QuizBonusRecord[]>("/api/quiz-bonus") : null,
       ]);
       if (asg) setAssignments(asg);
       // Gagal ambil (5xx, 403 sesaat): pertahankan data lama. Kosongkan hanya bila bukan pengelola.
-      if (!asprakUser) {
-        setStudents([]);
-        setSubmissions([]);
-        setQuizBonus([]);
-      } else {
-        if (std) setStudents(std);
-        if (sub) setSubmissions(sub);
-        if (quiz) setQuizBonus(quiz);
-      }
+      if (!asprakUser) setQuizBonus([]);
+      else if (quiz) setQuizBonus(quiz);
+      setDataVersion((v) => v + 1);
     } catch (err) {
       console.error("Failed to fetch portal data:", err);
     } finally {
       setIsLoadingData(false);
     }
   };
+
+  // Daftar mahasiswa hanya dimuat selagi dialog pengelolaannya terbuka.
+  useEffect(() => {
+    if (!asprakUser || !isManageStudentsOpen) return;
+    void fetch("/api/students")
+      .then((res) => res.json())
+      .then((body) => {
+        if (body.success) setStudents(body.data);
+        else notify(body.message || "Gagal memuat daftar mahasiswa.");
+      })
+      .catch(() => notify("Terjadi kesalahan koneksi."));
+  }, [asprakUser, isManageStudentsOpen, dataVersion]);
 
   // Pulihkan sesi dari cookie server (satu-satunya sumber identitas pengelola).
   useEffect(() => {
@@ -1312,9 +1316,8 @@ export default function App() {
             <ErrorBoundary key={dashboardView}>
             {dashboardView === "tugas" ? (
               <AsprakDashboard
-                students={students}
                 assignments={assignments}
-                submissions={submissions}
+                dataVersion={dataVersion}
                 currentUser={asprakUser}
                 currentProdi={currentProdi || "informatika"}
                 onNavigateHome={handleNavigateHome}

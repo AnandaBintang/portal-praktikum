@@ -2674,6 +2674,53 @@ test("penilaian yang belum selesai dilanjutkan setelah server restart", async ()
   }
 });
 
+test("monitoring dashboard: halaman, filter, pencarian, urutan, ringkasan penuh, dan scope kelas", async () => {
+  await seedClasses();
+  const nims = [];
+  for (let i = 10; i < 70; i++) nims.push([`99000000${i}`, `Mhs ${String(i).padStart(3, "0")}`, "IF-50-REG-04"]);
+  await sql("INSERT INTO students (nim, name, class) VALUES ?", [nims]);
+  await sql("UPDATE submissions SET is_validated=1, is_late=1, final_score=90 WHERE id='sub-if'");
+  await sql("INSERT INTO submissions (id, assignment_id, student_nim, student_name, student_class, prodi, status, file_path) VALUES ('sub-m', 'asg-if', '9900000010', 'x', 'IF-50-REG-04', 'informatika', 'PENDING_REVIEW', '/uploads/submissions/x.pdf')");
+  const server = await startServer(testDbEnv);
+  try {
+    const url = (extra = "") => `/api/monitoring?class=IF-50-REG-04&assignmentId=asg-if${extra}`;
+    assert.equal((await client(server).request("GET", url())).status, 401);
+    const asprak = await loginReady(server, "asprak.if");
+    const get = async (extra) => {
+      const res = await asprak.request("GET", url(extra));
+      assert.equal(res.status, 200, res.text);
+      return res.body.data;
+    };
+
+    const first = await get("");
+    assert.deepEqual([first.rows.length, first.total, first.page, first.pageSize], [25, 61, 1, 25]);
+    assert.deepEqual(
+      [first.summary.STUDENTS, first.summary.SUBMITTED, first.summary.VALIDATED, first.summary.PENDING_REVIEW, first.summary.NOT_SUBMITTED, first.summary.LATE],
+      [61, 2, 1, 1, 59, 1]
+    );
+    assert.equal((await get("&page=3")).rows.length, 11);
+    assert.equal((await get("&page=99")).page, 3, "halaman di luar batas dijepit");
+    assert.equal((await get("&page=-4&pageSize=5000")).pageSize, 100);
+
+    const validated = await get("&status=VALIDATED");
+    assert.deepEqual([validated.total, validated.rows[0].submission.finalScore, validated.summary.STUDENTS], [1, 90, 61]);
+    const pending = await get("&status=PENDING_REVIEW");
+    assert.equal(pending.rows[0].submission.filePath, "/api/submissions/sub-m/file", "path disk tidak bocor");
+    assert.equal((await get("&q=Mhs%20069")).rows[0].student.nim, "9900000069");
+    assert.equal((await get("&q=%25")).total, 0, "% dicari apa adanya");
+    assert.equal((await get("&sort=score")).rows[0].submission.finalScore, 90);
+    assert.equal((await get("&sort=nim&pageSize=1")).rows[0].student.nim, "9900000001");
+
+    assert.equal((await asprak.request("GET", url("&sort=password"))).status, 400);
+    assert.equal((await asprak.request("GET", url("&status=__proto__"))).status, 400);
+    assert.equal((await asprak.request("GET", "/api/monitoring?class=05-01&assignmentId=asg-bd")).status, 403);
+    assert.deepEqual(first.classCounts, { "IF-50-REG-04": 61 }, "hitungan hanya kelas berwenang");
+    assert.deepEqual(nimsOf(await asprak.request("GET", "/api/students?class=05-01")), []);
+  } finally {
+    await server.stop();
+  }
+});
+
 await resetTestDb();
 
 let failed = 0;

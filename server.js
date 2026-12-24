@@ -11,6 +11,7 @@ import { calculateLatePenalty, clearLatePenalty, findQuizReward, withQuizBonusAp
 import { warnIfPdfExtractionUnavailable } from "./server/pdfExtractor.js";
 import { generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import { enqueueGrading, startGradingWorker } from "./server/aiGrading.js";
+import { countStudentsByClass, countSubmissions, loadMonitoringPage } from "./server/monitoring.js";
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
@@ -284,8 +285,6 @@ app.post("/api/quiz-bonus", requireManager, async (req, res) => {
 app.get("/api/assignments", loadOptionalManager, async (req, res) => {
   let assignments = await loadAssignments();
   const manager = req.manager;
-  const submissions = manager ? filterByAuthorizedClass(manager, await loadSubmissions(), (s) => s.studentClass) : [];
-  const students = manager ? filterByAuthorizedClass(manager, await loadStudents(), (s) => s.class) : [];
 
   const { prodi, class: studentClass } = req.query;
   if (prodi || studentClass) {
@@ -294,25 +293,26 @@ app.get("/api/assignments", loadOptionalManager, async (req, res) => {
 
   if (!manager) return res.json({ success: true, data: assignments.map(presentAssignment) });
 
-  // Enrich with stats
+  // Statistik dihitung di database agar biayanya tidak tumbuh bersama jumlah pengumpulan yang dikirim.
+  const submissionCounts = filterByAuthorizedClass(manager, await countSubmissions(), (r) => r.studentClass);
+  const classCounts = Object.entries(await countStudentsByClass()).filter(([cls]) => isClassAuthorized(manager, cls));
   const enriched = assignments.map((asg) => {
-    const asgSubs = submissions.filter((s) => s.assignmentId === asg.id);
-    const gradedCount = asgSubs.filter((s) => s.status === "GRADED").length;
+    const counts = submissionCounts.filter((r) => r.assignmentId === asg.id);
 
     // Count eligible students based on targetClasses or prodi
-    let eligibleStudents = students;
+    let eligible = () => true;
     if (asg.targetClasses && Array.isArray(asg.targetClasses) && !asg.targetClasses.includes("*")) {
-      eligibleStudents = students.filter((s) => asg.targetClasses.includes(s.class));
+      eligible = (cls) => asg.targetClasses.includes(cls);
     } else if (asg.prodi) {
       const prodiClasses = asg.prodi === "informatika" ? ["IF-50-REG-04"] : ["05-01", "05-02", "05-05"];
-      eligibleStudents = students.filter((s) => prodiClasses.includes(s.class));
+      eligible = (cls) => prodiClasses.includes(cls);
     }
 
     return {
       ...presentAssignment(asg),
-      totalSubmitted: asgSubs.length,
-      totalGraded: gradedCount,
-      totalStudents: eligibleStudents.length,
+      totalSubmitted: counts.reduce((sum, r) => sum + r.total, 0),
+      totalGraded: counts.reduce((sum, r) => sum + r.graded, 0),
+      totalStudents: classCounts.reduce((sum, [cls, n]) => sum + (eligible(cls) ? n : 0), 0),
     };
   });
 
@@ -532,8 +532,21 @@ app.post("/api/check", async (req, res) => {
 });
 
 // ── STUDENTS CRUD ──
+app.get("/api/monitoring", requireManager, async (req, res) => {
+  const { class: studentClass, assignmentId, status, sort, q, page, pageSize } = req.query;
+  if (!studentClass || !isClassAuthorized(req.user, studentClass)) return forbidScope(res, "melihat kelas ini");
+  const data = await loadMonitoringPage({ studentClass, assignmentId, status, sort, q, page, pageSize });
+  if (!data) return res.status(400).json({ success: false, message: "Filter status atau urutan tidak dikenal." });
+  data.rows = data.rows.map((r) => ({ ...r, submission: r.submission && presentSubmission(r.submission) }));
+  data.classCounts = Object.fromEntries(
+    Object.entries(await countStudentsByClass()).filter(([cls]) => isClassAuthorized(req.user, cls))
+  );
+  res.json({ success: true, data });
+});
+
 app.get("/api/students", requireManager, async (req, res) => {
-  const students = filterByAuthorizedClass(req.user, await loadStudents(), (s) => s.class);
+  let students = filterByAuthorizedClass(req.user, await loadStudents(), (s) => s.class);
+  if (req.query.class) students = students.filter((s) => s.class === req.query.class);
   const withPin = await nimsWithPin();
   res.json({ success: true, data: students.map((s) => ({ ...s, hasPin: withPin.has(s.nim) })) });
 });

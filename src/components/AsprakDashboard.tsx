@@ -24,9 +24,7 @@ import { QuizBonusModal, QuizBonusRecord } from "./QuizBonusModal";
 import { ProdiType, PRODI_CONFIGS } from "../types/prodi";
 
 interface AsprakDashboardProps {
-  students: Student[];
   assignments: AssignmentItem[];
-  submissions: SubmissionItem[];
   currentUser?: {
     username: string;
     name: string;
@@ -43,12 +41,25 @@ interface AsprakDashboardProps {
   currentProdi?: ProdiType;
   onNavigateHome?: () => void;
   quizBonus?: QuizBonusRecord[];
+  /** Berubah setiap data portal dimuat ulang; tabel ikut mengambil ulang halamannya. */
+  dataVersion: number;
 }
 
+interface MonitoringPage {
+  rows: { student: Student; submission: SubmissionItem | null }[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: Record<string, number>;
+  classCounts: Record<string, number>;
+  gradingRunning: boolean;
+}
+
+const EMPTY_PAGE: MonitoringPage = { rows: [], total: 0, page: 1, pageSize: 25, summary: {}, classCounts: {}, gradingRunning: false };
+
 export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
-  students,
   assignments,
-  submissions,
+  dataVersion,
   currentUser,
   onOpenGradingModal,
   onOpenNewAssignment,
@@ -110,37 +121,51 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   const activeAssignment = classAssignments.find((a) => a.id === selectedAssignmentId);
 
-  // Students belonging to the selected class
-  const classStudents = useMemo(() => {
-    return students.filter((s) => s.class === selectedClass);
-  }, [students, selectedClass]);
-
-  // Combine students and submissions for this class and active assignment
-  const monitoringRows = useMemo(() => {
-    return classStudents.map((std) => {
-      const sub = submissions.find(
-        (s) =>
-          (selectedAssignmentId === "" || s.assignmentId === selectedAssignmentId) &&
-          s.studentNim === std.nim
-      );
-
-      const isSubmitted = !!sub;
-      const isLate = sub ? sub.isLate : false;
-
-      return {
-        student: std,
-        submission: sub || null,
-        isSubmitted,
-        isLate,
-      };
-    });
-  }, [classStudents, submissions, selectedAssignmentId]);
-
   // Search & Status filters
   const [filterStatus, setFilterStatus] = useState<
     "ALL" | "PENDING_REVIEW" | "VALIDATED" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED" | "QUIZ_BONUS" | "GROUP"
   >("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sort, setSort] = useState("name");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<MonitoringPage>(EMPTY_PAGE);
+  const [pollTick, setPollTick] = useState(0);
+
+  // Halaman, filter, pencarian, dan urutan diproses server.
+  useEffect(() => {
+    if (!selectedClass) return;
+    let cancelled = false;
+    const params = new URLSearchParams({
+      class: selectedClass,
+      assignmentId: selectedAssignmentId,
+      status: filterStatus,
+      q: searchQuery,
+      sort,
+      page: String(page),
+    });
+    const timer = setTimeout(async () => {
+      try {
+        const body = await (await fetch(`/api/monitoring?${params}`)).json();
+        if (cancelled) return;
+        if (body.success) setData(body.data as MonitoringPage);
+        else notify(body.message || "Gagal memuat data monitoring.");
+      } catch {
+        if (!cancelled) notify("Terjadi kesalahan koneksi.");
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [selectedClass, selectedAssignmentId, filterStatus, searchQuery, sort, page, dataVersion, pollTick]);
+
+  // Ganti kelas, tugas, filter, pencarian, atau urutan: kembali ke halaman pertama.
+  useEffect(() => {
+    setPage(1);
+  }, [selectedClass, selectedAssignmentId, filterStatus, searchQuery, sort]);
+
+  // Daftar lengkap sekelas hanya dibutuhkan saat mengisi bonus quiz.
+  const [classStudents, setClassStudents] = useState<Student[]>([]);
   const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
   const [onTimeSubId, setOnTimeSubId] = useState<string | null>(null);
   const [unlockSubId, setUnlockSubId] = useState<string | null>(null);
@@ -177,10 +202,18 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   // Selama ada penilaian di latar belakang, muat ulang berkala agar statusnya ikut berubah.
   useEffect(() => {
-    if (!submissions.some((s) => s.aiStatus === "QUEUED" || s.aiStatus === "GRADING")) return;
-    const timer = setTimeout(onRefresh, 5000);
+    if (!data.gradingRunning) return;
+    const timer = setTimeout(() => setPollTick((t) => t + 1), 5000);
     return () => clearTimeout(timer);
-  }, [submissions]);
+  }, [data]);
+
+  useEffect(() => {
+    if (!isQuizModalOpen) return;
+    void fetch(`/api/students?class=${encodeURIComponent(selectedClass)}`)
+      .then((res) => res.json())
+      .then((body) => setClassStudents(body.success ? body.data : []))
+      .catch(() => notify("Terjadi kesalahan koneksi."));
+  }, [isQuizModalOpen, selectedClass]);
 
   const [retrySubId, setRetrySubId] = useState<string | null>(null);
   const handleAiRetry = async (sub: SubmissionItem) => {
@@ -225,39 +258,16 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
     ) || null;
   }, [quizBonus, selectedAssignmentId, selectedClass]);
 
-  const totalQuizBonus = useMemo(() => {
-    return monitoringRows.filter((r) => r.submission?.quizRank).length;
-  }, [monitoringRows]);
-
-  const filteredRows = useMemo(() => {
-    return monitoringRows.filter((row) => {
-      const matchQuery =
-        row.student.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        row.student.nim.includes(searchQuery);
-
-      let matchStatus = true;
-      if (filterStatus === "PENDING_REVIEW") matchStatus = Boolean(row.submission && !row.submission.isValidated);
-      else if (filterStatus === "VALIDATED") matchStatus = Boolean(row.submission && row.submission.isValidated);
-      else if (filterStatus === "SUBMITTED") matchStatus = row.isSubmitted;
-      else if (filterStatus === "NOT_SUBMITTED") matchStatus = !row.isSubmitted;
-      else if (filterStatus === "LATE") matchStatus = row.isLate;
-      else if (filterStatus === "AI_INDICATED") matchStatus = Boolean(row.submission?.isAiIndicated);
-      else if (filterStatus === "QUIZ_BONUS") matchStatus = Boolean(row.submission?.quizRank);
-      else if (filterStatus === "GROUP") matchStatus = Boolean(row.submission?.groupId);
-
-      return matchQuery && matchStatus;
-    });
-  }, [monitoringRows, searchQuery, filterStatus]);
-
-  // Statistics
-  const totalStudents = classStudents.length;
-  const totalSubmitted = monitoringRows.filter((r) => r.isSubmitted).length;
-  const totalNotSubmitted = totalStudents - totalSubmitted;
-  const totalLate = monitoringRows.filter((r) => r.isLate).length;
-  const totalValidated = monitoringRows.filter((r) => r.submission?.isValidated).length;
-  const totalPendingReview = monitoringRows.filter((r) => r.submission && !r.submission.isValidated).length;
-  const totalAiIndicated = monitoringRows.filter((r) => r.submission?.isAiIndicated).length;
-  const totalGroup = monitoringRows.filter((r) => r.submission?.groupId).length;
+  const totalStudents = data.summary.STUDENTS ?? 0;
+  const totalSubmitted = data.summary.SUBMITTED ?? 0;
+  const totalNotSubmitted = data.summary.NOT_SUBMITTED ?? 0;
+  const totalLate = data.summary.LATE ?? 0;
+  const totalValidated = data.summary.VALIDATED ?? 0;
+  const totalPendingReview = data.summary.PENDING_REVIEW ?? 0;
+  const totalAiIndicated = data.summary.AI_INDICATED ?? 0;
+  const totalQuizBonus = data.summary.QUIZ_BONUS ?? 0;
+  const totalGroup = data.summary.GROUP ?? 0;
+  const pageCount = Math.max(1, Math.ceil(data.total / data.pageSize));
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
 
   // fetch (bukan <a download>) agar sesi yang berakhir tampil sebagai layar login, bukan berkas JSON galat.
@@ -323,7 +333,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <Users size={16} weight="bold" />
-            <span>Kelola Mahasiswa ({classStudents.length})</span>
+            <span>Kelola Mahasiswa ({totalStudents})</span>
           </button>
 
           {([["csv", "Unduh Rekap CSV"], ["onsite-csv", "Unduh Nilai Onsite"]] as const).map(([report, label]) => (
@@ -358,7 +368,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           <div className="flex gap-2.5 flex-wrap">
             {userAuthorizedClasses.map((cls) => {
               const isSelected = selectedClass === cls;
-              const count = students.filter((s) => s.class === cls).length;
+              const count = data.classCounts[cls] ?? 0;
               return (
                 <button
                   key={cls}
@@ -552,7 +562,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               Monitoring Penilaian & Pengumpulan Tugas
             </h3>
             <p className="text-xs text-slate-500">
-              Menampilkan {filteredRows.length} mahasiswa Kelas {selectedClass} untuk {activeAssignment?.title || "Semua Tugas"}
+              Menampilkan {data.rows.length} dari {data.total} mahasiswa Kelas {selectedClass} untuk {activeAssignment?.title || "Semua Tugas"}
             </p>
           </div>
 
@@ -581,6 +591,18 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               <option value="QUIZ_BONUS">Bonus Quiz ({totalQuizBonus})</option>
               <option value="GROUP">Kelompok ({totalGroup})</option>
             </select>
+
+            <select
+              aria-label="Urutkan"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer font-sans"
+            >
+              <option value="name">Urut nama</option>
+              <option value="nim">Urut NIM</option>
+              <option value="submitted">Terbaru dikumpulkan</option>
+              <option value="score">Nilai tertinggi</option>
+            </select>
           </div>
         </div>
 
@@ -599,14 +621,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredRows.length === 0 ? (
+              {data.rows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-500">
-                    Tidak ada mahasiswa yang sesuai dengan filter pencarian.
+                    {data === EMPTY_PAGE ? "Memuat data..." : "Tidak ada mahasiswa yang sesuai dengan filter pencarian."}
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => {
+                data.rows.map((row) => {
                   const sub = row.submission;
                   return (
                     <tr key={row.student.nim} className="hover:bg-slate-50 transition-colors">
@@ -622,9 +644,9 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
                       {/* Status Pengumpulan */}
                       <td className="py-3 px-4">
-                        {row.isSubmitted ? (
+                        {Boolean(row.submission) ? (
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            {row.isLate ? (
+                            {Boolean(row.submission?.isLate) ? (
                               <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-mono font-bold flex items-center gap-1">
                                 <Clock size={11} weight="bold" />
                                 <span>Terlambat ({sub?.daysLate}h)</span>
@@ -887,6 +909,28 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             </tbody>
           </table>
         </div>
+
+        <nav aria-label="Halaman tabel" className="flex items-center justify-end gap-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setPage(data.page - 1)}
+            disabled={data.page <= 1}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Sebelumnya
+          </button>
+          <span className="font-mono text-slate-600">
+            Halaman {data.page} / {pageCount}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPage(data.page + 1)}
+            disabled={data.page >= pageCount}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Berikutnya
+          </button>
+        </nav>
       </div>
 
       <QuizBonusModal

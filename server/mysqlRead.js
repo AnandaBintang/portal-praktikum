@@ -67,7 +67,7 @@ export function userFromRow(r) {
   };
 }
 
-function submissionFromRow(r) {
+export function submissionFromRow(r) {
   const out = {
     id: r.id,
     assignmentId: r.assignment_id,
