@@ -17,6 +17,7 @@ interface TerminalExit {
 
 interface OnsiteTerminalProps {
   attemptId: string;
+  attemptToken: string;
   questionId: string;
   code: string;
   disabled?: boolean;
@@ -65,6 +66,7 @@ function isSuccessfulExit(exit: TerminalExit): boolean {
 
 export default function OnsiteTerminal({
   attemptId,
+  attemptToken,
   questionId,
   code,
   disabled = false,
@@ -150,7 +152,7 @@ export default function OnsiteTerminal({
 
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
-      ws.send(JSON.stringify({ type: "start", attemptId, questionId, code }));
+      ws.send(JSON.stringify({ type: "start", attemptId, attemptToken, questionId, code }));
     };
 
     ws.onmessage = (event) => {
@@ -308,10 +310,10 @@ export default function OnsiteTerminal({
               type="button"
               onClick={handleStart}
               disabled={disabled}
-              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold disabled:opacity-40 cursor-pointer flex items-center gap-1"
             >
               <Play size={12} weight="fill" />
-              {exit || error || status === "exited" ? "Jalankan Lagi" : "Mulai Terminal"}
+              {exit || error || status === "exited" ? "Jalankan Lagi" : "Jalankan"}
             </button>
           )}
         </div>
@@ -320,9 +322,9 @@ export default function OnsiteTerminal({
       <div className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden">
         <pre
           ref={outputRef}
-          className="h-52 overflow-auto p-3 text-[11px] leading-relaxed font-mono text-slate-100 whitespace-pre-wrap break-words"
+          className="h-28 overflow-auto p-3 text-[11px] leading-relaxed font-mono text-slate-100 whitespace-pre-wrap break-words"
         >
-          {output || (isActive ? "Menunggu output..." : "Belum ada output. Klik Mulai Terminal untuk menjalankan kode.")}
+          {output || (isActive ? "Menunggu output..." : "Belum ada output. Klik Jalankan; input program diketik di bawah.")}
         </pre>
       </div>
 
@@ -333,7 +335,7 @@ export default function OnsiteTerminal({
           onChange={(e) => setInput(e.target.value)}
           disabled={!canInput}
           placeholder={canInput ? "Ketik input lalu Enter..." : "Input aktif saat program berjalan"}
-          className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono outline-none focus:border-[#8a0b26] disabled:bg-slate-100 disabled:text-slate-400"
+          className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono outline-none focus:border-[#8a0b26] disabled:bg-slate-100 disabled:text-slate-500"
         />
         <button
           type="submit"

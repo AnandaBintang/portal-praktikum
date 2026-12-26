@@ -1,6 +1,8 @@
 /**
  * Akses MySQL untuk Asesmen Onsite. Semua operasi runtime memakai pool existing.
  */
+import { isDeepStrictEqual } from "node:util";
+import { writeAudit } from "./gradeAudit.js";
 import { randomUUID } from "node:crypto";
 import { getPool } from "./db.js";
 
@@ -369,6 +371,16 @@ export async function getAttemptById(id) {
   return row ? mapAttempt(row) : null;
 }
 
+/** Hash token Percobaan (SHA-256 hex) atau null; sengaja tidak ikut mapAttempt agar tak pernah terkirim ke klien. */
+export async function getAttemptTokenHash(id) {
+  const [[row]] = await getPool().query("SELECT token_hash FROM onsite_attempts WHERE id = ?", [id]);
+  return row?.token_hash ?? null;
+}
+
+export async function setAttemptTokenHash(id, tokenHash) {
+  await getPool().execute("UPDATE onsite_attempts SET token_hash = ? WHERE id = ?", [tokenHash, id]);
+}
+
 export async function getAttemptByStudent(assessmentId, studentNim) {
   const [[row]] = await getPool().query(
     "SELECT * FROM onsite_attempts WHERE assessment_id = ? AND student_nim = ?",
@@ -539,11 +551,24 @@ export async function saveIntegrityEvents(attemptId, events) {
   );
 }
 
-export async function saveReview(attemptId, answerScores, { validate, finalScore, validatedBy, now }) {
+export async function saveReview(attemptId, answerScores, { validate, finalScore, validatedBy, now, actor }) {
   const pool = getPool();
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+    const readGrade = async () => {
+      const [[attempt]] = await conn.query("SELECT student_nim, status, final_score FROM onsite_attempts WHERE id=? FOR UPDATE", [attemptId]);
+      const [answers] = await conn.query("SELECT question_id, code_score, explanation_score FROM onsite_answers WHERE attempt_id=? ORDER BY question_id", [attemptId]);
+      return {
+        nim: attempt.student_nim,
+        value: {
+          status: attempt.status,
+          finalScore: numOrNull(attempt.final_score),
+          answers: answers.map((a) => ({ questionId: a.question_id, codeScore: numOrNull(a.code_score), explanationScore: numOrNull(a.explanation_score) })),
+        },
+      };
+    };
+    const before = await readGrade();
     for (const item of answerScores) {
       await conn.execute(
         `UPDATE onsite_answers
@@ -567,6 +592,10 @@ export async function saveReview(attemptId, answerScores, { validate, finalScore
          WHERE id=?`,
         [finalScore, dbDate(now), validatedBy || "", dbDate(now), attemptId]
       );
+    }
+    const after = await readGrade();
+    if (!isDeepStrictEqual(before.value, after.value)) {
+      await writeAudit(conn, { actor, action: "onsite_review" }, { targetType: "onsite", targetId: attemptId, nim: before.nim, before: before.value, after: after.value });
     }
     await conn.commit();
   } catch (err) {

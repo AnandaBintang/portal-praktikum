@@ -2,28 +2,6 @@
  * Role-Based Access Control (RBAC) & Authentication Logic
  */
 
-export function authenticateUser(users, username, password) {
-  if (!username || !password) return null;
-  const user = users.find(
-    (u) =>
-      u.username.toLowerCase() === username.trim().toLowerCase() &&
-      u.password === password
-  );
-  if (!user) return null;
-
-  return {
-    token: `auth_token_${user.id}_${Date.now()}`,
-    user: {
-      id: user.id,
-      username: user.username,
-      name: user.name,
-      role: user.role,
-      prodi: user.prodi,
-      assignedClasses: user.assignedClasses,
-    },
-  };
-}
-
 export function isClassAuthorized(user, targetClass) {
   if (!user || !user.assignedClasses) return false;
   if (user.assignedClasses.includes("*")) return true;
@@ -35,6 +13,23 @@ export function isProdiAuthorized(user, prodi) {
   if (user.assignedClasses && user.assignedClasses.includes("*")) return true;
   if (!user.prodi) return false;
   return user.prodi.includes(prodi);
+}
+
+/** Baris (mahasiswa, pengumpulan, bonus quiz) yang kelasnya berada dalam wewenang pengguna. */
+export function filterByAuthorizedClass(user, rows, classOf) {
+  return rows.filter((row) => isClassAuthorized(user, classOf(row)));
+}
+
+/**
+ * Tugas boleh dikelola bila prodinya berwenang dan semua kelas targetnya berwenang.
+ * Target "*" (semua kelas) hanya untuk pengguna dengan wewenang "*".
+ */
+export function canManageAssignment(user, assignment) {
+  if (!user?.assignedClasses) return false;
+  if (assignment.prodi && !isProdiAuthorized(user, assignment.prodi)) return false;
+  if (user.assignedClasses.includes("*")) return true;
+  const targets = assignment.targetClasses;
+  return Array.isArray(targets) && targets.length > 0 && targets.every((c) => user.assignedClasses.includes(c));
 }
 
 export function filterAssignmentsForStudent(assignments, prodi, studentClass) {

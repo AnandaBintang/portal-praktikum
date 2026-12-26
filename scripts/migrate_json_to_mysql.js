@@ -5,24 +5,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import "../server/env.js";
 import { getPool } from "../server/db.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.join(__dirname, "..");
-
-// .env sederhana (pola sama seperti server.js)
-try {
-  const envPath = path.join(ROOT, ".env");
-  if (fs.existsSync(envPath)) {
-    for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
-      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-      if (m && !(m[1] in process.env)) {
-        process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
-      }
-    }
-  }
-} catch { /* abaikan */ }
 
 const readJson = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, "data", f), "utf8"));
 const dt = (v) => {
@@ -71,13 +59,13 @@ async function run() {
       );
     }
 
-    // 3. users
+    // 3. users (password hanya untuk akun baru; yang sudah ada tidak ditimpa, server menghash-nya saat start)
     const users = readJson("users.json");
     for (const u of users) {
       await conn.execute(
         `INSERT INTO users (id, username, password, name, role, prodi, assigned_classes)
          VALUES (?,?,?,?,?,?,?)
-         ON DUPLICATE KEY UPDATE password=VALUES(password), name=VALUES(name), role=VALUES(role),
+         ON DUPLICATE KEY UPDATE name=VALUES(name), role=VALUES(role),
            prodi=VALUES(prodi), assigned_classes=VALUES(assigned_classes)`,
         [
           str(u.id), str(u.username), str(u.password), str(u.name),

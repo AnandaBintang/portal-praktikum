@@ -1,40 +1,33 @@
-import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-/**
- * Extracts text from a PDF file using Python's pypdf or PyMuPDF,
- * which is 100% reliable and zero-maintenance on this Linux environment.
- */
-export async function extractTextFromPdf(pdfPath) {
-  if (!fs.existsSync(pdfPath)) {
-    return "";
-  }
+// Ekstraksi teks PDF bergantung pada Python + pypdf (requirements.txt). PDF_PYTHON memilih interpreternya.
+const python = () => process.env.PDF_PYTHON || "python3";
 
-  const pythonScript = `
+const SCRIPT = `
 import sys, pypdf
-try:
-    reader = pypdf.PdfReader(sys.argv[1])
-    text = ""
-    for page in reader.pages:
-        t = page.extract_text()
-        if t:
-            text += t + "\\n"
-    print(text[:12000])
-except Exception as e:
-    sys.exit(1)
+reader = pypdf.PdfReader(sys.argv[1])
+print("\\n".join(page.extract_text() or "" for page in reader.pages)[:12000])
 `;
 
+/** Teks PDF (bisa kosong, mis. hasil scan). Melempar bila berkas tak terbaca atau dependensi tak ada. */
+export async function extractTextFromPdf(pdfPath) {
+  const { stdout } = await execFileAsync(python(), ["-c", SCRIPT, pdfPath], {
+    timeout: 10000,
+    maxBuffer: 5 * 1024 * 1024,
+  });
+  return stdout.trim();
+}
+
+/** Peringatan saat start bila laporan tidak akan bisa dinilai otomatis. */
+export async function warnIfPdfExtractionUnavailable() {
   try {
-    const { stdout } = await execFileAsync("python3", ["-c", pythonScript, pdfPath], {
-      timeout: 10000,
-      maxBuffer: 5 * 1024 * 1024,
-    });
-    return stdout.trim();
-  } catch (err) {
-    console.error("PDF text extraction error:", err.message);
-    return "";
+    await execFileAsync(python(), ["-c", "import pypdf"], { timeout: 10000 });
+  } catch {
+    console.warn(
+      `PERINGATAN: ekstraksi PDF tidak tersedia (${python()} + pypdf). Pasang dengan "pip install -r requirements.txt"; sampai itu laporan ditandai untuk penilaian manual.`
+    );
   }
 }

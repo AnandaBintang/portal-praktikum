@@ -5,10 +5,10 @@ async function run() {
 
   // 1. Test Login with each role
   const accounts = [
-    { username: 'admin', password: '***REMOVED***', expectedRole: 'admin', expectedClasses: ['*'] },
-    { username: 'asprak.if', password: '***REMOVED***', expectedRole: 'asprak', expectedClasses: ['IF-50-REG-04'] },
-    { username: 'asprak.bd', password: '***REMOVED***', expectedRole: 'asprak', expectedClasses: ['05-01', '05-02', '05-05'] },
-    { username: 'dosen.koordinator', password: '***REMOVED***', expectedRole: 'dosen', expectedClasses: ['*'] },
+    { username: 'admin', password: process.env.UI_PASSWORD, expectedRole: 'admin', expectedClasses: ['*'] },
+    { username: 'asprak.if', password: process.env.UI_PASSWORD, expectedRole: 'asprak', expectedClasses: ['IF-50-REG-04'] },
+    { username: 'asprak.bd', password: process.env.UI_PASSWORD, expectedRole: 'asprak', expectedClasses: ['05-01', '05-02', '05-05'] },
+    { username: 'dosen.koordinator', password: process.env.UI_PASSWORD, expectedRole: 'dosen', expectedClasses: ['*'] },
   ];
 
   for (const acc of accounts) {

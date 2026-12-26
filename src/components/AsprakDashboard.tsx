@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { confirmDialog, notify, promptDialog } from "./dialogs";
 import {
   FileText,
   CheckCircle,
@@ -16,16 +17,15 @@ import {
   ArrowLeft,
   Trophy,
 } from "@phosphor-icons/react";
-import { Student } from "./StudentSelect";
+import { Student } from "../types/student";
 import { AssignmentItem } from "./AssignmentModal";
 import { SubmissionItem } from "./GradingModal";
 import { QuizBonusModal, QuizBonusRecord } from "./QuizBonusModal";
+import { SimilarityModal } from "./SimilarityModal";
 import { ProdiType, PRODI_CONFIGS } from "../types/prodi";
 
 interface AsprakDashboardProps {
-  students: Student[];
   assignments: AssignmentItem[];
-  submissions: SubmissionItem[];
   currentUser?: {
     username: string;
     name: string;
@@ -42,12 +42,25 @@ interface AsprakDashboardProps {
   currentProdi?: ProdiType;
   onNavigateHome?: () => void;
   quizBonus?: QuizBonusRecord[];
+  /** Berubah setiap data portal dimuat ulang; tabel ikut mengambil ulang halamannya. */
+  dataVersion: number;
 }
 
+interface MonitoringPage {
+  rows: { student: Student; submission: SubmissionItem | null }[];
+  total: number;
+  page: number;
+  pageSize: number;
+  summary: Record<string, number>;
+  classCounts: Record<string, number>;
+  gradingRunning: boolean;
+}
+
+const EMPTY_PAGE: MonitoringPage = { rows: [], total: 0, page: 1, pageSize: 25, summary: {}, classCounts: {}, gradingRunning: false };
+
 export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
-  students,
   assignments,
-  submissions,
+  dataVersion,
   currentUser,
   onOpenGradingModal,
   onOpenNewAssignment,
@@ -109,49 +122,65 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
 
   const activeAssignment = classAssignments.find((a) => a.id === selectedAssignmentId);
 
-  // Students belonging to the selected class
-  const classStudents = useMemo(() => {
-    return students.filter((s) => s.class === selectedClass);
-  }, [students, selectedClass]);
-
-  // Combine students and submissions for this class and active assignment
-  const monitoringRows = useMemo(() => {
-    return classStudents.map((std) => {
-      const sub = submissions.find(
-        (s) =>
-          (selectedAssignmentId === "" || s.assignmentId === selectedAssignmentId) &&
-          s.studentNim === std.nim
-      );
-
-      const isSubmitted = !!sub;
-      const isLate = sub ? sub.isLate : false;
-
-      return {
-        student: std,
-        submission: sub || null,
-        isSubmitted,
-        isLate,
-      };
-    });
-  }, [classStudents, submissions, selectedAssignmentId]);
-
   // Search & Status filters
   const [filterStatus, setFilterStatus] = useState<
     "ALL" | "PENDING_REVIEW" | "VALIDATED" | "SUBMITTED" | "NOT_SUBMITTED" | "LATE" | "AI_INDICATED" | "QUIZ_BONUS" | "GROUP"
   >("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sort, setSort] = useState("name");
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<MonitoringPage>(EMPTY_PAGE);
+  const [pollTick, setPollTick] = useState(0);
+
+  // Halaman, filter, pencarian, dan urutan diproses server.
+  useEffect(() => {
+    if (!selectedClass) return;
+    let cancelled = false;
+    const params = new URLSearchParams({
+      class: selectedClass,
+      assignmentId: selectedAssignmentId,
+      status: filterStatus,
+      q: searchQuery,
+      sort,
+      page: String(page),
+    });
+    const timer = setTimeout(async () => {
+      try {
+        const body = await (await fetch(`/api/monitoring?${params}`)).json();
+        if (cancelled) return;
+        if (body.success) setData(body.data as MonitoringPage);
+        else notify(body.message || "Gagal memuat data monitoring.");
+      } catch {
+        if (!cancelled) notify("Terjadi kesalahan koneksi.");
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [selectedClass, selectedAssignmentId, filterStatus, searchQuery, sort, page, dataVersion, pollTick]);
+
+  // Ganti kelas, tugas, filter, pencarian, atau urutan: kembali ke halaman pertama.
+  useEffect(() => {
+    setPage(1);
+  }, [selectedClass, selectedAssignmentId, filterStatus, searchQuery, sort]);
+
+  // Daftar lengkap sekelas hanya dibutuhkan saat mengisi bonus quiz.
+  const [classStudents, setClassStudents] = useState<Student[]>([]);
   const [isQuizModalOpen, setIsQuizModalOpen] = useState(false);
+  const [isSimilarityOpen, setIsSimilarityOpen] = useState(false);
   const [onTimeSubId, setOnTimeSubId] = useState<string | null>(null);
+  const [unlockSubId, setUnlockSubId] = useState<string | null>(null);
 
   // Hapus status terlambat atas izin pengajar; draf nilai dihitung ulang
   // tanpa potongan waktu di server.
   const handleMarkOnTime = async (sub: SubmissionItem) => {
-    const note = window.prompt(
-      `Tandai pengumpulan ${sub.studentName} (${sub.studentNim}) sebagai tepat waktu?\n` +
-        "Status terlambat dihapus dan draf nilai dihitung ulang tanpa potongan.\n\n" +
-        "Catatan pengajar (opsional):",
-      ""
-    );
+    const note = await promptDialog({
+      title: `Tandai ${sub.studentName} (${sub.studentNim}) tepat waktu?`,
+      message: "Status terlambat dihapus dan draf nilai dihitung ulang tanpa potongan.",
+      confirmLabel: "Tandai tepat waktu",
+      input: { label: "Catatan pengajar (opsional)" },
+    });
     if (note === null) return;
 
     setOnTimeSubId(sub.id);
@@ -159,7 +188,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       const response = await fetch(`/api/submissions/${sub.id}/on-time`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ asprakName: currentUser?.name, note }),
+        body: JSON.stringify({ note }),
       });
       const data = await response.json();
       if (!response.ok || !data.success) {
@@ -167,9 +196,61 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
       }
       onRefresh();
     } catch (err: any) {
-      window.alert(err.message || "Gagal menandai tepat waktu.");
+      notify(err.message || "Gagal menandai tepat waktu.");
     } finally {
       setOnTimeSubId(null);
+    }
+  };
+
+  // Selama ada penilaian di latar belakang, muat ulang berkala agar statusnya ikut berubah.
+  useEffect(() => {
+    if (!data.gradingRunning) return;
+    const timer = setTimeout(() => setPollTick((t) => t + 1), 5000);
+    return () => clearTimeout(timer);
+  }, [data]);
+
+  useEffect(() => {
+    if (!isQuizModalOpen) return;
+    void fetch(`/api/students?class=${encodeURIComponent(selectedClass)}`)
+      .then((res) => res.json())
+      .then((body) => setClassStudents(body.success ? body.data : []))
+      .catch(() => notify("Terjadi kesalahan koneksi."));
+  }, [isQuizModalOpen, selectedClass]);
+
+  const [retrySubId, setRetrySubId] = useState<string | null>(null);
+  const handleAiRetry = async (sub: SubmissionItem) => {
+    setRetrySubId(sub.id);
+    try {
+      const response = await fetch(`/api/submissions/${sub.id}/ai-retry`, { method: "POST" });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.message || "Gagal mencoba ulang penilaian.");
+      onRefresh();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Gagal mencoba ulang penilaian.");
+    } finally {
+      setRetrySubId(null);
+    }
+  };
+
+  // Nilai VALIDATED terkunci terhadap pengumpulan ulang; membuka kunci memungkinkan mahasiswa menimpanya satu kali.
+  const handleUnlockResubmit = async (sub: SubmissionItem) => {
+    const ok = await confirmDialog({
+      title: `Buka kunci pengumpulan ulang ${sub.studentName} (${sub.studentNim})?`,
+      message: "Mahasiswa dapat mengumpulkan ulang satu kali; nilai tervalidasi akan dihapus dan harus dinilai ulang.",
+      confirmLabel: "Buka kunci",
+      danger: true,
+    });
+    if (!ok) return;
+    setUnlockSubId(sub.id);
+    try {
+      const response = await fetch(`/api/submissions/${sub.id}/unlock-resubmit`, { method: "POST" });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.message || "Gagal membuka kunci.");
+      onRefresh();
+    } catch (err: any) {
+      notify(err.message || "Gagal membuka kunci.");
+    } finally {
+      setUnlockSubId(null);
     }
   };
 
@@ -179,40 +260,29 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
     ) || null;
   }, [quizBonus, selectedAssignmentId, selectedClass]);
 
-  const totalQuizBonus = useMemo(() => {
-    return monitoringRows.filter((r) => r.submission?.quizRank).length;
-  }, [monitoringRows]);
-
-  const filteredRows = useMemo(() => {
-    return monitoringRows.filter((row) => {
-      const matchQuery =
-        row.student.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        row.student.nim.includes(searchQuery);
-
-      let matchStatus = true;
-      if (filterStatus === "PENDING_REVIEW") matchStatus = Boolean(row.submission && !row.submission.isValidated);
-      else if (filterStatus === "VALIDATED") matchStatus = Boolean(row.submission && row.submission.isValidated);
-      else if (filterStatus === "SUBMITTED") matchStatus = row.isSubmitted;
-      else if (filterStatus === "NOT_SUBMITTED") matchStatus = !row.isSubmitted;
-      else if (filterStatus === "LATE") matchStatus = row.isLate;
-      else if (filterStatus === "AI_INDICATED") matchStatus = Boolean(row.submission?.isAiIndicated);
-      else if (filterStatus === "QUIZ_BONUS") matchStatus = Boolean(row.submission?.quizRank);
-      else if (filterStatus === "GROUP") matchStatus = Boolean(row.submission?.groupId);
-
-      return matchQuery && matchStatus;
-    });
-  }, [monitoringRows, searchQuery, filterStatus]);
-
-  // Statistics
-  const totalStudents = classStudents.length;
-  const totalSubmitted = monitoringRows.filter((r) => r.isSubmitted).length;
-  const totalNotSubmitted = totalStudents - totalSubmitted;
-  const totalLate = monitoringRows.filter((r) => r.isLate).length;
-  const totalValidated = monitoringRows.filter((r) => r.submission?.isValidated).length;
-  const totalPendingReview = monitoringRows.filter((r) => r.submission && !r.submission.isValidated).length;
-  const totalAiIndicated = monitoringRows.filter((r) => r.submission?.isAiIndicated).length;
-  const totalGroup = monitoringRows.filter((r) => r.submission?.groupId).length;
+  const totalStudents = data.summary.STUDENTS ?? 0;
+  const totalSubmitted = data.summary.SUBMITTED ?? 0;
+  const totalNotSubmitted = data.summary.NOT_SUBMITTED ?? 0;
+  const totalLate = data.summary.LATE ?? 0;
+  const totalValidated = data.summary.VALIDATED ?? 0;
+  const totalPendingReview = data.summary.PENDING_REVIEW ?? 0;
+  const totalAiIndicated = data.summary.AI_INDICATED ?? 0;
+  const totalQuizBonus = data.summary.QUIZ_BONUS ?? 0;
+  const totalGroup = data.summary.GROUP ?? 0;
+  const pageCount = Math.max(1, Math.ceil(data.total / data.pageSize));
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
+
+  // fetch (bukan <a download>) agar sesi yang berakhir tampil sebagai layar login, bukan berkas JSON galat.
+  const downloadRekapCsv = async (report: "csv" | "onsite-csv") => {
+    const res = await fetch(`/api/rekap/${report}?prodi=${currentProdi}&class=${selectedClass}`);
+    if (!res.ok) return;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] ?? "rekap-nilai.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-6">
@@ -265,17 +335,20 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <Users size={16} weight="bold" />
-            <span>Kelola Mahasiswa ({classStudents.length})</span>
+            <span>Kelola Mahasiswa ({totalStudents})</span>
           </button>
 
-          <a
-            href={`/api/rekap/csv?prodi=${currentProdi}&class=${selectedClass}`}
-            download
-            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
-          >
-            <DownloadSimple size={16} weight="bold" />
-            <span>Unduh Rekap CSV</span>
-          </a>
+          {([["csv", "Unduh Rekap CSV"], ["onsite-csv", "Unduh Nilai Onsite"]] as const).map(([report, label]) => (
+            <button
+              key={report}
+              type="button"
+              onClick={() => downloadRekapCsv(report)}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <DownloadSimple size={16} weight="bold" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
       </div>
 
@@ -297,7 +370,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
           <div className="flex gap-2.5 flex-wrap">
             {userAuthorizedClasses.map((cls) => {
               const isSelected = selectedClass === cls;
-              const count = students.filter((s) => s.class === cls).length;
+              const count = data.classCounts[cls] ?? 0;
               return (
                 <button
                   key={cls}
@@ -341,6 +414,13 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                   <span>Bonus Quiz{activeQuizRecord ? " (Terisi)" : ""}</span>
                 </button>
                 <button
+                  type="button"
+                  onClick={() => setIsSimilarityOpen(true)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                >
+                  Kemiripan
+                </button>
+                <button
                   onClick={() => onEditAssignment(activeAssignment)}
                   className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 flex items-center gap-1 cursor-pointer transition-colors"
                 >
@@ -349,7 +429,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                 </button>
                 <button
                   onClick={() => onDeleteAssignment(activeAssignment.id)}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 flex items-center gap-1 cursor-pointer transition-colors"
+                  className="px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-700 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Trash size={14} />
                   <span>Hapus</span>
@@ -491,7 +571,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               Monitoring Penilaian & Pengumpulan Tugas
             </h3>
             <p className="text-xs text-slate-500">
-              Menampilkan {filteredRows.length} mahasiswa Kelas {selectedClass} untuk {activeAssignment?.title || "Semua Tugas"}
+              Menampilkan {data.rows.length} dari {data.total} mahasiswa Kelas {selectedClass} untuk {activeAssignment?.title || "Semua Tugas"}
             </p>
           </div>
 
@@ -505,6 +585,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             />
 
             <select
+              aria-label="Filter status"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value as any)}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer font-sans"
@@ -518,6 +599,18 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               <option value="AI_INDICATED">AI Indicated ({totalAiIndicated})</option>
               <option value="QUIZ_BONUS">Bonus Quiz ({totalQuizBonus})</option>
               <option value="GROUP">Kelompok ({totalGroup})</option>
+            </select>
+
+            <select
+              aria-label="Urutkan"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-[#8a0b26] focus:bg-white cursor-pointer font-sans"
+            >
+              <option value="name">Urut nama</option>
+              <option value="nim">Urut NIM</option>
+              <option value="submitted">Terbaru dikumpulkan</option>
+              <option value="score">Nilai tertinggi</option>
             </select>
           </div>
         </div>
@@ -537,14 +630,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredRows.length === 0 ? (
+              {data.rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-400">
-                    Tidak ada mahasiswa yang sesuai dengan filter pencarian.
+                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                    {data === EMPTY_PAGE ? "Memuat data..." : "Tidak ada mahasiswa yang sesuai dengan filter pencarian."}
                   </td>
                 </tr>
               ) : (
-                filteredRows.map((row) => {
+                data.rows.map((row) => {
                   const sub = row.submission;
                   return (
                     <tr key={row.student.nim} className="hover:bg-slate-50 transition-colors">
@@ -553,16 +646,16 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                       </td>
                       <td className="py-3 px-4 font-medium text-slate-900">
                         <div className="font-bold">{row.student.name}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">
+                        <div className="text-[10px] text-slate-500 font-mono">
                           {row.student.class}
                         </div>
                       </td>
 
                       {/* Status Pengumpulan */}
                       <td className="py-3 px-4">
-                        {row.isSubmitted ? (
+                        {Boolean(row.submission) ? (
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            {row.isLate ? (
+                            {Boolean(row.submission?.isLate) ? (
                               <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-mono font-bold flex items-center gap-1">
                                 <Clock size={11} weight="bold" />
                                 <span>Terlambat ({sub?.daysLate}h)</span>
@@ -629,7 +722,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             ) : null}
                           </div>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-mono">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-mono">
                             Belum Kumpul
                           </span>
                         )}
@@ -665,13 +758,29 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             Bebas Laprak
                           </span>
                         ) : (
-                          <span className="text-slate-400 font-mono">-</span>
+                          <span className="text-slate-500 font-mono">-</span>
                         )}
                       </td>
 
                       {/* Draft System Score */}
                       <td className="py-3 px-4 font-mono">
-                        {sub ? (
+                        {sub && sub.draftScore == null && sub.aiStatus && sub.aiStatus !== "DONE" ? (
+                          <div className="space-y-1" title={sub.aiError}>
+                            <span className="text-[11px] font-semibold text-amber-700 block">
+                              {sub.aiStatus === "QUEUED" ? "Antri dinilai" : sub.aiStatus === "GRADING" ? "Sedang dinilai" : "Belum dinilai otomatis"}
+                            </span>
+                            {(sub.aiStatus === "FAILED" || sub.aiStatus === "MANUAL") && !sub.isValidated && (
+                              <button
+                                type="button"
+                                onClick={() => handleAiRetry(sub)}
+                                disabled={retrySubId === sub.id}
+                                className="text-[11px] underline text-[#8a0b26] cursor-pointer disabled:opacity-50"
+                              >
+                                {retrySubId === sub.id ? "Menilai..." : "Coba ulang"}
+                              </button>
+                            )}
+                          </div>
+                        ) : sub ? (
                           <div className="flex items-center gap-1.5" title="Draf rekomendasi sistem (wajib direviu pengajar)">
                             <Robot size={15} className="text-[#8a0b26]" />
                             <span className="text-slate-700 font-bold">
@@ -682,7 +791,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-400">-</span>
+                          <span className="text-slate-500">-</span>
                         )}
                       </td>
 
@@ -735,14 +844,14 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                             </div>
                           ) : (
                             <div className="space-y-1">
-                              <span className="text-slate-400 font-mono text-sm font-semibold">-</span>
+                              <span className="text-slate-500 font-mono text-sm font-semibold">-</span>
                               <span className="block px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 uppercase tracking-wide w-fit">
                                 Belum Valid
                               </span>
                             </div>
                           )
                         ) : (
-                          <span className="text-sm font-semibold text-slate-400 font-mono">-</span>
+                          <span className="text-sm font-semibold text-slate-500 font-mono">-</span>
                         )}
                       </td>
 
@@ -768,6 +877,25 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                               Sudah kumpul ulang, tinjau dulu
                             </span>
                           )}
+                          {sub.isValidated && (
+                            sub.resubmitUnlockedAt ? (
+                              <span
+                                className="px-2 py-1 rounded-lg text-[10px] font-mono text-amber-800 bg-amber-50 border border-amber-300"
+                                title={`Dibuka oleh ${sub.resubmitUnlockedBy || "pengajar"}`}
+                              >
+                                Kunci terbuka
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleUnlockResubmit(sub)}
+                                disabled={unlockSubId === sub.id}
+                                title="Izinkan mahasiswa mengumpulkan ulang laporan yang sudah divalidasi"
+                                className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                              >
+                                {unlockSubId === sub.id ? "Memproses..." : "Buka Kunci Kumpul Ulang"}
+                              </button>
+                            )
+                          )}
                           <button
                             onClick={() => onOpenGradingModal(sub)}
                             className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shadow-xs transition-colors cursor-pointer ${
@@ -780,7 +908,7 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
                           </button>
                           </div>
                         ) : (
-                          <span className="text-slate-400 text-[11px] font-mono">N/A</span>
+                          <span className="text-slate-500 text-[11px] font-mono">N/A</span>
                         )}
                       </td>
                     </tr>
@@ -790,7 +918,33 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
             </tbody>
           </table>
         </div>
+
+        <nav aria-label="Halaman tabel" className="flex items-center justify-end gap-3 text-xs">
+          <button
+            type="button"
+            onClick={() => setPage(data.page - 1)}
+            disabled={data.page <= 1}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Sebelumnya
+          </button>
+          <span className="font-mono text-slate-600">
+            Halaman {data.page} / {pageCount}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPage(data.page + 1)}
+            disabled={data.page >= pageCount}
+            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Berikutnya
+          </button>
+        </nav>
       </div>
+
+      {isSimilarityOpen && activeAssignment && (
+        <SimilarityModal assignmentId={activeAssignment.id} title={activeAssignment.title} onClose={() => setIsSimilarityOpen(false)} />
+      )}
 
       <QuizBonusModal
         isOpen={isQuizModalOpen}
@@ -799,7 +953,6 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
         studentClass={selectedClass}
         students={classStudents}
         existingRecord={activeQuizRecord}
-        asprakName={currentUser?.name}
         onSaved={onRefresh}
       />
     </div>

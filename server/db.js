@@ -6,6 +6,13 @@ import mysql from "mysql2/promise";
 
 let pool = null;
 
+/**
+ * User MySQL dengan caching_sha2_password (bawaan MySQL 8) tanpa TLS perlu mengambil kunci publik server
+ * saat login pertama. Diizinkan hanya untuk loopback, di mana tidak ada jalur jaringan yang bisa disadap.
+ */
+export const loopbackAuth = (host) =>
+  ["127.0.0.1", "localhost", "::1"].includes(host) ? { allowPublicKeyRetrieval: true } : {};
+
 export function getPool() {
   if (pool) return pool;
   pool = mysql.createPool({
@@ -17,6 +24,7 @@ export function getPool() {
     waitForConnections: true,
     connectionLimit: 10,
     dateStrings: true,
+    ...loopbackAuth(process.env.DB_HOST || "127.0.0.1"),
   });
   return pool;
 }

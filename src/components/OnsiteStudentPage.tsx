@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { confirmDialog } from "./dialogs";
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,13 +22,6 @@ import {
 import OnsiteCodeEditor from "./OnsiteCodeEditor";
 import { OnsitePrompt } from "./OnsitePrompt";
 import OnsiteTerminal from "./OnsiteTerminal";
-import { StudentSearchSelect } from "./StudentSearchSelect";
-
-interface RosterStudent {
-  nim: string;
-  name: string;
-  class: string;
-}
 
 interface LookupData {
   assessment: {
@@ -42,7 +36,6 @@ interface LookupData {
     endsAt: string;
     serverNow: string;
   };
-  students: RosterStudent[];
 }
 
 interface AnswerState {
@@ -124,8 +117,8 @@ export default function OnsiteStudentPage() {
   const [stage, setStage] = useState<"join" | "live" | "submitted">("join");
   const [codeInput, setCodeInput] = useState("");
   const [lookup, setLookup] = useState<LookupData | null>(null);
-  const [selectedClass, setSelectedClass] = useState("");
-  const [selectedNim, setSelectedNim] = useState("");
+  const [nimInput, setNimInput] = useState("");
+  const [pinInput, setPinInput] = useState("");
   const [error, setError] = useState("");
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
@@ -146,11 +139,15 @@ export default function OnsiteStudentPage() {
   const [submitError, setSubmitError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedInfo, setSubmittedInfo] = useState<SubmittedInfo | null>(null);
+  const [hasUnsaved, setHasUnsaved] = useState(false);
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
 
+  const unsavedRef = useRef<Set<string>>(new Set());
   const answersRef = useRef<Record<string, AnswerState>>({});
   const questionsRef = useRef<StudentOnsiteQuestion[]>([]);
   const activeIndexRef = useRef(0);
   const attemptIdRef = useRef("");
+  const attemptTokenRef = useRef("");
   const endsAtRef = useRef("");
   const stageRef = useRef(stage);
   const submittedRef = useRef(false);
@@ -161,13 +158,20 @@ export default function OnsiteStudentPage() {
   const finishRef = useRef<(flushActive: boolean) => Promise<void>>(async () => {});
   const burstRef = useRef<Record<string, InsertionBurstState>>({});
 
+  /** fetch ke route Percobaan: selalu membawa token yang diterbitkan saat join. */
+  const attemptFetch = (url: string, init: RequestInit = {}) =>
+    fetch(url, {
+      ...init,
+      headers: { ...(init.headers as Record<string, string>), "X-Attempt-Token": attemptTokenRef.current },
+    });
+
   const reportIntegrityEvent = (
     payload: Record<string, unknown>,
     warning?: string
   ) => {
     const id = attemptIdRef.current;
     if (!id || submittedRef.current) return;
-    fetch(`/api/onsite/attempts/${id}/events`, {
+    attemptFetch(`/api/onsite/attempts/${id}/events`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -298,6 +302,8 @@ export default function OnsiteStudentPage() {
     submittingRef.current = false;
     autoSubmitRef.current = false;
     burstRef.current = {};
+    unsavedRef.current.clear();
+    setHasUnsaved(false);
     setStage("live");
   };
 
@@ -313,28 +319,52 @@ export default function OnsiteStudentPage() {
     setStage("submitted");
   };
 
-  const joinByCodeAndNim = async (code: string, nim: string, isAutoResume = false) => {
+  const showPayload = (data: StudentOnsiteLivePayload | StudentOnsiteSubmittedPayload) => {
+    if (data.submitted) applySubmittedPayload(data);
+    else applyLivePayload(data);
+  };
+
+  /** Masuk dengan Kode Asesmen + NIM + PIN; server menerbitkan token Percobaan. PIN tidak disimpan di browser. */
+  const joinWithPin = async (code: string, nim: string, pin: string) => {
     setIsJoining(true);
     setError("");
     try {
       const res = await fetch("/api/onsite/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, nim }),
+        body: JSON.stringify({ code, nim, pin }),
       });
       const payload = await res.json();
       if (!res.ok || !payload.success) {
         throw new Error(payload.message || "Gagal bergabung ke asesmen.");
       }
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ code, nim }));
-      if (payload.data.submitted) {
-        applySubmittedPayload(payload.data as StudentOnsiteSubmittedPayload);
-      } else {
-        applyLivePayload(payload.data as StudentOnsiteLivePayload);
-      }
+      const { attemptToken, ...data } = payload.data;
+      attemptTokenRef.current = attemptToken;
+      sessionStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({ attemptId: data.attempt.id, attemptToken })
+      );
+      setPinInput("");
+      showPayload(data);
     } catch (err) {
-      if (isAutoResume) sessionStorage.removeItem(SESSION_KEY);
       setError(err instanceof Error ? err.message : "Gagal bergabung ke asesmen.");
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  /** Muat ulang halaman: lanjutkan Percobaan dengan token tersimpan (tab ini saja). */
+  const resumeAttempt = async (attemptId: string, token: string) => {
+    setIsJoining(true);
+    try {
+      attemptTokenRef.current = token;
+      const res = await attemptFetch(`/api/onsite/attempts/${attemptId}/resume`, { method: "POST" });
+      const payload = await res.json();
+      if (!res.ok || !payload.success) throw new Error(payload.message);
+      showPayload(payload.data);
+    } catch {
+      attemptTokenRef.current = "";
+      sessionStorage.removeItem(SESSION_KEY);
     } finally {
       setIsJoining(false);
     }
@@ -347,9 +377,10 @@ export default function OnsiteStudentPage() {
       const raw = sessionStorage.getItem(SESSION_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
-      if (saved && typeof saved.code === "string" && typeof saved.nim === "string") {
-        setCodeInput(saved.code);
-        void joinByCodeAndNim(saved.code, saved.nim, true);
+      if (saved && typeof saved.attemptId === "string" && typeof saved.attemptToken === "string") {
+        void resumeAttempt(saved.attemptId, saved.attemptToken);
+      } else {
+        sessionStorage.removeItem(SESSION_KEY);
       }
     } catch {
       sessionStorage.removeItem(SESSION_KEY);
@@ -369,8 +400,13 @@ export default function OnsiteStudentPage() {
       saveTimersRef.current.delete(questionId);
     }
     setSaveState("saving");
+    const markUnsaved = (failed: boolean) => {
+      if (failed) unsavedRef.current.add(questionId);
+      else unsavedRef.current.delete(questionId);
+      setHasUnsaved(unsavedRef.current.size > 0);
+    };
     try {
-      const res = await fetch(`/api/onsite/attempts/${id}/answers/${questionId}`, {
+      const res = await attemptFetch(`/api/onsite/attempts/${id}/answers/${questionId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -387,8 +423,13 @@ export default function OnsiteStudentPage() {
       if (!res.ok || !payload.success) {
         throw new Error(payload.message || "Gagal menyimpan jawaban.");
       }
+      const wasUnsaved = unsavedRef.current.has(questionId);
+      // Ketikan yang lebih baru mungkin belum sampai ke server; jangan hapus tandanya.
+      if (answersRef.current[questionId] === current) markUnsaved(false);
       setSavedAt(payload.data?.savedAt || new Date().toISOString());
       setSaveState("saved");
+      // Simpan yang sempat gagal berarti koneksi baru pulih: ambil juga jam dan batas waktu terbaru.
+      if (wasUnsaved) void resyncClock();
       if (payload.data?.serverNow) {
         const newOffset = new Date(payload.data.serverNow).getTime() - Date.now();
         setServerOffset(newOffset);
@@ -398,10 +439,65 @@ export default function OnsiteStudentPage() {
       }
       return true;
     } catch {
+      markUnsaved(true);
       setSaveState("error");
       return false;
     }
   };
+
+  /** Sinkronkan jam dan batas waktu dengan server (resume tidak mengubah apa pun di server). */
+  const resyncClock = async () => {
+    const id = attemptIdRef.current;
+    if (!id || stageRef.current !== "live" || submittedRef.current) return;
+    try {
+      const res = await attemptFetch(`/api/onsite/attempts/${id}/resume`, { method: "POST" });
+      const payload = await res.json();
+      if (!res.ok || !payload.success) return;
+      const data = payload.data as StudentOnsiteLivePayload | StudentOnsiteSubmittedPayload;
+      if (data.submitted) {
+        applySubmittedPayload(data);
+        return;
+      }
+      setServerOffset(new Date(data.serverNow).getTime() - Date.now());
+      setEndsAtIso(data.assessment.endsAt);
+    } catch {
+      /* masih terputus; dicoba lagi saat koneksi pulih */
+    }
+  };
+
+  /** Simpan ulang yang gagal dan sinkronkan jam. */
+  const reconnectRef = useRef(() => {});
+  reconnectRef.current = () => {
+    for (const questionId of [...unsavedRef.current]) void saveQuestion(questionId);
+    void resyncClock();
+  };
+
+  useEffect(() => {
+    if (stage !== "live") return;
+    const onOnline = () => {
+      setIsOnline(true);
+      reconnectRef.current();
+    };
+    const onOffline = () => setIsOnline(false);
+    const onVisible = () => {
+      if (!document.hidden) reconnectRef.current();
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [stage]);
+
+  // Server bisa mati tanpa browser menjadi "offline": ulangi berkala selama ada yang belum tersimpan.
+  useEffect(() => {
+    if (stage !== "live" || !hasUnsaved) return;
+    const timer = window.setInterval(() => reconnectRef.current(), 5000);
+    return () => window.clearInterval(timer);
+  }, [stage, hasUnsaved]);
 
   const queueSave = (questionId: string) => {
     const existing = saveTimersRef.current.get(questionId);
@@ -434,13 +530,18 @@ export default function OnsiteStudentPage() {
     setSubmitError("");
     try {
       if (flushActive) {
+        // Semua yang belum sampai ke server: soal aktif, yang gagal, dan yang masih menunggu autosave.
+        const pending = new Set([...unsavedRef.current, ...saveTimersRef.current.keys()]);
         const activeQuestion = questionsRef.current[activeIndexRef.current];
-        if (activeQuestion) {
-          await saveQuestion(activeQuestion.id);
+        if (activeQuestion) pending.add(activeQuestion.id);
+        const saved = await Promise.all([...pending].map(saveQuestion));
+        // Kumpul manual dibatalkan agar jawaban tidak hilang; saat waktu habis tetap dikumpulkan.
+        if (saved.includes(false) && !autoSubmitRef.current) {
+          throw new Error("Sebagian jawaban belum tersimpan. Periksa koneksi, lalu kumpulkan lagi.");
         }
       }
       const id = attemptIdRef.current;
-      const res = await fetch(`/api/onsite/attempts/${id}/submit`, { method: "POST" });
+      const res = await attemptFetch(`/api/onsite/attempts/${id}/submit`, { method: "POST" });
       const payload = await res.json();
       if (!res.ok || !payload.success) {
         throw new Error(payload.message || "Gagal mengumpulkan jawaban.");
@@ -487,7 +588,7 @@ export default function OnsiteStudentPage() {
   useEffect(() => {
     if (stage !== "live" || !attemptId) return;
     const postEvent = (type: "tab_hidden" | "fullscreen_exit") => {
-      fetch(`/api/onsite/attempts/${attemptId}/events`, {
+      attemptFetch(`/api/onsite/attempts/${attemptId}/events`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type }),
@@ -495,7 +596,7 @@ export default function OnsiteStudentPage() {
       setIntegrityWarning(
         type === "tab_hidden"
           ? "Sistem mencatat Anda berpindah tab. Tetap fokus pada asesmen."
-          : "Sistem mencatat Anda keluar dari mode layar penuh."
+          : "Anda keluar dari layar penuh. Ini dicatat sebagai Event Integritas yang akan ditinjau pengelola."
       );
     };
     const handleVisibility = () => {
@@ -519,14 +620,16 @@ export default function OnsiteStudentPage() {
 
   useEffect(() => {
     if (stage !== "live") return;
-    const flushOnUnload = () => {
+    const flushOnUnload = (event: BeforeUnloadEvent) => {
       if (submittedRef.current) return;
+      event.preventDefault();
+      event.returnValue = ""; // browser menampilkan konfirmasi sebelum tab ditutup atau dimuat ulang
       const id = attemptIdRef.current;
       const q = questionsRef.current[activeIndexRef.current];
       const answer = q ? answersRef.current[q.id] : null;
       if (!id || !q || !answer) return;
       // ponytail: flush best-effort saat tab ditutup; autosave 3 detik tetap jalur utama.
-      void fetch(`/api/onsite/attempts/${id}/answers/${q.id}`, {
+      void attemptFetch(`/api/onsite/attempts/${id}/answers/${q.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(answer),
@@ -554,8 +657,6 @@ export default function OnsiteStudentPage() {
     setIsLookingUp(true);
     setError("");
     setLookup(null);
-    setSelectedClass("");
-    setSelectedNim("");
     try {
       const res = await fetch(`/api/onsite/code/${encodeURIComponent(code)}`);
       const payload = await res.json();
@@ -564,9 +665,6 @@ export default function OnsiteStudentPage() {
       }
       const data = payload.data as LookupData;
       setLookup(data);
-      if (data.assessment.classes.length === 1) {
-        setSelectedClass(data.assessment.classes[0]);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memeriksa kode asesmen.");
     } finally {
@@ -577,15 +675,11 @@ export default function OnsiteStudentPage() {
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
     if (!lookup) return;
-    if (!selectedClass) {
-      setError("Pilih kelas praktikum Anda terlebih dahulu.");
+    if (!nimInput.trim() || !pinInput) {
+      setError("Isi NIM dan PIN Anda terlebih dahulu.");
       return;
     }
-    if (!selectedNim) {
-      setError("Pilih NIM Anda terlebih dahulu.");
-      return;
-    }
-    await joinByCodeAndNim(codeInput.trim(), selectedNim);
+    await joinWithPin(codeInput.trim(), nimInput.trim(), pinInput);
   };
 
   const switchQuestion = (nextIndex: number) => {
@@ -604,22 +698,22 @@ export default function OnsiteStudentPage() {
     }
   };
 
-  const handleSubmitClick = () => {
-    if (
-      window.confirm(
-        "Kumpulkan jawaban sekarang? Setelah dikumpulkan, jawaban tidak dapat diubah lagi."
-      )
-    ) {
-      void finishSubmission(true);
-    }
+  const handleSubmitClick = async () => {
+    const ok = await confirmDialog({
+      title: "Kumpulkan jawaban sekarang?",
+      message: "Setelah dikumpulkan, jawaban tidak dapat diubah lagi.",
+      confirmLabel: "Kumpulkan",
+    });
+    if (ok) void finishSubmission(true);
   };
 
   const resetToJoin = () => {
     sessionStorage.removeItem(SESSION_KEY);
+    attemptTokenRef.current = "";
     setStage("join");
     setLookup(null);
-    setSelectedClass("");
-    setSelectedNim("");
+    setNimInput("");
+    setPinInput("");
     setCodeInput("");
     setSubmittedInfo(null);
     setError("");
@@ -634,9 +728,6 @@ export default function OnsiteStudentPage() {
       ? currentAnswer.code
       : currentAnswer.code || currentQuestion?.starterCode || "";
   const isCurrentGo = currentQuestion?.language?.toLowerCase() === "go";
-  const classStudents = lookup
-    ? lookup.students.filter((s) => s.class === selectedClass)
-    : [];
   const timerDanger = remaining <= 300;
   const answeredCount = questions.filter((q) => {
     const a = answers[q.id];
@@ -666,7 +757,7 @@ export default function OnsiteStudentPage() {
                 Masuk Asesmen Onsite
               </h1>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Masukkan kode asesmen dari asisten praktikum, lalu pilih kelas dan NIM Anda.
+                Masukkan kode asesmen dari asisten praktikum, lalu NIM dan PIN Anda.
               </p>
             </div>
 
@@ -722,55 +813,38 @@ export default function OnsiteStudentPage() {
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <label className="block text-xs font-bold text-slate-900">
-                    Kelas Praktikum <span className="text-[#8a0b26]">*</span>
-                  </label>
-                  <div className="flex gap-2 flex-wrap">
-                    {lookup.assessment.classes.map((cls) => (
-                      <button
-                        key={cls}
-                        type="button"
-                        onClick={() => {
-                          setSelectedClass(cls);
-                          setSelectedNim("");
-                        }}
-                        className={`px-4 py-2.5 rounded-xl border text-xs font-mono font-bold cursor-pointer transition-colors ${
-                          selectedClass === cls
-                            ? "bg-[#fdf2f4] border-[#8a0b26] text-[#8a0b26]"
-                            : "bg-slate-50 border-slate-200 text-slate-700 hover:border-slate-300"
-                        }`}
-                      >
-                        {cls}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <p className="text-[11px] font-mono text-slate-500">
+                  Kelas target: {lookup.assessment.classes.join(", ")}
+                </p>
 
-                <div className="space-y-2">
-                  <label
-                    htmlFor="onsite-student-picker"
-                    className="block text-xs font-bold text-slate-900"
-                  >
-                    NIM & Nama Mahasiswa <span className="text-[#8a0b26]">*</span>
-                  </label>
-                  <StudentSearchSelect
-                    key={selectedClass}
-                    students={classStudents}
-                    value={selectedNim}
-                    onChange={setSelectedNim}
-                    disabled={!selectedClass}
-                    inputId="onsite-student-picker"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="username"
+                    value={nimInput}
+                    onChange={(e) => setNimInput(e.target.value)}
+                    placeholder="NIM"
+                    aria-label="NIM"
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-[#8a0b26] focus:bg-white"
                   />
-                  <p className="text-[11px] text-slate-500">
-                    Cari berdasarkan NIM atau nama. Pastikan NIM dan nama yang dipilih benar. Satu
-                    NIM hanya punya satu percobaan.
-                  </p>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value)}
+                    placeholder="PIN"
+                    aria-label="PIN"
+                    className="bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:border-[#8a0b26] focus:bg-white"
+                  />
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  PIN dibagikan oleh asisten praktikum. Satu NIM hanya punya satu percobaan.
+                </p>
 
                 <button
                   type="submit"
-                  disabled={isJoining || !selectedClass || !selectedNim}
+                  disabled={isJoining || !nimInput.trim() || !pinInput}
                   className="w-full py-3 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white text-sm font-bold disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2"
                 >
                   <LockKey size={17} weight="bold" />
@@ -780,7 +854,7 @@ export default function OnsiteStudentPage() {
             )}
           </div>
 
-          <p className="text-center text-[11px] text-slate-400 font-mono">
+          <p className="text-center text-[11px] text-slate-600 font-mono">
             Waktu berjalan di server. Jangan menutup halaman saat mengerjakan.
           </p>
         </main>
@@ -821,7 +895,7 @@ export default function OnsiteStudentPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f1f5f9] text-slate-900 font-sans flex flex-col">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[#f1f5f9] text-slate-900 font-sans flex flex-col">
       <div className="lg:hidden bg-amber-50 border-b border-amber-200 px-4 py-2 text-[11px] text-amber-800 flex items-start gap-2">
         <WarningCircle size={15} weight="fill" className="shrink-0 mt-0.5" />
         <span>Layar sempit terdeteksi. Editor livecode nyaman dipakai di layar minimal 1024px.</span>
@@ -880,6 +954,18 @@ export default function OnsiteStudentPage() {
         </div>
       )}
 
+      {(hasUnsaved || !isOnline) && (
+        <div role="alert" className="bg-amber-100 border-b border-amber-300 px-4 sm:px-6 py-2 text-xs font-semibold text-amber-900 flex items-center gap-2">
+          <WarningCircle size={15} weight="fill" className="shrink-0" />
+          <span>
+            {!isOnline ? "Koneksi terputus. " : ""}
+            {hasUnsaved
+              ? "Jawaban belum tersimpan ke server; dicoba lagi otomatis. Jangan tutup halaman ini."
+              : "Jawaban akan disimpan setelah koneksi pulih."}
+          </span>
+        </div>
+      )}
+
       {submitError && (
         <div className="bg-rose-50 border-b border-rose-200 px-4 sm:px-6 py-2.5 text-xs text-rose-700 flex items-center justify-between gap-3">
           <span>{submitError}</span>
@@ -894,8 +980,8 @@ export default function OnsiteStudentPage() {
         </div>
       )}
 
-      <div className="flex-1 max-w-[1500px] w-full mx-auto px-3 sm:px-5 py-4 grid grid-cols-1 lg:grid-cols-[220px_1fr] gap-4">
-        <aside className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 h-fit lg:sticky lg:top-[84px]">
+      <div className="flex-1 lg:min-h-0 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-4 lg:py-3 grid grid-cols-1 lg:grid-cols-[180px_1fr] lg:grid-rows-[minmax(0,1fr)] gap-4">
+        <aside className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 h-fit lg:max-h-full lg:overflow-y-auto">
           <div>
             <p className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500 mb-2">
               Daftar Soal
@@ -977,20 +1063,20 @@ export default function OnsiteStudentPage() {
           </button>
         </aside>
 
-        <main className="min-w-0 space-y-4">
-          {assessmentInstructions && (
-            <details className="bg-white border border-slate-200 rounded-2xl p-4">
-              <summary className="text-xs font-bold text-slate-800 cursor-pointer">
-                Instruksi Asesmen
-              </summary>
-              <p className="mt-2 text-xs text-slate-600 whitespace-pre-line leading-relaxed">
-                {assessmentInstructions}
-              </p>
-            </details>
-          )}
-
+        <main className="min-w-0 lg:min-h-0">
           {currentQuestion ? (
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] lg:grid-rows-[minmax(0,1fr)] gap-4 lg:h-full">
+              <div className="contents lg:block lg:space-y-4 lg:min-h-0 lg:overflow-y-auto">
+              {assessmentInstructions && (
+                <details className="bg-white border border-slate-200 rounded-2xl p-4">
+                  <summary className="text-xs font-bold text-slate-800 cursor-pointer">
+                    Instruksi Asesmen
+                  </summary>
+                  <p className="mt-2 text-xs text-slate-600 whitespace-pre-line leading-relaxed">
+                    {assessmentInstructions}
+                  </p>
+                </details>
+              )}
               <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#8a0b26]">
@@ -1012,52 +1098,7 @@ export default function OnsiteStudentPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-4">
-                <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
-                  <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-900 text-white flex items-center justify-between">
-                    <span className="text-[11px] font-mono font-bold">LIVECODE EDITOR</span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {languageLabel(currentQuestion.language)}
-                    </span>
-                  </div>
-                  <div className="h-[380px] lg:h-[calc(100vh-360px)] lg:min-h-[320px]">
-                    <OnsiteCodeEditor
-                      key={currentQuestion.id}
-                      language={currentQuestion.language}
-                      value={
-                        currentAnswer.codeTouched
-                          ? currentAnswer.code
-                          : currentAnswer.code || currentQuestion.starterCode || ""
-                      }
-                      onChange={(value) =>
-                        updateAnswer(currentQuestion.id, { code: value ?? "" })
-                      }
-                      onPaste={(chars, detail) =>
-                        markPaste("code", currentQuestion.id, chars, detail)
-                      }
-                      onInsert={(added, detail) =>
-                        registerInsertion("code", currentQuestion.id, added, detail)
-                      }
-                    />
-                  </div>
-                  {isCurrentGo ? (
-                    <div className="border-t border-slate-200 bg-slate-50 p-3">
-                      <OnsiteTerminal
-                        key={`${attemptId}-${currentQuestion.id}`}
-                        attemptId={attemptId}
-                        questionId={currentQuestion.id}
-                        code={currentCode}
-                        disabled={isSubmitting || remaining <= 0}
-                      />
-                    </div>
-                  ) : (
-                    <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-500">
-                      Runner saat ini hanya tersedia untuk soal berbahasa Go.
-                    </div>
-                  )}
-                </section>
-
-                <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
+                <section className="order-2 lg:order-none bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col">
                   <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                     <label
                       htmlFor="onsite-explanation"
@@ -1065,7 +1106,7 @@ export default function OnsiteStudentPage() {
                     >
                       PENJELASAN SOLUSI
                     </label>
-                    <span className="text-[10px] font-mono text-slate-400">
+                    <span className="text-[10px] font-mono text-slate-500">
                       {currentAnswer.explanation.length} karakter
                     </span>
                   </div>
@@ -1105,12 +1146,11 @@ export default function OnsiteStudentPage() {
                       });
                     }}
                     placeholder="Tuliskan penjelasan logika, kompleksitas, dan cara kerja kode Anda di sini..."
-                    className="flex-1 w-full min-h-[220px] lg:min-h-0 h-[380px] lg:h-[calc(100vh-360px)] resize-none p-4 text-sm leading-relaxed text-slate-800 bg-white outline-none focus:ring-2 focus:ring-inset focus:ring-[#8a0b26]/20"
+                    className="w-full h-[220px] resize-y p-4 text-sm leading-relaxed text-slate-800 bg-white outline-none focus:ring-2 focus:ring-inset focus:ring-[#8a0b26]/20"
                   />
                 </section>
-              </div>
 
-              <div className="flex items-center justify-between gap-3">
+              <div className="order-3 lg:order-none flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => switchQuestion(activeIndex - 1)}
@@ -1135,16 +1175,59 @@ export default function OnsiteStudentPage() {
                       type="button"
                       onClick={handleSubmitClick}
                       disabled={isSubmitting}
-                      className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
+                      className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-40 cursor-pointer"
                     >
                       {isSubmitting ? "Mengumpulkan..." : "Kumpulkan Jawaban"}
                     </button>
                   )}
                 </div>
               </div>
+              </div>
+
+              <section className="order-1 lg:order-none bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col lg:min-h-0 lg:overflow-y-auto">
+                <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-900 text-white flex items-center justify-between">
+                  <span className="text-[11px] font-mono font-bold">LIVECODE EDITOR</span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {languageLabel(currentQuestion.language)}
+                  </span>
+                </div>
+                <div className="h-[380px] lg:h-auto lg:flex-1 lg:min-h-[180px]">
+                  <OnsiteCodeEditor
+                    key={currentQuestion.id}
+                    language={currentQuestion.language}
+                    value={currentCode}
+                    onChange={(value) =>
+                      updateAnswer(currentQuestion.id, { code: value ?? "" })
+                    }
+                    onPaste={(chars, detail) =>
+                      markPaste("code", currentQuestion.id, chars, detail)
+                    }
+                    onInsert={(added, detail) =>
+                      registerInsertion("code", currentQuestion.id, added, detail)
+                    }
+                  />
+                </div>
+                {isCurrentGo ? (
+                  <div className="border-t border-slate-200 bg-slate-50 p-3 shrink-0">
+                    <OnsiteTerminal
+                      key={`${attemptId}-${currentQuestion.id}`}
+                      attemptId={attemptId}
+                      attemptToken={attemptTokenRef.current}
+                      questionId={currentQuestion.id}
+                      code={currentCode}
+                      disabled={isSubmitting || remaining <= 0}
+                    />
+                  </div>
+                ) : (
+                  <div className="border-t border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 shrink-0">
+                    Tidak ada tombol Jalankan: server hanya dapat menjalankan program Go. Soal{" "}
+                    {languageLabel(currentQuestion.language)} dinilai dari kode dan penjelasan Anda.
+                  </div>
+                )}
+              </section>
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-400">
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-xs text-slate-500">
               Tidak ada soal pada asesmen ini.
             </div>
           )}

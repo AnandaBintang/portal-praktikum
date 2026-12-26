@@ -1,14 +1,19 @@
 /**
  * Runner eksekusi kode Go untuk auto-grade output asesmen onsite.
  * Mode:
- *  - local: Mac/dev, go build + jalankan binary langsung (bukan sandbox).
- *  - bwrap: VPS Linux, eksekusi di bubblewrap sandbox (fail-closed).
- * Semua eksekusi diserialisasi (concurrency 1).
+ *  - local: Mac/dev, go build + jalankan binary langsung (bukan sandbox). Ditolak saat production.
+ *  - bwrap: VPS Linux, eksekusi di bubblewrap sandbox (fail-closed) dengan batas proses, CPU, dan berkas.
+ *  - disabled: tidak ada eksekusi kode.
+ * Build dan run memakai antrean ber-concurrency (ONSITE_RUNNER_CONCURRENCY, bawaan 2); antrean penuh
+ * dijawab "runner sibuk".
+ * ponytail: RLIMIT_NPROC dihitung per UID host, jadi jalankan portal sebagai user khusus agar fork bomb
+ * hanya menghabiskan jatah user itu.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
+import { createRunLimiter, numberEnv, RunnerBusyError } from "./runnerLimits.js";
 
 export class RunnerUnavailableError extends Error {
   constructor(message) {
@@ -22,17 +27,12 @@ const DEFAULT_RUN_TIMEOUT_MS = 5000;
 const DEFAULT_BUILD_TIMEOUT_MS = 20000;
 const DEFAULT_INTERACTIVE_TIMEOUT_MS = 90000;
 const DEFAULT_INTERACTIVE_IDLE_TIMEOUT_MS = 30000;
-const DEFAULT_MAX_INTERACTIVE_SESSIONS = 1;
+const DEFAULT_MAX_INTERACTIVE_SESSIONS = 2;
 const MAX_INTERACTIVE_PENDING_INPUT_BYTES = 65536;
 const DEFAULT_MEMORY_LIMIT_MB = 256;
 const DEFAULT_OUTPUT_LIMIT_BYTES = 65536;
 const SANDBOX_WORKDIR = "/work";
 const CACHE_SEED_VERSION = "v1";
-
-function numberEnv(name, fallback) {
-  const value = Number(process.env[name]);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
-}
 
 function isExecutable(file) {
   try {
@@ -88,10 +88,59 @@ function resolveBwrapBin() {
   return bin;
 }
 
-function resolveRunnerMode() {
-  const configured = String(process.env.ONSITE_RUNNER_MODE || "").trim().toLowerCase();
+const KNOWN_MODES = new Set(["local", "bwrap", "disabled"]);
+
+function resolveRunnerMode(env = process.env, platform = process.platform) {
+  const configured = String(env.ONSITE_RUNNER_MODE || "").trim().toLowerCase();
   if (configured) return configured;
-  return process.platform === "darwin" ? "local" : "bwrap";
+  return platform === "darwin" ? "local" : "bwrap";
+}
+
+/** Pesan galat bila konfigurasi runner tidak boleh dipakai (production tanpa sandbox), atau null. */
+export function runnerConfigProblem(env = process.env, platform = process.platform) {
+  if (env.NODE_ENV !== "production") return null;
+  const mode = resolveRunnerMode(env, platform);
+  if (mode === "bwrap" || mode === "disabled") return null;
+  return KNOWN_MODES.has(mode)
+    ? `Mode runner "${mode}" menjalankan kode mahasiswa tanpa sandbox dan ditolak di production. Set ONSITE_RUNNER_MODE=bwrap (Linux) atau disabled.`
+    : `ONSITE_RUNNER_MODE tidak dikenal: ${mode}. Set ke bwrap (Linux) atau disabled.`;
+}
+
+/** Ringkasan runner untuk log awal: mode aktif dan kesiapan toolchain. Tidak pernah melempar. */
+export async function runnerSelfCheck() {
+  const mode = resolveRunnerMode();
+  const label = { local: "local (TANPA sandbox, hanya untuk dev)", bwrap: "bwrap (sandbox)", disabled: "disabled (kode tidak dijalankan)" }[mode] || `${mode} (tidak dikenal)`;
+  const lines = [`Runner Go: mode=${label}`];
+  if (mode === "local" || mode === "bwrap") {
+    try {
+      resolveGoInfo();
+      if (mode === "bwrap") await ensureBwrapUsable(resolveBwrapBin());
+    } catch (err) {
+      lines.push(`PERINGATAN runner: ${err.message}. Run kode akan gagal tertutup (503) sampai diperbaiki.`);
+    }
+  }
+  return lines;
+}
+
+/** Bungkus perintah agar batas proses, CPU, dan ukuran berkas ditegakkan shell sebelum program berjalan. */
+export function limitedCommand(command, args, { procs = 0, cpuSeconds, fileBytes }) {
+  // ulimit -f memakai blok 512 byte (dash) atau 1024 byte (bash); dibulatkan ke 1024 sehingga batas
+  // efektif paling longgar sama dengan yang diminta. Gagal memasang batas = gagal tertutup (exit 125).
+  const script =
+    '[ "$1" = 0 ] || ulimit -u "$1" || exit 125; ulimit -t "$2" && ulimit -f "$3" && ulimit -c 0 || exit 125; shift 3; exec "$@"';
+  return {
+    command: "/bin/sh",
+    args: [
+      "-c",
+      script,
+      "sh",
+      String(procs),
+      String(Math.ceil(cpuSeconds)),
+      String(Math.ceil(fileBytes / 1024)),
+      command,
+      ...args,
+    ],
+  };
 }
 
 async function ensureBwrapUsable(bwrapBin) {
@@ -461,11 +510,13 @@ async function runPhase({
   sandboxWorkBind = null,
   sandboxEnv = null,
   watchdogMemoryKb = 0,
+  limits = null,
 }) {
   let finalCommand = command;
   let finalArgs = args;
   let finalEnv = env;
   if (mode === "bwrap") {
+    const inner = limits ? limitedCommand(command, args, limits) : { command, args };
     finalArgs = [
       ...bwrapSystemArgs(goRoot),
       ...sandboxWorkBind,
@@ -473,8 +524,8 @@ async function runPhase({
       SANDBOX_WORKDIR,
       ...bwrapEnvArgs(sandboxEnv),
       "--",
-      command,
-      ...args,
+      inner.command,
+      ...inner.args,
     ];
     finalCommand = bwrapBin;
     finalEnv = { PATH: "/usr/bin:/bin" };
@@ -593,6 +644,11 @@ function buildWorkspace(workspace, options = {}) {
     sandboxWorkBind: workspace.buildBind,
     sandboxEnv: workspace.sandboxBuildEnv,
     watchdogMemoryKb: workspace.memoryLimitMb * 1024,
+    limits: {
+      procs: numberEnv("ONSITE_RUNNER_BUILD_MAX_PROCS", 1024),
+      cpuSeconds: numberEnv("ONSITE_RUNNER_BUILD_CPU_SECONDS", 60),
+      fileBytes: numberEnv("ONSITE_RUNNER_BUILD_MAX_FILE_MB", 128) * 1024 * 1024,
+    },
     onChunk: options.onChunk || null,
     onControl: options.onControl || null,
   });
@@ -628,6 +684,11 @@ function runWorkspace(
       sandboxWorkBind: ["--ro-bind", workspace.tmpDir, SANDBOX_WORKDIR],
       sandboxEnv: { HOME: "/tmp", TMPDIR: "/tmp", LANG: "C.UTF-8" },
       watchdogMemoryKb: workspace.memoryLimitMb * 1024,
+      limits: {
+        procs: numberEnv("ONSITE_RUNNER_MAX_PROCS", 256),
+        cpuSeconds: timeoutMs / 1000 + 2,
+        fileBytes: numberEnv("ONSITE_RUNNER_MAX_FILE_MB", 16) * 1024 * 1024,
+      },
     });
   }
   return runPhase({
@@ -671,16 +732,14 @@ function exitFields(result) {
   };
 }
 
-let buildQueue = Promise.resolve();
+const runnerQueueOptions = () => ({
+  concurrency: numberEnv("ONSITE_RUNNER_CONCURRENCY", 2),
+  maxQueue: numberEnv("ONSITE_RUNNER_MAX_QUEUE", 20),
+});
+const buildLimiter = createRunLimiter(runnerQueueOptions());
+const runLimiter = createRunLimiter(runnerQueueOptions());
 
-function serializeBuild(task) {
-  const result = buildQueue.then(task, task);
-  buildQueue = result.then(
-    () => undefined,
-    () => undefined
-  );
-  return result;
-}
+const serializeBuild = (task) => buildLimiter.run(task);
 
 async function executeGoProgram({ code, stdin = "" }) {
   const workspace = await prepareWorkspace({ code });
@@ -705,16 +764,8 @@ export async function buildGoProgram({ code }) {
   }
 }
 
-let runQueue = Promise.resolve();
-
 export function runGoProgram(options) {
-  const task = () => executeGoProgram(options);
-  const result = runQueue.then(task, task);
-  runQueue = result.then(
-    () => undefined,
-    () => undefined
-  );
-  return result;
+  return runLimiter.run(() => executeGoProgram(options));
 }
 
 let activeInteractiveSessions = 0;
@@ -736,7 +787,7 @@ export function startInteractiveGoProgram({ code, onEvent }) {
     queueMicrotask(() =>
       emit({
         type: "error",
-        message: "Terlalu banyak sesi terminal aktif. Coba lagi sebentar.",
+        message: new RunnerBusyError("Runner sedang sibuk: terlalu banyak sesi terminal aktif. Coba lagi sebentar.").message,
       })
     );
     return {
@@ -857,7 +908,7 @@ export function startInteractiveGoProgram({ code, onEvent }) {
       });
     } catch (err) {
       if (!finished) {
-        if (err instanceof RunnerUnavailableError) {
+        if (err instanceof RunnerBusyError || err instanceof RunnerUnavailableError) {
           finish({ type: "error", message: err.message });
         } else {
           console.warn("[onsite] interactive runner error:", err);

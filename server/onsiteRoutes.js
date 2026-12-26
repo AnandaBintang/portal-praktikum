@@ -1,8 +1,15 @@
 import express from "express";
-import { loadStudents, loadUsers } from "./mysqlRead.js";
+import { asyncHandler as wrap } from "./http.js";
+import { loadStudents } from "./mysqlRead.js";
+import { requireManager } from "./sessions.js";
+import { authenticateStudent } from "./studentPins.js";
+import { notifyOnsiteGraded } from "./notifications.js";
+import { createLoginThrottle } from "./loginThrottle.js";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
 import { runGoProgram, RunnerUnavailableError } from "./onsiteRunner.js";
+import { attemptRunRate, RunnerBusyError } from "./runnerLimits.js";
+import { issueAttemptToken, verifyAttemptToken } from "./attemptTokens.js";
 import { stopAssessmentTerminals, stopAttemptTerminals } from "./onsiteTerminal.js";
 import {
   analyzeExplanationStyle,
@@ -44,16 +51,23 @@ function httpError(status, message) {
   return err;
 }
 
-const wrap = (fn) => (req, res) => {
-  Promise.resolve(fn(req, res)).catch((err) => {
-    const status = err.status || 500;
-    if (status >= 500) console.error("Onsite API error:", err);
-    res.status(status).json({
-      success: false,
-      message: status >= 500 ? "Terjadi kesalahan pada server asesmen." : err.message,
-    });
-  });
-};
+// Tebakan Kode Asesmen: 30 kode salah per IP per 15 menit. Pencarian yang benar tidak dihitung
+// (satu lab bisa berbagi satu IP).
+const codeGuessThrottle = createLoginThrottle({ maxPerAccount: Infinity, maxPerIp: 30 });
+
+function guardCodeGuess(req) {
+  const wait = codeGuessThrottle.attempt("kode", req.ip);
+  if (wait > 0) throw httpError(429, "Terlalu banyak percobaan kode. Coba lagi beberapa menit lagi.");
+}
+
+/** Aksi mahasiswa pada Percobaan wajib membawa token (header X-Attempt-Token) yang diterbitkan saat join. */
+async function requireAttemptToken(req, _res, next) {
+  if (!(await verifyAttemptToken(req.params.attemptId, req.get("x-attempt-token")))) {
+    throw httpError(401, "Sesi Percobaan tidak valid. Masuk ulang dengan Kode Asesmen, NIM, dan PIN.");
+  }
+  req.attempt = await store.getAttemptById(req.params.attemptId);
+  next();
+}
 
 const nowWholeSecond = () => new Date(Math.floor(Date.now() / 1000) * 1000);
 
@@ -127,26 +141,12 @@ function withRapidInsertEvent(
   });
 }
 
-async function resolveManager(actor) {
-  const username = String(actor || "").trim();
-  if (!username) throw httpError(401, "Identitas pengelola wajib disertakan.");
-  const users = await loadUsers();
-  const user = users.find(
-    (u) => String(u.username).toLowerCase() === username.toLowerCase()
-  );
-  if (!user || !["admin", "asprak", "dosen"].includes(user.role)) {
-    throw httpError(403, "Akses pengelola asesmen ditolak.");
-  }
-  return user;
-}
-
-async function resolveManagerForAssessment(req, assessment) {
-  const actor = req.query.actor ?? req.body?.actor;
-  const user = await resolveManager(actor);
-  if (!canManageAssessment(user, assessment)) {
+/** Pengelola dari sesi (req.user, diisi requireManager) harus berwenang atas asesmen ini. */
+function assertCanManage(req, assessment) {
+  if (!canManageAssessment(req.user, assessment)) {
     throw httpError(403, "Anda tidak berwenang mengelola asesmen ini.");
   }
-  return user;
+  return req.user;
 }
 
 function buildAssessmentPayload(assessmentLikeInput, questionIds = null) {
@@ -306,20 +306,16 @@ router.get(
   wrap(async (req, res) => {
     const code = normalizeJoinCode(req.params.code);
     if (!code) throw httpError(400, "Kode asesmen wajib diisi.");
+    guardCodeGuess(req);
     const assessment = await store.getAssessmentByCode(code);
     if (!assessment) throw httpError(404, "Kode asesmen tidak ditemukan.");
+    codeGuessThrottle.success("kode", req.ip);
     if (assessment.status === "DRAFT") throw httpError(409, "Asesmen belum dimulai.");
     if (assessment.status === "CLOSED") throw httpError(409, "Asesmen sudah ditutup.");
     const now = new Date();
     if (!isAssessmentActive(assessment, now)) {
       throw httpError(410, "Waktu asesmen telah habis.");
     }
-
-    const students = await loadStudents();
-    const roster = students
-      .filter((s) => isStudentEligible(s, assessment))
-      .map((s) => ({ nim: s.nim, name: s.name, class: s.class }))
-      .sort((a, b) => a.class.localeCompare(b.class) || a.name.localeCompare(b.name));
 
     res.json({
       success: true,
@@ -336,7 +332,6 @@ router.get(
           endsAt: assessment.endsAt,
           serverNow: now.toISOString(),
         },
-        students: roster,
       },
     });
   })
@@ -346,15 +341,19 @@ router.post(
   "/join",
   wrap(async (req, res) => {
     const code = normalizeJoinCode(req.body?.code);
-    const nim = String(req.body?.nim || "").trim();
-    if (!code || !nim) throw httpError(400, "Kode asesmen dan NIM wajib diisi.");
+    if (!code) throw httpError(400, "Kode asesmen wajib diisi.");
 
+    guardCodeGuess(req);
     const assessment = await store.getAssessmentByCode(code);
     if (!assessment) throw httpError(404, "Kode asesmen tidak ditemukan.");
+    codeGuessThrottle.success("kode", req.ip);
 
+    // Identitas dibuktikan dengan NIM + PIN (throttle dan pesan galat sama dengan route mahasiswa lain).
+    const verified = await authenticateStudent(req, res, req.body?.nim, req.body?.pin);
+    if (!verified) return;
     const students = await loadStudents();
-    const student = students.find((s) => String(s.nim) === nim);
-    if (!student) throw httpError(404, "NIM tidak terdaftar pada praktikum ini.");
+    const student = students.find((s) => String(s.nim) === verified.nim);
+    if (!student) throw httpError(401, "NIM atau PIN salah. Jika belum menerima PIN, hubungi asisten praktikum.");
     if (!isStudentEligible(student, assessment)) {
       throw httpError(403, "NIM Anda tidak termasuk kelas target asesmen ini.");
     }
@@ -387,26 +386,44 @@ router.post(
     if (!attempt) throw httpError(500, "Gagal membuat percobaan asesmen.");
 
     attempt = await finalizeAttemptIfNeeded(assessment, attempt, now);
+    const attemptToken = await issueAttemptToken(attempt.id);
     if (attempt.status === "IN_PROGRESS") {
       const answers = await store.listAnswersByAttempt(attempt.id);
       return res.json({
         success: true,
-        data: liveAttemptPayload(assessment, attempt, answers, now),
+        data: { ...liveAttemptPayload(assessment, attempt, answers, now), attemptToken },
       });
     }
 
     return res.json({
       success: true,
-      data: submittedAttemptPayload(assessment, attempt, now),
+      data: { ...submittedAttemptPayload(assessment, attempt, now), attemptToken },
     });
+  })
+);
+
+// Lanjutkan Percobaan (muat ulang halaman) dengan token yang sama; tidak menerbitkan token baru.
+router.post(
+  "/attempts/:attemptId/resume",
+  wrap(requireAttemptToken),
+  wrap(async (req, res) => {
+    const assessment = await store.getAssessmentById(req.attempt.assessmentId);
+    if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
+    const now = new Date();
+    const attempt = await finalizeAttemptIfNeeded(assessment, req.attempt, now);
+    if (attempt.status === "IN_PROGRESS") {
+      const answers = await store.listAnswersByAttempt(attempt.id);
+      return res.json({ success: true, data: liveAttemptPayload(assessment, attempt, answers, now) });
+    }
+    return res.json({ success: true, data: submittedAttemptPayload(assessment, attempt, now) });
   })
 );
 
 router.put(
   "/attempts/:attemptId/answers/:questionId",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
 
@@ -498,9 +515,14 @@ router.put(
 
 router.post(
   "/attempts/:attemptId/run",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
+    const wait = attemptRunRate.hit(attempt.id);
+    if (wait > 0) {
+      res.setHeader("Retry-After", String(wait));
+      throw httpError(429, "Terlalu banyak permintaan jalankan kode. Tunggu sebentar.");
+    }
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
     if (attempt.status !== "IN_PROGRESS") {
@@ -542,6 +564,10 @@ router.post(
         },
       });
     } catch (err) {
+      if (err instanceof RunnerBusyError) {
+        res.setHeader("Retry-After", "5");
+        throw httpError(503, err.message);
+      }
       if (err instanceof RunnerUnavailableError) {
         console.warn("[onsite] student run unavailable:", err.message);
         throw httpError(503, "Runner Go sedang tidak tersedia.");
@@ -553,9 +579,9 @@ router.post(
 
 router.post(
   "/attempts/:attemptId/submit",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
     const assessment = await store.getAssessmentById(attempt.assessmentId);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
 
@@ -582,9 +608,9 @@ router.post(
 
 router.post(
   "/attempts/:attemptId/events",
+  wrap(requireAttemptToken),
   wrap(async (req, res) => {
-    const attempt = await store.getAttemptById(req.params.attemptId);
-    if (!attempt) throw httpError(404, "Percobaan tidak ditemukan.");
+    const attempt = req.attempt;
     if (attempt.status !== "IN_PROGRESS") {
       return res.json({ success: true, data: { ignored: true } });
     }
@@ -612,8 +638,9 @@ router.post(
 
 router.get(
   "/",
+  wrap(requireManager),
   wrap(async (req, res) => {
-    const user = await resolveManager(req.query.actor);
+    const user = req.user;
     const now = new Date();
     let assessments = await store.listAssessments();
     assessments = assessments.filter((a) => canManageAssessment(user, a));
@@ -634,8 +661,9 @@ router.get(
 
 router.post(
   "/",
+  wrap(requireManager),
   wrap(async (req, res) => {
-    const user = await resolveManager(req.body?.actor);
+    const user = req.user;
     const payload = buildAssessmentPayload(req.body || {});
     if (!canManageClasses(user, payload.prodi, payload.targetClasses)) {
       throw httpError(403, "Anda tidak berwenang membuat asesmen untuk prodi/kelas tersebut.");
@@ -655,20 +683,22 @@ router.post(
 
 router.get(
   "/:id",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, assessment);
+    assertCanManage(req, assessment);
     res.json({ success: true, data: await assessmentWithStats(assessment, new Date()) });
   })
 );
 
 router.put(
   "/:id",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    const user = await resolveManagerForAssessment(req, current);
+    const user = assertCanManage(req, current);
     if (current.status !== "DRAFT") {
       throw httpError(409, "Asesmen yang sudah live atau selesai tidak dapat diedit.");
     }
@@ -692,10 +722,11 @@ router.put(
 
 router.put(
   "/:id/metadata",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     const parsed = validateAssessmentMetadataInput(req.body || {});
     if (!parsed.ok) throw httpError(400, parsed.message);
 
@@ -722,10 +753,11 @@ router.put(
 
 router.delete(
   "/:id",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     const result = await store.deleteAssessment(current.id);
     if (!result.deleted) {
       if (result.reason === "HAS_ATTEMPTS") {
@@ -742,10 +774,11 @@ router.delete(
 
 router.post(
   "/:id/regenerate-code",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     if (current.status !== "DRAFT") {
       throw httpError(409, "Kode asesmen hanya dapat diacak ulang saat draft.");
     }
@@ -757,10 +790,11 @@ router.post(
 
 router.post(
   "/:id/start",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    const user = await resolveManagerForAssessment(req, current);
+    const user = assertCanManage(req, current);
     if (current.status !== "DRAFT") throw httpError(409, "Asesmen tidak berstatus draft.");
     if (!canManageClasses(user, current.prodi, current.targetClasses)) {
       throw httpError(403, "Anda tidak berwenang menjalankan asesmen ini.");
@@ -793,10 +827,11 @@ router.post(
 
 router.post(
   "/:id/extend",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     if (current.status !== "LIVE") throw httpError(409, "Asesmen tidak sedang live.");
     const now = new Date();
     if (isAssessmentExpired(current, now)) {
@@ -815,10 +850,11 @@ router.post(
 
 router.post(
   "/:id/close",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const current = await store.getAssessmentById(req.params.id);
     if (!current) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, current);
+    assertCanManage(req, current);
     if (current.status !== "LIVE") throw httpError(409, "Asesmen tidak sedang live.");
     const now = new Date();
     await finalizeExpiredAttemptsForAssessment(current, now);
@@ -832,10 +868,11 @@ router.post(
 
 router.get(
   "/:id/attempts",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, assessment);
+    assertCanManage(req, assessment);
     const now = new Date();
     await finalizeExpiredAttemptsForAssessment(assessment, now);
     const attempts = await store.listAttemptsByAssessment(assessment.id);
@@ -849,10 +886,11 @@ router.get(
 
 router.post(
   "/:id/attempts/:attemptId/reset",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    const actor = await resolveManagerForAssessment(req, assessment);
+    const actor = assertCanManage(req, assessment);
     const attempt = await store.getAttemptById(req.params.attemptId);
     if (!attempt || attempt.assessmentId !== assessment.id) {
       throw httpError(404, "Percobaan tidak ditemukan pada asesmen ini.");
@@ -881,10 +919,11 @@ router.post(
 
 router.get(
   "/:id/attempts/:attemptId",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    await resolveManagerForAssessment(req, assessment);
+    assertCanManage(req, assessment);
     let attempt = await store.getAttemptById(req.params.attemptId);
     if (!attempt || attempt.assessmentId !== assessment.id) {
       throw httpError(404, "Percobaan tidak ditemukan pada asesmen ini.");
@@ -910,10 +949,11 @@ router.get(
 
 router.put(
   "/:id/attempts/:attemptId/review",
+  wrap(requireManager),
   wrap(async (req, res) => {
     const assessment = await store.getAssessmentById(req.params.id);
     if (!assessment) throw httpError(404, "Asesmen tidak ditemukan.");
-    const actor = await resolveManagerForAssessment(req, assessment);
+    const actor = assertCanManage(req, assessment);
     let attempt = await store.getAttemptById(req.params.attemptId);
     if (!attempt || attempt.assessmentId !== assessment.id) {
       throw httpError(404, "Percobaan tidak ditemukan pada asesmen ini.");
@@ -981,9 +1021,11 @@ router.put(
       finalScore,
       validatedBy: actor.name || actor.username,
       now: now.toISOString(),
+      actor,
     });
 
     const updated = await store.getAttemptById(attempt.id);
+    if (validate) await notifyOnsiteGraded(assessment, attempt, updated);
     res.json({
       success: true,
       data: await reviewDetail(assessment, updated),

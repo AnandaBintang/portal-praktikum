@@ -5,23 +5,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import "../server/env.js";
 import { getPool } from "../server/db.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.join(__dirname, "..");
-
-try {
-  const envPath = path.join(ROOT, ".env");
-  if (fs.existsSync(envPath)) {
-    for (const line of fs.readFileSync(envPath, "utf8").split("\n")) {
-      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-      if (m && !(m[1] in process.env)) {
-        process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
-      }
-    }
-  }
-} catch { /* abaikan */ }
 
 const readJson = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, "data", f), "utf8"));
 const ndt = (v) => {
@@ -182,7 +171,7 @@ async function run() {
     console.log(`OK submissions detail: ${checked}`);
   }
 
-  // 5. Users (tanpa print password)
+  // 5. Users (password tidak dibandingkan: di MySQL sudah ter-hash)
   {
     const js = readJson("users.json");
     const [rows] = await pool.query("SELECT * FROM users");
@@ -190,7 +179,6 @@ async function run() {
     for (const u of js) {
       const r = m.get(u.username);
       if (!r) { fail(`user hilang ${u.username}`); continue; }
-      if (r.password !== u.password) fail(`user password ${u.username}`);
       if (r.role !== u.role) fail(`user role ${u.username}`);
       const pDb = r.prodi ? stable(typeof r.prodi === "string" ? JSON.parse(r.prodi) : r.prodi) : null;
       const pJs = u.prodi ? stable(u.prodi) : null;

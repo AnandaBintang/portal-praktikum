@@ -12,7 +12,7 @@
  */
 import { getPool } from "./db.js";
 
-const parseJson = (v, fallback = null) => {
+export const parseJson = (v, fallback = null) => {
   if (v === null || v === undefined) return fallback;
   if (typeof v !== "string") return v;
   try {
@@ -54,19 +54,20 @@ function assignmentFromRow(r) {
   };
 }
 
-function userFromRow(r) {
+/** Pengguna tanpa kredensial: hash password hanya dibaca userStore. */
+export function userFromRow(r) {
   return {
     id: r.id,
     username: r.username,
-    password: r.password,
     name: r.name,
     role: r.role,
     prodi: parseJson(r.prodi, null),
     assignedClasses: parseJson(r.assigned_classes, []),
+    mustChangePassword: Boolean(r.must_change_password),
   };
 }
 
-function submissionFromRow(r) {
+export function submissionFromRow(r) {
   const out = {
     id: r.id,
     assignmentId: r.assignment_id,
@@ -99,6 +100,9 @@ function submissionFromRow(r) {
     resubmissionCount: Number(r.resubmission_count || 0),
   };
 
+  if (r.ai_status) out.aiStatus = r.ai_status;
+  if (r.ai_error) out.aiError = r.ai_error;
+
   const rubric = parseJson(r.rubric_scores, null);
   if (rubric !== null && rubric !== undefined) out.rubricScores = rubric;
 
@@ -122,6 +126,11 @@ function submissionFromRow(r) {
   if (r.late_override_by) out.lateOverrideBy = r.late_override_by;
   if (r.late_override_at) out.lateOverrideAt = toIso(r.late_override_at);
   if (r.late_override_note) out.lateOverrideNote = r.late_override_note;
+
+  if (r.resubmit_unlocked_at) {
+    out.resubmitUnlockedBy = r.resubmit_unlocked_by ?? "";
+    out.resubmitUnlockedAt = toIso(r.resubmit_unlocked_at);
+  }
 
   if (r.regraded_at) out.regradedAt = toIso(r.regraded_at);
   if (r.regrade_model) out.regradeModel = r.regrade_model;
@@ -175,11 +184,40 @@ export async function loadSubmissions() {
   return rows.map(submissionFromRow);
 }
 
-export async function loadQuizBonus() {
+/** Submission yang cocok dengan semua filter yang diberikan (id, assignmentId, studentClass, groupId, nims). */
+export async function loadSubmissionsWhere({ id, assignmentId, studentClass, groupId, nims } = {}) {
+  const clauses = [];
+  const params = [];
+  if (id) (clauses.push("id = ?"), params.push(id));
+  if (assignmentId) (clauses.push("assignment_id = ?"), params.push(assignmentId));
+  if (studentClass) (clauses.push("student_class = ?"), params.push(studentClass));
+  if (groupId) (clauses.push("group_id = ?"), params.push(groupId));
+  if (nims) {
+    if (nims.length === 0) return [];
+    clauses.push(`student_nim IN (${nims.map(() => "?").join(",")})`);
+    params.push(...nims);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const [rows] = await getPool().query(`SELECT * FROM submissions ${where} ORDER BY submitted_at, id`, params);
+  return rows.map(submissionFromRow);
+}
+
+export function loadQuizBonus(filter = {}) {
+  return loadQuizBonusRows(filter);
+}
+
+async function loadQuizBonusRows({ assignmentId, studentClass } = {}) {
   const pool = getPool();
-  const [rows] = await pool.query("SELECT * FROM quiz_bonus ORDER BY assignment_id, student_class");
+  const clauses = [];
+  const params = [];
+  if (assignmentId) (clauses.push("assignment_id = ?"), params.push(assignmentId));
+  if (studentClass) (clauses.push("student_class = ?"), params.push(studentClass));
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const [rows] = await pool.query(`SELECT * FROM quiz_bonus ${where} ORDER BY assignment_id, student_class`, params);
+  if (rows.length === 0) return [];
   const [entryRows] = await pool.query(
-    "SELECT * FROM quiz_bonus_entries ORDER BY quiz_bonus_id, rank_no"
+    `SELECT * FROM quiz_bonus_entries WHERE quiz_bonus_id IN (${rows.map(() => "?").join(",")}) ORDER BY quiz_bonus_id, rank_no`,
+    rows.map((r) => r.id)
   );
   const entriesByBonus = new Map();
   for (const entry of entryRows) {

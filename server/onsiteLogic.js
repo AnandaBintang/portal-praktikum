@@ -2,6 +2,8 @@
  * Logika murni Asesmen Onsite: kode, validasi, timer, skor, integritas.
  * Tidak menyentuh database agar mudah diuji unit.
  */
+import { PRODI_IDS, prodiClasses } from "./settings.js";
+import { randomInt } from "node:crypto";
 import { isProdiAuthorized } from "./authLogic.js";
 
 export const EDITOR_LANGUAGES = [
@@ -18,11 +20,6 @@ export const EDITOR_LANGUAGES = [
 export const ALLOWED_LANGUAGES = new Set(EDITOR_LANGUAGES.map((l) => l.id));
 export const PROMPT_FORMATS = new Set(["rich", "markdown"]);
 export const ASSESSMENT_MODES = new Set(["onsite", "takehome"]);
-
-export const PRODI_CLASSES = {
-  informatika: ["IF-50-REG-04"],
-  "bisnis-digital": ["05-01", "05-02", "05-05"],
-};
 
 export const JOIN_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const JOIN_CODE_LENGTH = 6;
@@ -71,7 +68,8 @@ export function normalizeJoinCode(raw) {
   return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-export function generateJoinCode(existingCodes = [], rng = Math.random) {
+// rng (uji unit) mengembalikan [0,1); bawaannya sumber acak aman karena kode adalah satu-satunya kunci masuk asesmen.
+export function generateJoinCode(existingCodes = [], rng = () => randomInt(0, 2 ** 32) / 2 ** 32) {
   const taken = new Set((existingCodes || []).map(normalizeJoinCode).filter(Boolean));
   for (let attempt = 0; attempt < 200; attempt += 1) {
     let code = "";
@@ -98,7 +96,7 @@ function parseTargetClasses(raw, prodi) {
   const cleaned = [...new Set(list.map((c) => String(c).trim()).filter(Boolean))];
   if (cleaned.includes("*")) return ["*"];
 
-  const allowed = PRODI_CLASSES[prodi] || [];
+  const allowed = prodiClasses(prodi);
   const invalid = cleaned.filter((c) => !allowed.includes(c));
   if (cleaned.length === 0) return { ok: false, message: "Pilih minimal satu kelas target." };
   if (invalid.length > 0) {
@@ -118,7 +116,7 @@ export function validateAssessmentInput(input = {}) {
   }
 
   const prodi = String(input.prodi || "informatika").trim();
-  if (!PRODI_CLASSES[prodi]) {
+  if (!PRODI_IDS.includes(prodi)) {
     return { ok: false, message: "Program studi asesmen tidak valid." };
   }
 
@@ -258,7 +256,7 @@ export function canManageAssessment(user, assessment) {
 
 export function resolveTargetClasses(prodi, targetClasses) {
   if (Array.isArray(targetClasses) && targetClasses.includes("*")) {
-    return [...(PRODI_CLASSES[prodi] || [])];
+    return [...prodiClasses(prodi)];
   }
   return Array.isArray(targetClasses) ? targetClasses : [];
 }

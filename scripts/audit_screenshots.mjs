@@ -12,7 +12,7 @@ fs.mkdirSync("screenshots", { recursive: true });
 
 async function run() {
   const browser = await puppeteer.launch({
-    executablePath: "/snap/bin/chromium",
+    executablePath: process.env.CHROME_PATH || "/snap/bin/chromium",
     args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
     headless: "new",
   });
@@ -26,14 +26,12 @@ async function run() {
     await page.screenshot({ path: `screenshots/student_${vp.name}.png`, fullPage: true });
   }
 
-  // 2. Asprak Dashboard (set auth in localStorage first)
-  await page.evaluate(() => {
-    localStorage.setItem("asprak_auth_token", "asprak_token_2026_authorized");
-    localStorage.setItem(
-      "asprak_auth_user",
-      JSON.stringify({ username: "admin", name: "Asisten Praktikum Alpro 1", role: "asprak" })
-    );
-  });
+  // 2. Asprak Dashboard (sesi asli dari server)
+  await page.evaluate(
+    (username, password) => fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username, password }) }),
+    process.env.UI_USER || "admin",
+    process.env.UI_PASSWORD
+  );
 
   for (const vp of viewports) {
     await page.setViewport({ width: vp.width, height: vp.height, isMobile: vp.isMobile });

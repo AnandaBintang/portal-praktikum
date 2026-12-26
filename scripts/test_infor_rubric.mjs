@@ -3,7 +3,7 @@ import fs from "node:fs";
 
 async function run() {
   const browser = await puppeteer.launch({
-    executablePath: "/snap/bin/chromium",
+    executablePath: process.env.CHROME_PATH || "/snap/bin/chromium",
     args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
     defaultViewport: { width: 1280, height: 950 },
   });
@@ -85,7 +85,7 @@ async function run() {
       await textInput.click({ clickCount: 3 });
       await textInput.type("asprak.if");
       await passInput.click({ clickCount: 3 });
-      await passInput.type("***REMOVED***");
+      await passInput.type(process.env.UI_PASSWORD);
       await page.keyboard.press("Enter");
       await new Promise((r) => setTimeout(r, 1500));
     }

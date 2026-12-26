@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect, useMemo } from "react";
+import React, { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import {
   FilePdf,
   UploadSimple,
@@ -14,8 +14,9 @@ import {
   CheckCircle,
   Trophy,
 } from "@phosphor-icons/react";
-import { StudentSelect, Student } from "./components/StudentSelect";
-import { GroupMemberSelect } from "./components/GroupMemberSelect";
+import { Student } from "./types/student";
+import { StudentIdentityField, VerifiedStudent } from "./components/StudentIdentityField";
+import { GroupMemberInput } from "./components/GroupMemberInput";
 import { AssignmentSelect } from "./components/AssignmentSelect";
 import { SubmissionSuccessModal } from "./components/SubmissionSuccessModal";
 import { ResubmitConfirmModal } from "./components/ResubmitConfirmModal";
@@ -26,20 +27,25 @@ import { ManageStudentsModal } from "./components/ManageStudentsModal";
 import { AssignmentModal, AssignmentItem } from "./components/AssignmentModal";
 import { QuizBonusRecord } from "./components/QuizBonusModal";
 import { StudentCheckPage } from "./components/StudentCheckPage";
-import { ProdiType, PRODI_CONFIGS } from "./types/prodi";
+import { ProdiType, PRODI_CONFIGS, activeSemester } from "./types/prodi";
+import { SettingsModal } from "./components/SettingsModal";
 import { OnsiteDashboard } from "./components/OnsiteDashboard";
+import { useLocation, useSearch } from "wouter";
+import { confirmDialog, notify } from "./components/dialogs";
+import { StaffAccountsModal } from "./components/StaffAccountsModal";
+import { AuditLogModal } from "./components/AuditLogModal";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 const OnsiteStudentPage = lazy(() => import("./components/OnsiteStudentPage"));
 
-// Halaman cek tugas berdiri sendiri: tidak memakai state portal maupun prodi.
-function isCheckPath(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.location.pathname.toLowerCase().startsWith("/cek");
-}
-
-function isOnsitePath(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.location.pathname.toLowerCase().startsWith("/onsite");
+/** Pengumpulan milik mahasiswa terverifikasi untuk tugas terpilih (dari /api/student/lookup). */
+interface OwnSubmission {
+  submittedAt: string;
+  fileName: string;
+  quizRank: number | null;
+  quizBonus: number | null;
+  /** Sudah divalidasi pengelola dan belum dibuka kuncinya: tidak bisa dikumpulkan ulang. */
+  locked: boolean;
 }
 
 function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: string[] }, current: ProdiType | null): ProdiType {
@@ -49,36 +55,19 @@ function resolveDashboardProdi(user: { prodi?: string[]; assignedClasses?: strin
   return allowed.includes("bisnis-digital") ? "bisnis-digital" : "informatika";
 }
 
-function getInitialPortal(): "mahasiswa" | "asprak" {
-  if (typeof window === "undefined") return "mahasiswa";
-  try {
-    return new URLSearchParams(window.location.search).get("view") === "dashboard" &&
-      Boolean(localStorage.getItem("asprak_auth_user"))
-      ? "asprak"
-      : "mahasiswa";
-  } catch {
-    return "mahasiswa";
-  }
-}
-
-function getProdiFromPath(): ProdiType | null {
-  if (typeof window !== "undefined") {
-    const path = window.location.pathname.toLowerCase();
-    if (path.startsWith("/bisnis-digital")) {
-      return "bisnis-digital";
-    }
-    if (path.startsWith("/informatika")) {
-      return "informatika";
-    }
-  }
+function prodiFromPath(path: string): ProdiType | null {
+  if (path.startsWith("/bisnis-digital")) return "bisnis-digital";
+  if (path.startsWith("/informatika")) return "informatika";
   return null;
 }
 
 export default function App() {
-  const [currentProdi, setCurrentProdi] = useState<ProdiType | null>(getProdiFromPath);
+  // URL adalah sumber keadaan navigasi: /<prodi>?view=dashboard&tab=onsite, /cek, /onsite.
+  const [location, setLocation] = useLocation();
+  const search = useSearch();
+  const path = location.toLowerCase();
+  const currentProdi = prodiFromPath(path);
   const prodiConfig = currentProdi ? PRODI_CONFIGS[currentProdi] : null;
-  const [activePortal, setActivePortal] = useState<"mahasiswa" | "asprak">(getInitialPortal());
-  const [dashboardView, setDashboardView] = useState<"tugas" | "onsite">("tugas");
 
   // Auth State
   const [asprakUser, setAsprakUser] = useState<{
@@ -87,40 +76,45 @@ export default function App() {
     role: string;
     assignedClasses?: string[];
     prodi?: string[];
-  } | null>(() => {
-    try {
-      const saved = localStorage.getItem("asprak_auth_user");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  } | null>(null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const deepLinkNimApplied = useRef(false);
+  const routeParams = new URLSearchParams(search);
+  const activePortal = routeParams.get("view") === "dashboard" && asprakUser ? "asprak" : "mahasiswa";
+  const dashboardView = routeParams.get("tab") === "onsite" ? "onsite" : "tugas";
 
   // App Data State
   const [students, setStudents] = useState<Student[]>([]);
   const [assignments, setAssignments] = useState<AssignmentItem[]>([]);
-  const [submissions, setSubmissions] = useState<SubmissionItem[]>([]);
+  const [dataVersion, setDataVersion] = useState(0);
   const [quizBonus, setQuizBonus] = useState<QuizBonusRecord[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
 
   // Student Form State
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>("");
   const [selectedClass, setSelectedClass] = useState<string>(() => {
-    const p = getProdiFromPath();
-    if (p) {
-      const cfg = PRODI_CONFIGS[p];
+    if (currentProdi) {
+      const cfg = PRODI_CONFIGS[currentProdi];
       return cfg.classes.length === 1 ? cfg.classes[0] : "";
     }
     return "";
   });
+  // Identitas mahasiswa: NIM + PIN diverifikasi server; daftar mahasiswa tidak dimuat di halaman publik.
   const [selectedNim, setSelectedNim] = useState<string>("");
+  const [studentPin, setStudentPin] = useState("");
+  const [verifiedStudent, setVerifiedStudent] = useState<VerifiedStudent | null>(null);
+  const [ownSubmission, setOwnSubmission] = useState<OwnSubmission | null>(null);
+  const [identityError, setIdentityError] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
   const [selectedGroupNims, setSelectedGroupNims] = useState<string[]>([]);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [successModalData, setSuccessModalData] = useState<any | null>(null);
   const [isTaskPreviewOpen, setIsTaskPreviewOpen] = useState(false);
+  // Lampiran soal hanya dimuat setelah identitas terverifikasi (NIM + PIN lewat body, bukan URL).
+  const [attachment, setAttachment] = useState<{ url: string; type: string } | null>(null);
+  const [attachmentError, setAttachmentError] = useState("");
   const [isResubmitConfirmOpen, setIsResubmitConfirmOpen] = useState(false);
 
   // Asprak Modals State
@@ -128,29 +122,28 @@ export default function App() {
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<AssignmentItem | null>(null);
   const [isManageStudentsOpen, setIsManageStudentsOpen] = useState(false);
+  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
+  const [isAuditOpen, setIsAuditOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [manageStudentsInitialClass, setManageStudentsInitialClass] = useState("");
 
   // Fetch Core Data
   const fetchData = async () => {
+    // Daftar mahasiswa, pengumpulan, dan bonus quiz hanya tersedia untuk pengelola (sesuai kelasnya).
+    const getData = async <T,>(url: string): Promise<T | null> => {
+      const body = await (await fetch(url)).json();
+      return body.success ? (body.data as T) : null;
+    };
     try {
-      const [resStd, resAsg, resSub, resQuiz] = await Promise.all([
-        fetch("/api/students"),
-        fetch("/api/assignments"),
-        fetch("/api/submissions"),
-        fetch("/api/quiz-bonus"),
+      const [asg, quiz] = await Promise.all([
+        getData<AssignmentItem[]>("/api/assignments"),
+        asprakUser ? getData<QuizBonusRecord[]>("/api/quiz-bonus") : null,
       ]);
-
-      const [dataStd, dataAsg, dataSub, dataQuiz] = await Promise.all([
-        resStd.json(),
-        resAsg.json(),
-        resSub.json(),
-        resQuiz.json(),
-      ]);
-
-      if (dataStd.success) setStudents(dataStd.data);
-      if (dataAsg.success) setAssignments(dataAsg.data);
-      if (dataSub.success) setSubmissions(dataSub.data);
-      if (dataQuiz.success) setQuizBonus(dataQuiz.data);
+      if (asg) setAssignments(asg);
+      // Gagal ambil (5xx, 403 sesaat): pertahankan data lama. Kosongkan hanya bila bukan pengelola.
+      if (!asprakUser) setQuizBonus([]);
+      else if (quiz) setQuizBonus(quiz);
+      setDataVersion((v) => v + 1);
     } catch (err) {
       console.error("Failed to fetch portal data:", err);
     } finally {
@@ -158,55 +151,158 @@ export default function App() {
     }
   };
 
+  // Daftar mahasiswa hanya dimuat selagi dialog pengelolaannya terbuka.
+  useEffect(() => {
+    if (!asprakUser || !isManageStudentsOpen) return;
+    void fetch("/api/students")
+      .then((res) => res.json())
+      .then((body) => {
+        if (body.success) setStudents(body.data);
+        else notify(body.message || "Gagal memuat daftar mahasiswa.");
+      })
+      .catch(() => notify("Terjadi kesalahan koneksi."));
+  }, [asprakUser, isManageStudentsOpen, dataVersion]);
+
+  // Pulihkan sesi dari cookie server (satu-satunya sumber identitas pengelola).
+  useEffect(() => {
+    localStorage.removeItem("asprak_auth_token");
+    localStorage.removeItem("asprak_auth_user");
+    fetch("/api/auth/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data?.user || data.user.mustChangePassword) return;
+        setAsprakUser(data.user);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Sesi berakhir di tengah pemakaian: server menjawab 401 di route pengelola.
+  // Kembalikan pengguna ke layar login alih-alih membiarkan dashboard yang sudah tak berfungsi.
+  const asprakUserRef = useRef(asprakUser);
+  useEffect(() => {
+    asprakUserRef.current = asprakUser;
+  }, [asprakUser]);
+  useEffect(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await originalFetch(...args);
+      // Hanya 401 bertanda SESSION_REQUIRED yang berarti sesi pengelola habis; 401 karena
+      // NIM/PIN mahasiswa salah tidak boleh memunculkan layar login.
+      if (res.status === 401 && asprakUserRef.current) {
+        const body = await res.clone().json().catch(() => null);
+        if (body?.code === "SESSION_REQUIRED") {
+          setAsprakUser(null);
+          setIsLoginModalOpen(true);
+        }
+      }
+      return res;
+    };
+    return () => {
+      window.fetch = originalFetch;
+    };
+  }, []);
+
   useEffect(() => {
     fetchData();
-    const handlePopState = () => {
-      const p = getProdiFromPath();
-      setCurrentProdi(p);
-      const view = new URLSearchParams(window.location.search).get("view");
-      setActivePortal(view === "dashboard" && Boolean(asprakUser) ? "asprak" : "mahasiswa");
-      setSelectedClass(p ? (PRODI_CONFIGS[p].classes.length === 1 ? PRODI_CONFIGS[p].classes[0] : "") : "");
-      setSelectedNim("");
-      setSelectedGroupNims([]);
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
   }, [asprakUser]);
 
-  const handleSelectProdi = (prodi: ProdiType) => {
-    const cfg = PRODI_CONFIGS[prodi];
-    setSelectedClass(cfg.classes.length === 1 ? cfg.classes[0] : "");
-    setSelectedNim("");
+  /** Verifikasi berlaku untuk pasangan NIM+PIN yang diketik; mengubah salah satunya membatalkannya. */
+  const resetVerification = () => {
+    setVerifiedStudent(null);
+    setOwnSubmission(null);
+    setIdentityError("");
     setSelectedGroupNims([]);
-    navigate(prodi);
+  };
+  const clearIdentity = () => {
+    setSelectedNim("");
+    setStudentPin("");
+    resetVerification();
   };
 
+  type LookupResult =
+    | { data: { student: VerifiedStudent; submission: OwnSubmission | null } }
+    | { error: string };
+  const lookupStudent = async (assignmentId?: string): Promise<LookupResult> => {
+    const res = await fetch("/api/student/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nim: selectedNim.trim(), pin: studentPin, assignmentId }),
+    });
+    const body = await res.json();
+    return res.ok && body.success
+      ? { data: body.data }
+      : { error: (body.message as string) || "Verifikasi gagal." };
+  };
+
+  const handleVerifyIdentity = async () => {
+    setIsVerifying(true);
+    setIdentityError("");
+    try {
+      const result = await lookupStudent(selectedAssignmentId || undefined);
+      if ("error" in result) {
+        resetVerification();
+        setIdentityError(result.error);
+        return;
+      }
+      const { student, submission } = result.data;
+      if (prodiConfig && !prodiConfig.classes.includes(student.class)) {
+        resetVerification();
+        setIdentityError(`NIM ini terdaftar di kelas ${student.class}, bukan ${prodiConfig.shortName}.`);
+        return;
+      }
+      if (selectedClass && selectedClass !== student.class) {
+        resetVerification();
+        setIdentityError(`NIM ini terdaftar di kelas ${student.class}, bukan kelas ${selectedClass}.`);
+        return;
+      }
+      setSelectedClass(student.class);
+      setVerifiedStudent(student);
+      setOwnSubmission(submission);
+    } catch {
+      setIdentityError("Terjadi gangguan koneksi. Coba lagi.");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  // Ganti tugas saat sudah terverifikasi: ambil ulang pengumpulan sendiri untuk tugas itu.
+  useEffect(() => {
+    if (!verifiedStudent || !selectedAssignmentId) {
+      setOwnSubmission(null);
+      return;
+    }
+    let cancelled = false;
+    void lookupStudent(selectedAssignmentId)
+      .then((result) => {
+        if (!cancelled && "data" in result) setOwnSubmission(result.data.submission);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [verifiedStudent, selectedAssignmentId]);
+
+  // Pindah prodi (tautan, tombol, atau back/forward): form mahasiswa dimulai bersih.
+  const previousProdi = useRef(currentProdi);
+  useEffect(() => {
+    if (previousProdi.current === currentProdi) return;
+    previousProdi.current = currentProdi;
+    const classes = currentProdi ? PRODI_CONFIGS[currentProdi].classes : [];
+    setSelectedClass(classes.length === 1 ? classes[0] : "");
+    clearIdentity();
+  }, [currentProdi]);
+
   const navigate = (prodi: ProdiType | null, view: "mahasiswa" | "asprak" = "mahasiswa", replace = false) => {
-    setCurrentProdi(prodi);
-    setActivePortal(view);
-    const path = prodi ? `/${prodi}${view === "asprak" ? "?view=dashboard" : ""}` : "/";
-    if (replace) window.history.replaceState({}, "", path);
-    else window.history.pushState({}, "", path);
+    setLocation(prodi ? `/${prodi}${view === "asprak" ? "?view=dashboard" : ""}` : "/", { replace });
   };
 
   const handleNavigateHome = () => {
-    setSelectedClass("");
-    setSelectedNim("");
-    setSelectedGroupNims([]);
     navigate(null);
   };
 
   const activeAssignment = assignments.find((a) => a.id === selectedAssignmentId);
-  const selectedStudent = students.find((s) => s.nim === selectedNim);
-
-  // Filter students based on prodi and selected class
-  const prodiStudents = useMemo(() => {
-    if (!prodiConfig) return students;
-    if (selectedClass) {
-      return students.filter((s) => s.class === selectedClass);
-    }
-    return students.filter((s) => prodiConfig.classes.includes(s.class));
-  }, [students, prodiConfig, selectedClass]);
+  const selectedStudent = verifiedStudent;
 
   // Filter assignments available for this student based on prodi and selected class
   const availableAssignments = useMemo(() => {
@@ -235,14 +331,10 @@ export default function App() {
     const tugas = params.get("tugas");
     if (!nim && !tugas) return;
 
-    if (nim) {
-      const student = students.find((s) => s.nim === nim);
-      if (student) {
-        setSelectedNim(student.nim);
-        if (student.class && student.class !== selectedClass) {
-          setSelectedClass(student.class);
-        }
-      }
+    // NIM dari tautan hanya mengisi kolom; PIN tetap harus diketik mahasiswa.
+    if (nim && !deepLinkNimApplied.current) {
+      deepLinkNimApplied.current = true;
+      setSelectedNim(nim);
     }
 
     if (tugas && tugas !== selectedAssignmentId && availableAssignments.some((a) => a.id === tugas)) {
@@ -252,7 +344,7 @@ export default function App() {
         document.getElementById("form-pengumpulan")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }, 120);
     }
-  }, [currentProdi, isLoadingData, students, availableAssignments, selectedAssignmentId, selectedClass]);
+  }, [currentProdi, isLoadingData, availableAssignments, selectedAssignmentId]);
 
   // Reset selected assignment if it is no longer in available assignments
   useEffect(() => {
@@ -264,31 +356,42 @@ export default function App() {
 
   const currentActiveAssignment = availableAssignments.find((a) => a.id === selectedAssignmentId);
 
-  // Check if current selected student has already submitted for this assignment
-  const existingSubmission = useMemo(() => {
-    if (!selectedAssignmentId || !selectedNim) return null;
-    return submissions.find(
-      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
-    );
-  }, [submissions, selectedAssignmentId, selectedNim]);
+  const attachmentRoute = currentActiveAssignment?.attachmentUrl || "";
+  useEffect(() => {
+    setAttachment(null);
+    setAttachmentError("");
+    if (!attachmentRoute || !verifiedStudent) return;
+    let objectUrl = "";
+    let cancelled = false;
+    fetch(attachmentRoute, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nim: verifiedStudent.nim, pin: studentPin }),
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || "Lampiran soal tidak dapat dimuat.");
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setAttachment({ url: objectUrl, type: blob.type });
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setAttachmentError(err.message);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+    // PIN sengaja tidak jadi dependensi: lampiran dimuat ulang saat identitas atau tugas berganti.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachmentRoute, verifiedStudent]);
 
-  // Peringkat quiz mahasiswa terpilih untuk tugas + kelas aktif
-  const studentQuizRank = useMemo(() => {
-    if (!selectedAssignmentId || !selectedNim) return 0;
-    // Rank yang tersimpan pada submission adalah cerminan ranking aktif setelah reconcile;
-    // record lama tidak boleh membuat mahasiswa yang sudah dicabut tetap dianggap rank.
-    const submission = submissions.find(
-      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
-    );
-    return submission?.quizRank ? Number(submission.quizRank) : 0;
-  }, [selectedAssignmentId, selectedNim, submissions]);
-  const studentQuizBonus = useMemo(() => {
-    if (!selectedAssignmentId || !selectedNim) return 0;
-    const submission = submissions.find(
-      (s) => s.assignmentId === selectedAssignmentId && s.studentNim === selectedNim
-    );
-    return submission?.quizRank ? Number(submission.quizBonus) || 0 : 0;
-  }, [selectedAssignmentId, selectedNim, submissions]);
+  // Pengumpulan sendiri (dari lookup server) untuk tugas terpilih
+  const existingSubmission = ownSubmission;
+  const studentQuizRank = ownSubmission?.quizRank ? Number(ownSubmission.quizRank) : 0;
+  const studentQuizBonus = ownSubmission?.quizRank ? Number(ownSubmission.quizBonus) || 0 : 0;
 
   // Actual submission execution
   const executeSubmission = async () => {
@@ -298,7 +401,8 @@ export default function App() {
     try {
       const formData = new FormData();
       formData.append("assignmentId", selectedAssignmentId);
-      formData.append("studentNim", selectedNim);
+      formData.append("studentNim", selectedNim.trim());
+      formData.append("studentPin", studentPin);
       formData.append("pdfFile", pdfFile!);
       formData.append("prodi", currentProdi || "informatika");
       formData.append(
@@ -330,10 +434,9 @@ export default function App() {
           memberCount: data.memberCount,
         });
 
-        // Reset file and selection
+        // Reset file dan identitas (komputer lab dipakai bergantian)
         setPdfFile(null);
-        setSelectedNim("");
-        setSelectedGroupNims([]);
+        clearIdentity();
         fetchData();
       } else {
         setSubmitError(data.message || "Gagal mengumpulkan laporan praktikum.");
@@ -352,12 +455,21 @@ export default function App() {
       setSubmitError("Silakan pilih kelas praktikum Anda terlebih dahulu.");
       return;
     }
-    if (!selectedAssignmentId || !selectedNim || !pdfFile) {
-      setSubmitError("Lengkapi pilihan tugas pekanan, identitas mahasiswa, dan unggah berkas PDF atau ZIP.");
+    if (!verifiedStudent) {
+      setSubmitError("Verifikasi identitas Anda dengan NIM dan PIN terlebih dahulu.");
+      return;
+    }
+    if (!selectedAssignmentId || !pdfFile) {
+      setSubmitError("Lengkapi pilihan tugas pekanan dan unggah berkas PDF atau ZIP.");
       return;
     }
     if (currentActiveAssignment?.isGroupTask && selectedGroupNims.length < 1) {
       setSubmitError("Tugas kelompok wajib memilih minimal 1 anggota selain perwakilan.");
+      return;
+    }
+
+    if (existingSubmission?.locked) {
+      setSubmitError("Laporan Anda sudah divalidasi pengelola dan terkunci. Hubungi asisten praktikum untuk membuka kunci.");
       return;
     }
 
@@ -386,7 +498,6 @@ export default function App() {
         body: JSON.stringify({
           finalScore,
           feedback,
-          asprakName: asprakUser?.name || "Asprak",
           isAiIndicated,
           aiIndicatedReason,
           rubricScores,
@@ -401,20 +512,29 @@ export default function App() {
   };
 
   const handleDeleteAssignment = async (id: string) => {
-    if (!confirm("Hapus tugas pekanan ini? Seluruh data terkait akan dihapus.")) return;
+    const title = assignments.find((a) => a.id === id)?.title ?? id;
+    const ok = await confirmDialog({
+      title: `Hapus tugas "${title}"?`,
+      message: "Tugas yang sudah memiliki pengumpulan atau bonus quiz tidak dapat dihapus.",
+      confirmLabel: "Hapus tugas",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await fetch(`/api/assignments/${id}`, { method: "DELETE" });
       if (res.ok) {
         fetchData();
+      } else {
+        notify((await res.json().catch(() => null))?.message || "Gagal menghapus tugas.");
       }
     } catch (e) {
       console.error(e);
+      notify("Terjadi kesalahan koneksi.");
     }
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("asprak_auth_token");
-    localStorage.removeItem("asprak_auth_user");
+    void fetch("/api/auth/logout", { method: "POST" });
     setAsprakUser(null);
     navigate(currentProdi, "mahasiswa");
   };
@@ -427,8 +547,6 @@ export default function App() {
     prodi?: string[];
   }) => {
     setAsprakUser(user);
-    setActivePortal("asprak");
-
     // Automatically route to the appropriate dashboard based on user's role and prodi
     const userProdis = user.prodi || [];
     let targetProdi: ProdiType = "informatika";
@@ -447,36 +565,35 @@ export default function App() {
     navigate(targetProdi, "asprak");
   };
 
-  // Enforce prodi alignment when active in Asprak Dashboard
+  // Dashboard selalu berada pada prodi yang boleh diakses; tab pada URL dipertahankan.
   useEffect(() => {
-    if (activePortal === "asprak" && asprakUser && asprakUser.prodi && asprakUser.prodi.length === 1) {
-      const allowedProdi = asprakUser.prodi[0] as ProdiType;
-      if (currentProdi !== allowedProdi) {
-        setCurrentProdi(allowedProdi);
-        const targetPath = `/${allowedProdi}`;
-        if (typeof window !== "undefined" && window.location.pathname !== targetPath) {
-          window.history.pushState({}, "", targetPath);
-        }
-      }
-    }
-  }, [activePortal, asprakUser, currentProdi]);
+    if (activePortal !== "asprak" || !asprakUser) return;
+    const target = resolveDashboardProdi(asprakUser, currentProdi);
+    if (target !== currentProdi) setLocation(`/${target}?${search}`, { replace: true });
+  }, [activePortal, asprakUser, currentProdi, search]);
 
-  if (isOnsitePath()) {
+  if (path.startsWith("/onsite")) {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen flex items-center justify-center bg-[#f1f5f9] text-xs font-mono text-slate-500">
-            Memuat halaman asesmen...
-          </div>
-        }
-      >
-        <OnsiteStudentPage />
-      </Suspense>
+      <ErrorBoundary key="onsite">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-[#f1f5f9] text-xs font-mono text-slate-500">
+              Memuat halaman asesmen...
+            </div>
+          }
+        >
+          <OnsiteStudentPage />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
-  if (isCheckPath()) {
-    return <StudentCheckPage />;
+  if (path.startsWith("/cek")) {
+    return (
+      <ErrorBoundary key="cek">
+        <StudentCheckPage />
+      </ErrorBoundary>
+    );
   }
 
   return (
@@ -530,7 +647,7 @@ export default function App() {
               </button>
               <button
                 onClick={handleLogout}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                 title="Keluar"
               >
                 <SignOut size={16} />
@@ -565,7 +682,7 @@ export default function App() {
                 Silakan pilih program studi Anda untuk menuju formulir pengumpulan dan spesifikasi tugas pekanan.
               </p>
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-mono">
-                <span>Semester Ganjil 2026/2027</span>
+                <span>Semester {activeSemester}</span>
                 <span className="text-[#8a0b26] font-medium">Pilih Program Studi</span>
               </div>
             </div>
@@ -575,15 +692,15 @@ export default function App() {
               {/* Option 1: S1 Informatika */}
               <button
                 type="button"
-                onClick={() => handleSelectProdi("informatika")}
+                onClick={() => navigate("informatika")}
                 className="w-full bg-white border border-slate-200 hover:border-[#8a0b26] hover:ring-2 hover:ring-[#8a0b26]/10 rounded-2xl p-6 text-left transition-all group cursor-pointer shadow-xs flex flex-col justify-between"
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="px-2.5 py-1 rounded-lg bg-slate-100 group-hover:bg-[#fdf2f4] text-slate-700 group-hover:text-[#8a0b26] border border-slate-200 group-hover:border-[#fecdd3] text-[11px] font-mono font-bold transition-colors">
-                      IF-50-REG-04
+                      {PRODI_CONFIGS.informatika.classes.join(", ")}
                     </span>
-                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
+                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors">
                       <ArrowSquareOut size={18} weight="bold" />
                     </div>
                   </div>
@@ -593,10 +710,10 @@ export default function App() {
                       Mata Kuliah: Algoritma Pemrograman 1
                     </span>
                     <h3 className="font-display font-bold text-lg text-slate-900 group-hover:text-[#8a0b26] transition-colors">
-                      S1 Informatika
+                      {PRODI_CONFIGS.informatika.name}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                      Pengumpulan tugas praktikum Algoritma Pemrograman 1, unduh template resmi Word (.docx), dan monitoring kelas IF-50-REG-04.
+                      Pengumpulan tugas praktikum Algoritma Pemrograman 1, unduh template resmi Word (.docx), dan monitoring kelas {PRODI_CONFIGS.informatika.classes.join(", ")}.
                     </p>
                   </div>
                 </div>
@@ -610,7 +727,7 @@ export default function App() {
               {/* Option 2: S1 Bisnis Digital */}
               <button
                 type="button"
-                onClick={() => handleSelectProdi("bisnis-digital")}
+                onClick={() => navigate("bisnis-digital")}
                 className="w-full bg-white border border-slate-200 hover:border-[#8a0b26] hover:ring-2 hover:ring-[#8a0b26]/10 rounded-2xl p-6 text-left transition-all group cursor-pointer shadow-xs flex flex-col justify-between"
               >
                 <div className="space-y-3">
@@ -625,7 +742,7 @@ export default function App() {
                         </span>
                       ))}
                     </div>
-                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+                    <div className="w-8 h-8 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
                       <ArrowSquareOut size={18} weight="bold" />
                     </div>
                   </div>
@@ -635,10 +752,10 @@ export default function App() {
                       Mata Kuliah: Basis Data
                     </span>
                     <h3 className="font-display font-bold text-lg text-slate-900 group-hover:text-[#8a0b26] transition-colors">
-                      S1 Bisnis Digital
+                      {PRODI_CONFIGS["bisnis-digital"].name}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
-                      Pengumpulan laporan praktikum Sistem Basis Data, unduh template resmi Word (.docx), dan monitoring kelas 05-01, 05-02, dan 05-05.
+                      Pengumpulan laporan praktikum Sistem Basis Data, unduh template resmi Word (.docx), dan monitoring kelas {PRODI_CONFIGS["bisnis-digital"].classes.join(", ")}.
                     </p>
                   </div>
                 </div>
@@ -664,7 +781,7 @@ export default function App() {
                   Masukkan NIM, lihat status tiap pekan beserta nilai yang sudah divalidasi asisten.
                 </p>
               </div>
-              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
                 <ArrowSquareOut size={18} weight="bold" />
               </div>
             </a>
@@ -683,7 +800,7 @@ export default function App() {
                   Masukkan kode asesmen dari asisten praktikum untuk mengerjakan soal livecode dan penjelasan.
                 </p>
               </div>
-              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-400 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-50 group-hover:bg-[#fdf2f4] text-slate-500 group-hover:text-[#8a0b26] flex items-center justify-center transition-colors shrink-0">
                 <ArrowSquareOut size={18} weight="bold" />
               </div>
             </a>
@@ -756,10 +873,7 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             setSelectedClass(cls);
-                            if (selectedStudent && selectedStudent.class !== cls) {
-                              setSelectedNim("");
-                              setSelectedGroupNims([]);
-                            }
+                            if (verifiedStudent && verifiedStudent.class !== cls) resetVerification();
                           }}
                           className={`min-h-[48px] py-2.5 px-2 rounded-xl border text-center font-mono font-bold text-xs transition-all cursor-pointer ${
                             isSelected
@@ -768,7 +882,7 @@ export default function App() {
                           }`}
                         >
                           <div className="text-sm">{cls}</div>
-                          <div className="text-[10px] text-slate-400 font-sans font-normal mt-0.5">
+                          <div className="text-[10px] text-slate-500 font-sans font-normal mt-0.5">
                             Kelas {cls}
                           </div>
                         </button>
@@ -827,7 +941,15 @@ export default function App() {
                       {currentActiveAssignment.description}
                     </div>
 
-                    {currentActiveAssignment.attachmentUrl && (
+                    {currentActiveAssignment.attachmentUrl && !verifiedStudent && (
+                      <p className="text-[11px] text-slate-500 pt-1">
+                        Verifikasi NIM dan PIN di bawah untuk melihat lembar soal asli.
+                      </p>
+                    )}
+                    {currentActiveAssignment.attachmentUrl && verifiedStudent && attachmentError && (
+                      <p role="alert" className="text-[11px] text-rose-600 pt-1">{attachmentError}</p>
+                    )}
+                    {currentActiveAssignment.attachmentUrl && verifiedStudent && attachment && (
                       <div className="space-y-2 pt-1">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <button
@@ -840,7 +962,7 @@ export default function App() {
                           </button>
 
                           <a
-                            href={currentActiveAssignment.attachmentUrl}
+                            href={attachment.url}
                             target="_blank"
                             rel="noreferrer"
                             className="text-[11px] font-mono text-slate-500 hover:text-slate-900 flex items-center gap-1 underline"
@@ -850,10 +972,10 @@ export default function App() {
                           </a>
                         </div>
 
-                        {isTaskPreviewOpen && (
+                        {isTaskPreviewOpen && attachment.type.startsWith("image/") && (
                           <div className="p-2 rounded-xl bg-white border border-slate-200 shadow-xs animate-in fade-in duration-150">
                             <img
-                              src={currentActiveAssignment.attachmentUrl}
+                              src={attachment.url}
                               alt="Lembar Soal Praktikum"
                               className="w-full max-h-96 object-contain rounded-lg border border-slate-100 mx-auto"
                             />
@@ -865,29 +987,33 @@ export default function App() {
                 )}
               </div>
 
-              {/* Question 2: Student Identity (Searchable Dropdown) */}
+              {/* Question 2: Student Identity (NIM + PIN) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
                 <div>
                   <label className="block text-sm font-bold text-slate-900">
-                    Nama & NIM Mahasiswa ({prodiConfig.shortName}) <span className="text-[#8a0b26]">*</span>
+                    NIM & PIN Mahasiswa ({prodiConfig.shortName}) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {selectedClass
-                      ? `Pilih nama Anda dari daftar mahasiswa kelas ${selectedClass}`
-                      : `Pilih nama Anda dari daftar mahasiswa (${prodiConfig.classes.join(", ")})`}
+                    Masukkan NIM dan PIN dari asisten praktikum, lalu tekan Verifikasi. Belum punya PIN? Hubungi asisten.
                   </p>
                 </div>
 
-                <StudentSelect
-                  students={prodiStudents}
-                  selectedNim={selectedNim}
-                  onSelect={(std) => {
-                    setSelectedNim(std.nim);
-                    setSelectedGroupNims([]);
-                    if (std.class && prodiConfig.classes.includes(std.class)) {
-                      setSelectedClass(std.class);
-                    }
+                <StudentIdentityField
+                  nim={selectedNim}
+                  pin={studentPin}
+                  onNimChange={(v) => {
+                    setSelectedNim(v);
+                    resetVerification();
                   }}
+                  onPinChange={(v) => {
+                    setStudentPin(v);
+                    resetVerification();
+                  }}
+                  onPinReplaced={setStudentPin}
+                  verified={verifiedStudent}
+                  isVerifying={isVerifying}
+                  error={identityError}
+                  onVerify={() => void handleVerifyIdentity()}
                   disabled={isSubmitting}
                 />
               </div>
@@ -900,13 +1026,12 @@ export default function App() {
                       Anggota Kelompok <span className="text-[#8a0b26]">*</span>
                     </label>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Centang min 1 anggota sekelas selain perwakilan. Satu upload berlaku untuk semua anggota.
+                      Masukkan NIM min 1 anggota sekelas selain perwakilan. Satu upload berlaku untuk semua anggota.
                     </p>
                   </div>
 
-                  <GroupMemberSelect
-                    students={prodiStudents}
-                    leaderNim={selectedNim}
+                  <GroupMemberInput
+                    leaderNim={verifiedStudent?.nim ?? ""}
                     selectedNims={selectedGroupNims}
                     onChange={setSelectedGroupNims}
                     disabled={isSubmitting}
@@ -942,9 +1067,15 @@ export default function App() {
                           {existingSubmission.fileName}
                         </span>.
                       </p>
-                      <p className="text-amber-900 font-medium">
-                        Jika Anda mengunggah berkas baru, berkas sebelumnya akan <strong className="underline">ditimpa (digantikan)</strong> dan pengumpulan tugas Anda akan diperbarui.
-                      </p>
+                      {existingSubmission.locked ? (
+                        <p className="text-rose-800 font-semibold">
+                          Laporan ini sudah divalidasi pengelola dan terkunci. Hubungi asisten praktikum bila perlu mengumpulkan ulang.
+                        </p>
+                      ) : (
+                        <p className="text-amber-900 font-medium">
+                          Jika Anda mengunggah berkas baru, berkas sebelumnya akan <strong className="underline">ditimpa (digantikan)</strong> dan pengumpulan tugas Anda akan diperbarui.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1000,7 +1131,7 @@ export default function App() {
                         <span className={`px-2 py-0.5 rounded-md ${currentProdi === "informatika" ? "bg-rose-50 text-[#8a0b26] border border-rose-200" : "bg-blue-50 text-blue-700 border border-blue-200"} text-[10px] font-mono font-bold`}>
                           TEMPLATE RESMI
                         </span>
-                        <span className="text-[11px] font-mono text-slate-400">
+                        <span className="text-[11px] font-mono text-slate-500">
                           Microsoft Word (.docx) | {prodiConfig.templateFile.size}
                         </span>
                       </div>
@@ -1059,6 +1190,7 @@ export default function App() {
                 <div className="relative border-2 border-dashed border-slate-300 hover:border-[#8a0b26] rounded-xl p-5 text-center cursor-pointer transition-colors bg-slate-50/60">
                   <input
                     type="file"
+                    aria-label="Berkas laporan (PDF atau ZIP)"
                     accept=".pdf,.zip,application/pdf,application/zip,application/x-zip-compressed"
                     required
                     disabled={isSubmitting}
@@ -1096,7 +1228,7 @@ export default function App() {
                     <div className="flex flex-col items-center justify-center gap-1.5 text-xs py-2">
                       <UploadSimple size={24} className="text-[#8a0b26]" />
                       <p className="font-semibold text-slate-800">Tambahkan File Laporan</p>
-                      <p className="text-[11px] text-slate-400 font-mono">
+                      <p className="text-[11px] text-slate-500 font-mono">
                         Pilih file PDF atau ZIP dari perangkat Anda (Maksimal 25 MB)
                       </p>
                     </div>
@@ -1108,7 +1240,7 @@ export default function App() {
               <div className="flex items-center justify-between pt-2">
                 <button
                   type="submit"
-                  disabled={isSubmitting || !pdfFile || !selectedNim || !selectedAssignmentId}
+                  disabled={isSubmitting || !pdfFile || !verifiedStudent || !selectedAssignmentId || existingSubmission?.locked}
                   className={`px-8 py-3 rounded-xl font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed ${
                     existingSubmission
                       ? "bg-amber-600 hover:bg-amber-700 text-white shadow-amber-900/10"
@@ -1138,13 +1270,12 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setSelectedAssignmentId("");
-                    setSelectedNim("");
-                    setSelectedGroupNims([]);
+                    clearIdentity();
                     setPdfFile(null);
                     setSubmitError("");
                     setIsTaskPreviewOpen(false);
                   }}
-                  className="text-xs text-slate-500 hover:text-slate-800 px-3 py-2 cursor-pointer font-medium"
+                  className="text-xs text-slate-600 hover:text-slate-800 px-3 py-2 cursor-pointer font-medium"
                 >
                   Kosongkan formulir
                 </button>
@@ -1156,10 +1287,12 @@ export default function App() {
         {/* VIEW 2: ASPRAK & DOSEN DASHBOARD */}
         {activePortal === "asprak" && asprakUser && (
           <div className="max-w-7xl mx-auto space-y-4">
-            <div className="flex gap-1.5 bg-white border border-slate-200 p-1.5 rounded-2xl w-fit shadow-xs">
+            <div role="tablist" aria-label="Tampilan dashboard" className="flex gap-1.5 bg-white border border-slate-200 p-1.5 rounded-2xl w-fit shadow-xs">
               <button
                 type="button"
-                onClick={() => setDashboardView("tugas")}
+                role="tab"
+                aria-selected={dashboardView === "tugas"}
+                onClick={() => setLocation(`/${currentProdi}?view=dashboard`)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
                   dashboardView === "tugas"
                     ? "bg-[#8a0b26] text-white"
@@ -1170,7 +1303,9 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setDashboardView("onsite")}
+                role="tab"
+                aria-selected={dashboardView === "onsite"}
+                onClick={() => setLocation(`/${currentProdi}?view=dashboard&tab=onsite`)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
                   dashboardView === "onsite"
                     ? "bg-[#8a0b26] text-white"
@@ -1181,11 +1316,44 @@ export default function App() {
               </button>
             </div>
 
+            {asprakUser.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setIsStaffModalOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Akun Staf
+              </button>
+            )}
+            {asprakUser.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setIsAuditOpen(true)}
+                className="ml-2 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Log Nilai
+              </button>
+            )}
+            {isAuditOpen && asprakUser.role === "admin" && <AuditLogModal onClose={() => setIsAuditOpen(false)} />}
+            {asprakUser.role === "admin" && (
+              <button
+                type="button"
+                onClick={() => setIsSettingsOpen(true)}
+                className="ml-2 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Pengaturan
+              </button>
+            )}
+            {isSettingsOpen && asprakUser.role === "admin" && <SettingsModal onClose={() => setIsSettingsOpen(false)} />}
+            {isStaffModalOpen && asprakUser.role === "admin" && (
+              <StaffAccountsModal currentUsername={asprakUser.username} onClose={() => setIsStaffModalOpen(false)} />
+            )}
+
+            <ErrorBoundary key={dashboardView}>
             {dashboardView === "tugas" ? (
               <AsprakDashboard
-                students={students}
                 assignments={assignments}
-                submissions={submissions}
+                dataVersion={dataVersion}
                 currentUser={asprakUser}
                 currentProdi={currentProdi || "informatika"}
                 onNavigateHome={handleNavigateHome}
@@ -1212,6 +1380,7 @@ export default function App() {
                 currentProdi={currentProdi || "informatika"}
               />
             )}
+            </ErrorBoundary>
           </div>
         )}
       </main>
@@ -1282,10 +1451,11 @@ export default function App() {
       />
 
       {/* ── Minimal Footer ── */}
-      <footer className="mt-auto border-t border-slate-200 py-6 text-center text-xs text-slate-500 font-mono">
+      <footer className="mt-auto border-t border-slate-200 py-6 text-center text-xs text-slate-600 font-mono">
         {prodiConfig
           ? `Praktikum ${prodiConfig.courseName} - ${prodiConfig.name}`
           : "Portal Resmi Praktikum Mandiri Mahasiswa"}
+        {" · "}Semester {activeSemester}
       </footer>
     </div>
   );

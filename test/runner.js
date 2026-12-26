@@ -1,5 +1,18 @@
 import assert from "node:assert";
-import { buildGoProgram, runGoProgram, startInteractiveGoProgram } from "../server/onsiteRunner.js";
+import { setSettings } from "../server/settings.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  buildGoProgram,
+  limitedCommand,
+  runGoProgram,
+  runnerConfigProblem,
+  startInteractiveGoProgram,
+} from "../server/onsiteRunner.js";
+import { createAttemptRateLimiter, createRunLimiter, RunnerBusyError } from "../server/runnerLimits.js";
+import { csvCell } from "../server/csv.js";
 import {
   calculateLatePenalty,
   clampGrade,
@@ -18,7 +31,6 @@ import {
   reconcileQuizBonusSubmissions,
 } from "../server/gradingLogic.js";
 import {
-  authenticateUser,
   isClassAuthorized,
   isProdiAuthorized,
   filterAssignmentsForStudent,
@@ -56,6 +68,9 @@ import {
   validateAutosavePayload,
   validateReviewScores,
 } from "../server/onsiteLogic.js";
+
+// Pemetaan kelas berasal dari pengaturan; unit test memakai nilai awal yang sama dengan migrasi.
+setSettings(JSON.parse(fs.readFileSync(new URL("../db/migrations/0015_app-settings.sql", import.meta.url), "utf8").match(/VALUES \(1, '(.*)'\)/)[1]));
 
 console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI Indicated)...");
 
@@ -171,59 +186,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   
   assert.strictEqual(detectAiIndicators(aiText).isAiIndicated, true);
   assert.strictEqual(detectAiIndicators(humanText).isAiIndicated, false);
-}
-
-// Test 6: RBAC Authenticate User against users list
-{
-  const mockUsers = [
-    {
-      id: "usr-admin",
-      username: "admin",
-      password: "***REMOVED***",
-      name: "Administrator",
-      role: "admin",
-      prodi: ["informatika", "bisnis-digital"],
-      assignedClasses: ["*"],
-    },
-    {
-      id: "usr-asprak-if",
-      username: "asprak.if",
-      password: "***REMOVED***",
-      name: "Asprak IF",
-      role: "asprak",
-      prodi: ["informatika"],
-      assignedClasses: ["IF-50-REG-04"],
-    },
-    {
-      id: "usr-asprak-bd",
-      username: "asprak.bd",
-      password: "***REMOVED***",
-      name: "Asprak BD",
-      role: "asprak",
-      prodi: ["bisnis-digital"],
-      assignedClasses: ["05-01", "05-02", "05-05"],
-    },
-  ];
-
-  // Success admin
-  const authAdmin = authenticateUser(mockUsers, "admin", "***REMOVED***");
-  assert.ok(authAdmin);
-  assert.strictEqual(authAdmin.user.role, "admin");
-  assert.deepStrictEqual(authAdmin.user.assignedClasses, ["*"]);
-
-  // Success asprak.if (case-insensitive username)
-  const authIf = authenticateUser(mockUsers, "ASPRAK.IF", "***REMOVED***");
-  assert.ok(authIf);
-  assert.strictEqual(authIf.user.role, "asprak");
-  assert.deepStrictEqual(authIf.user.assignedClasses, ["IF-50-REG-04"]);
-
-  // Wrong password
-  const failPass = authenticateUser(mockUsers, "admin", "wrong_password");
-  assert.strictEqual(failPass, null);
-
-  // Unknown user
-  const failUnknown = authenticateUser(mockUsers, "unknown_user", "***REMOVED***");
-  assert.strictEqual(failUnknown, null);
 }
 
 // Test 7: Authorization checking (isClassAuthorized & isProdiAuthorized)
@@ -355,7 +317,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   const prompt = buildGradingPrompt(
     { title: "Week 1", description: "Buat skema relasi perpustakaan lengkap." },
     { nim: "9900000001", name: "Mahasiswa Uji" },
-    "isi laporan uji",
     "bisnis-digital"
   );
   assert.strictEqual(prompt.includes("Tugas Guided"), false, "Prompt BD tidak boleh lagi memakai aspek guided");
@@ -368,7 +329,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   const promptIf = buildGradingPrompt(
     { title: "Week 1", description: "Buat program Golang." },
     { nim: "9900000002", name: "Mahasiswa Uji" },
-    "isi laporan uji",
     "informatika"
   );
   assert.ok(promptIf.includes("86"), "Prompt Informatika harus memuat target 86-100");
@@ -380,64 +340,6 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   );
   assert.strictEqual(res.rawScore, 88, "Respons holistik BD harus memakai rawScore model apa adanya");
   assert.strictEqual(res.rubricScores, undefined, "Respons holistik tidak membawa rubricScores");
-}
-
-// Test 12: Production users.json RBAC integrity
-{
-  const fs = await import("node:fs");
-  const users = JSON.parse(fs.readFileSync("./data/users.json", "utf-8"));
-  const passwordFor = (username) =>
-    users.find((u) => u.username === username)?.password;
-
-  // 1. Admin
-  const admin = authenticateUser(users, "admin", passwordFor("admin"));
-  assert.ok(admin);
-  assert.strictEqual(admin.user.role, "admin");
-  assert.deepStrictEqual(admin.user.assignedClasses, ["*"]);
-
-  // 2. Asprak per class
-  const asprakIf = authenticateUser(users, "asprak.if", passwordFor("asprak.if"));
-  assert.ok(asprakIf);
-  assert.deepStrictEqual(asprakIf.user.assignedClasses, ["IF-50-REG-04"]);
-
-  const asprakBd01 = authenticateUser(users, "asprak.bd01", passwordFor("asprak.bd01"));
-  assert.ok(asprakBd01);
-  assert.deepStrictEqual(asprakBd01.user.assignedClasses, ["05-01"]);
-
-  const asprakBd02 = authenticateUser(users, "asprak.bd02", passwordFor("asprak.bd02"));
-  assert.ok(asprakBd02);
-  assert.deepStrictEqual(asprakBd02.user.assignedClasses, ["05-02"]);
-
-  const asprakBd05 = authenticateUser(users, "asprak.bd05", passwordFor("asprak.bd05"));
-  assert.ok(asprakBd05);
-  assert.deepStrictEqual(asprakBd05.user.assignedClasses, ["05-05"]);
-
-  // 3. Dosen per class
-  const dosenIf = authenticateUser(users, "dosen.if", passwordFor("dosen.if"));
-  assert.ok(dosenIf);
-  assert.strictEqual(dosenIf.user.role, "dosen");
-  assert.deepStrictEqual(dosenIf.user.assignedClasses, ["IF-50-REG-04"]);
-
-  const dosenBd01 = authenticateUser(users, "dosen.bd01", passwordFor("dosen.bd01"));
-  assert.ok(dosenBd01);
-  assert.strictEqual(dosenBd01.user.role, "dosen");
-  assert.deepStrictEqual(dosenBd01.user.assignedClasses, ["05-01"]);
-
-  const dosenBd02 = authenticateUser(users, "dosen.bd02", passwordFor("dosen.bd02"));
-  assert.ok(dosenBd02);
-  assert.strictEqual(dosenBd02.user.role, "dosen");
-  assert.deepStrictEqual(dosenBd02.user.assignedClasses, ["05-02"]);
-
-  const dosenBd05 = authenticateUser(users, "dosen.bd05", passwordFor("dosen.bd05"));
-  assert.ok(dosenBd05);
-  assert.strictEqual(dosenBd05.user.role, "dosen");
-  assert.deepStrictEqual(dosenBd05.user.assignedClasses, ["05-05"]);
-
-  // 4. Dosen Koordinator
-  const dosenKoor = authenticateUser(users, "dosen.koordinator", passwordFor("dosen.koordinator"));
-  assert.ok(dosenKoor);
-  assert.strictEqual(dosenKoor.user.role, "dosen");
-  assert.deepStrictEqual(dosenKoor.user.assignedClasses, ["*"]);
 }
 
 // Test 13: Official Informatika Rubric classification
@@ -757,6 +659,14 @@ console.log("Running Unit Tests: Grading & Penalty Logic (Updated Threshold & AI
   assert.strictEqual(generateJoinCode(["AAAAAA"], () => 1 / 32), "BBBBBB");
   assert.strictEqual(normalizeJoinCode(" ab-c 23 "), "ABC23");
   assert.strictEqual(generateJoinCode([], () => 0).length, 6);
+  // Kode asesmen berasal dari sumber acak aman, bukan Math.random.
+  const realRandom = Math.random;
+  Math.random = () => assert.fail("generateJoinCode memakai Math.random");
+  try {
+    assert.match(generateJoinCode([]), /^[A-Z0-9]{6}$/);
+  } finally {
+    Math.random = realRandom;
+  }
 
   // Validasi input asesmen dan soal.
   const validInput = {
@@ -1395,4 +1305,105 @@ func main() {
   }
 }
 
+// --- Parser AI: respons tak terbaca tidak boleh menghasilkan skor tebakan ---
+{
+  for (const output of ["", "maaf, tidak bisa", '{"feedback":"tanpa skor"}']) {
+    assert.strictEqual(parseAiGradingResponse(output).rawScore, null, JSON.stringify(output));
+  }
+}
+
+// --- CSV: sel berawalan formula dinetralkan ---
+{
+  assert.strictEqual(csvCell("biasa"), '"biasa"');
+  assert.strictEqual(csvCell(85.5), "85.5");
+  assert.strictEqual(csvCell(null), "");
+  assert.strictEqual(csvCell('ada "kutip", koma\ndan baris'), '"ada ""kutip"", koma\ndan baris"');
+  for (const danger of ["=1+1", "+62812", "-2+3", "@SUM(A1)", "\tTab", "\rCR", `=HYPERLINK("http://x")`]) {
+    assert.ok(csvCell(danger).startsWith(`"'`), `${JSON.stringify(danger)} harus diawali tanda kutip tunggal: ${csvCell(danger)}`);
+  }
+  assert.strictEqual(csvCell("tengah=aman"), '"tengah=aman"');
+}
+
+// --- Runner: konfigurasi production, antrean, rate limit, dan batas sumber daya ---
+{
+  // Production hanya boleh memakai sandbox (bwrap) atau runner nonaktif.
+  assert.match(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "local" }), /production/);
+  assert.match(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "ngawur" }), /ngawur/);
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "bwrap" }), null);
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "production", ONSITE_RUNNER_MODE: "disabled" }), null);
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "development", ONSITE_RUNNER_MODE: "local" }), null);
+  assert.match(runnerConfigProblem({ NODE_ENV: "production" }, "darwin"), /production/, "bawaan macOS adalah local");
+  assert.strictEqual(runnerConfigProblem({ NODE_ENV: "production" }, "linux"), null, "bawaan Linux adalah bwrap");
+
+  // Satu program lambat tidak memblokir yang lain saat concurrency > 1; antrean penuh ditolak jelas.
+  const limiter = createRunLimiter({ concurrency: 2, maxQueue: 1 });
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const slow = limiter.run(() => gate.then(() => "slow"));
+  assert.strictEqual(await limiter.run(async () => "fast"), "fast", "tugas cepat selesai walau yang lambat masih jalan");
+  const slow2 = limiter.run(() => gate.then(() => "slow2"));
+  const queued = limiter.run(async () => "queued");
+  await assert.rejects(limiter.run(async () => "x"), (err) => err instanceof RunnerBusyError && /sibuk/i.test(err.message));
+  release();
+  assert.deepStrictEqual(await Promise.all([slow, slow2, queued]), ["slow", "slow2", "queued"]);
+  assert.strictEqual(await limiter.run(async () => "pulih"), "pulih", "antrean pulih setelah kosong");
+
+  // Concurrency 1 tetap berurutan.
+  const serial = createRunLimiter({ concurrency: 1, maxQueue: 5 });
+  const order = [];
+  await Promise.all([1, 2, 3].map((n) => serial.run(async () => { order.push(`mulai${n}`); await new Promise((r) => setTimeout(r, 10)); order.push(`selesai${n}`); })));
+  assert.deepStrictEqual(order, ["mulai1", "selesai1", "mulai2", "selesai2", "mulai3", "selesai3"]);
+
+  // Rate limit per kunci (Percobaan).
+  const rate = createAttemptRateLimiter({ max: 3, windowMs: 60000 });
+  assert.deepStrictEqual([rate.hit("a"), rate.hit("a"), rate.hit("a")], [0, 0, 0]);
+  assert.ok(rate.hit("a") > 0, "ke-4 diblokir");
+  assert.strictEqual(rate.hit("b"), 0, "kunci lain tidak terdampak");
+
+  // Pembungkus batas sumber daya: CPU dan ukuran berkas ditegakkan oleh shell, bukan oleh program mahasiswa.
+  const spin = limitedCommand("/bin/sh", ["-c", "while :; do :; done"], { procs: 0, cpuSeconds: 1, fileBytes: 1 << 20 });
+  const startedAt = Date.now();
+  const spun = spawnSync(spin.command, spin.args, { timeout: 15000 });
+  assert.notStrictEqual(spun.error?.code, "ETIMEDOUT", "loop CPU harus dihentikan oleh batas CPU");
+  assert.ok(spun.status !== 0 && Date.now() - startedAt < 12000, `status=${spun.status} signal=${spun.signal}`);
+
+  const tmpFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "runner-limit-")), "besar.bin");
+  const fill = limitedCommand(
+    "/bin/sh",
+    ["-c", 'dd if=/dev/zero of="$1" bs=1048576 count=8 2>/dev/null', "sh", tmpFile],
+    { procs: 0, cpuSeconds: 10, fileBytes: 1 << 20 }
+  );
+  const filled = spawnSync(fill.command, fill.args, { timeout: 15000 });
+  assert.ok(filled.status !== 0, "penulisan melebihi batas berkas dihentikan");
+  assert.ok(fs.statSync(tmpFile).size <= 1 << 20, "ukuran berkas tak melewati batas");
+  fs.rmSync(path.dirname(tmpFile), { recursive: true, force: true });
+
+  const echo = limitedCommand("/bin/sh", ["-c", "echo ok"], { procs: 0, cpuSeconds: 5, fileBytes: 1 << 20 });
+  const echoed = spawnSync(echo.command, echo.args, { encoding: "utf8" });
+  assert.deepStrictEqual([echoed.status, echoed.stdout], [0, "ok\n"], "perintah normal berjalan utuh");
+}
+
 console.log("All unit tests passed successfully!");
+
+// --- Sanitizer teks soal (DOMPurify): payload XSS umum dinetralkan ---
+{
+  const { JSDOM } = await import("jsdom");
+  const { default: createDOMPurify } = await import("dompurify");
+  const { sanitizeRichHtml } = await import("../src/utils/sanitizeHtml.ts");
+  const purify = createDOMPurify(new JSDOM("").window);
+  for (const payload of [
+    '<img src=x onerror=alert(1)>',
+    '<script>alert(1)</script>',
+    '<svg><script>alert(1)</script></svg>',
+    '<a href="javascript:alert(1)">klik</a>',
+    '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+    '<p onclick="alert(1)" style="x:expression(alert(1))">p</p>',
+    '<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>',
+    '<form action=//jahat><input name=a></form>',
+  ]) {
+    const clean = sanitizeRichHtml(payload, purify);
+    assert.ok(!/alert|<script|<img|<a\b|<iframe|<svg|<form|<input|on\w+=|style=/i.test(clean), `${payload} -> ${clean}`);
+  }
+  assert.strictEqual(sanitizeRichHtml('<p class="x"><b>tebal</b> <u>ok</u></p><ul><li>a</li></ul>', purify), "<p><b>tebal</b> <u>ok</u></p><ul><li>a</li></ul>");
+  console.log("Sanitizer tests passed.");
+}

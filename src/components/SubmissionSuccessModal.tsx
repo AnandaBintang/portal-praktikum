@@ -1,4 +1,5 @@
 import React from "react";
+import { Modal } from "./Modal";
 import { CheckCircle, Clock, FileArchive, FilePdf, X } from "@phosphor-icons/react";
 
 interface SubmissionSuccessModalProps {
@@ -35,11 +36,11 @@ export const SubmissionSuccessModal: React.FC<SubmissionSuccessModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
+    <Modal onClose={onClose} label="Pengumpulan berhasil" className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 relative text-slate-800">
         <button
           onClick={onClose}
-          className="absolute top-5 right-5 text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+          className="absolute top-5 right-5 text-slate-500 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
         >
           <X size={20} />
         </button>
@@ -104,7 +105,7 @@ export const SubmissionSuccessModal: React.FC<SubmissionSuccessModalProps> = ({
           <div className="flex items-center gap-2 pt-1 text-slate-700">
             {data.fileName.toLowerCase().endsWith(".zip") ? <FileArchive size={18} className="text-amber-700 shrink-0" weight="fill" /> : <FilePdf size={18} className="text-rose-600 shrink-0" weight="fill" />}
             <span className="truncate flex-1 font-mono text-[11px]">{data.fileName}</span>
-            <span className="text-slate-400 font-mono text-[10px]">{data.fileSize}</span>
+            <span className="text-slate-500 font-mono text-[10px]">{data.fileSize}</span>
           </div>
         </div>
 
@@ -115,6 +116,6 @@ export const SubmissionSuccessModal: React.FC<SubmissionSuccessModalProps> = ({
           Selesai & Tutup
         </button>
       </div>
-    </div>
+    </Modal>
   );
 };

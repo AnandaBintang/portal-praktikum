@@ -1,6 +1,6 @@
 import puppeteer from "puppeteer-core";
 async function run() {
-  const browser = await puppeteer.launch({executablePath: "/snap/bin/chromium", args: ["--no-sandbox"]});
+  const browser = await puppeteer.launch({executablePath: process.env.CHROME_PATH || "/snap/bin/chromium", args: ["--no-sandbox"]});
   const page = await browser.newPage();
   await page.setViewport({width: 1280, height: 800});
   await page.goto("https://showcase.star-project.web.id/", {waitUntil: "networkidle2"});

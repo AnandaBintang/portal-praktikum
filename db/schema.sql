@@ -5,6 +5,10 @@ CREATE TABLE IF NOT EXISTS students (
   nim VARCHAR(32) PRIMARY KEY,
   name VARCHAR(255) NOT NULL,
   class VARCHAR(32) NOT NULL,
+  -- Hash scrypt PIN mahasiswa; NULL = belum dibuatkan PIN.
+  pin_hash VARCHAR(255) NULL,
+  email VARCHAR(255) NULL,
+  notify_enabled TINYINT(1) NOT NULL DEFAULT 1,
   INDEX idx_students_class (class)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -74,6 +78,13 @@ CREATE TABLE IF NOT EXISTS submissions (
   group_id VARCHAR(64) NULL,
   group_members JSON NULL,
   is_group_leader TINYINT(1) NOT NULL DEFAULT 0,
+  resubmit_unlocked_by VARCHAR(255) NULL,
+  resubmit_unlocked_at DATETIME NULL,
+  ai_status VARCHAR(16) NULL,
+  ai_error VARCHAR(500) NULL,
+  ai_attempts INT NOT NULL DEFAULT 0,
+  ai_next_at DATETIME(3) NULL,
+  INDEX idx_sub_ai_queue (ai_status, ai_next_at),
   INDEX idx_sub_asg (assignment_id),
   INDEX idx_sub_nim (student_nim),
   INDEX idx_sub_asg_nim (assignment_id, student_nim),
@@ -92,7 +103,22 @@ CREATE TABLE IF NOT EXISTS users (
   name VARCHAR(255) NOT NULL DEFAULT '',
   role VARCHAR(32) NOT NULL DEFAULT 'asprak',
   prodi JSON NULL,
-  assigned_classes JSON NULL
+  assigned_classes JSON NULL,
+  must_change_password TINYINT(1) NOT NULL DEFAULT 0,
+  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  email VARCHAR(255) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Sesi pengelola. id = SHA-256 (hex) dari token cookie; token asli tidak disimpan.
+CREATE TABLE IF NOT EXISTS sessions (
+  id CHAR(64) PRIMARY KEY,
+  user_id VARCHAR(64) NOT NULL,
+  created_at DATETIME NOT NULL,
+  expires_at DATETIME NOT NULL,
+  INDEX idx_sessions_user (user_id),
+  INDEX idx_sessions_expires (expires_at),
+  CONSTRAINT fk_sessions_user FOREIGN KEY (user_id)
+    REFERENCES users (id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS quiz_bonus (
@@ -172,6 +198,7 @@ CREATE TABLE IF NOT EXISTS onsite_attempts (
   validated_at DATETIME NULL,
   validated_by VARCHAR(255) NULL,
   integrity_events JSON NULL,
+  token_hash CHAR(64) NULL,
   UNIQUE KEY uq_onsite_attempt_student (assessment_id, student_nim),
   INDEX idx_onsite_attempt_assessment (assessment_id),
   CONSTRAINT fk_onsite_attempt_assessment FOREIGN KEY (assessment_id)
@@ -201,4 +228,63 @@ CREATE TABLE IF NOT EXISTS onsite_answers (
     REFERENCES onsite_attempts (id) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT fk_onsite_answer_question FOREIGN KEY (question_id)
     REFERENCES onsite_questions (id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Log audit perubahan nilai (hardening-audit#21). Tanpa FK: catatan bertahan walau data asalnya dihapus.
+CREATE TABLE IF NOT EXISTS grade_audit_log (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  created_at DATETIME(3) NOT NULL,
+  actor VARCHAR(64) NOT NULL,
+  actor_name VARCHAR(255) NOT NULL DEFAULT '',
+  action VARCHAR(32) NOT NULL,
+  target_type VARCHAR(16) NOT NULL,
+  target_id VARCHAR(64) NOT NULL,
+  student_nim VARCHAR(32) NOT NULL,
+  old_value JSON NULL,
+  new_value JSON NULL,
+  INDEX idx_audit_target (target_id),
+  INDEX idx_audit_nim (student_nim)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Prodi, kelas, dan semester aktif sebagai pengaturan (hardening-audit#22). Nilai awal = perilaku sebelumnya.
+CREATE TABLE IF NOT EXISTS app_settings (
+  id TINYINT UNSIGNED PRIMARY KEY,
+  data JSON NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO app_settings (id, data) VALUES (1, '{"semester":"Ganjil 2026/2027","prodi":{"informatika":{"name":"S1 Informatika","classes":["IF-50-REG-04"]},"bisnis-digital":{"name":"S1 Bisnis Digital","classes":["05-01","05-02","05-05"]}}}');
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  dedupe_key VARCHAR(191) NOT NULL UNIQUE,
+  created_at DATETIME(3) NOT NULL,
+  event VARCHAR(32) NOT NULL,
+  recipient VARCHAR(64) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  subject VARCHAR(255) NOT NULL,
+  body TEXT NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+  attempts INT NOT NULL DEFAULT 0,
+  next_at DATETIME(3) NULL,
+  sent_at DATETIME(3) NULL,
+  error VARCHAR(500) NULL,
+  INDEX idx_notif_queue (status, next_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Indikasi kemiripan antar laporan (hardening-audit#24). Sinyal pasif; tidak menyentuh nilai.
+CREATE TABLE IF NOT EXISTS report_fingerprints (
+  file_path VARCHAR(191) PRIMARY KEY,
+  assignment_id VARCHAR(64) NOT NULL,
+  hashes MEDIUMBLOB NOT NULL,
+  compared TINYINT(1) NOT NULL DEFAULT 0,
+  INDEX idx_fp_queue (compared, assignment_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS report_similarity (
+  assignment_id VARCHAR(64) NOT NULL,
+  file_a VARCHAR(191) NOT NULL,
+  file_b VARCHAR(191) NOT NULL,
+  score DECIMAL(4,3) NOT NULL,
+  PRIMARY KEY (file_a, file_b),
+  INDEX idx_sim_asg (assignment_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

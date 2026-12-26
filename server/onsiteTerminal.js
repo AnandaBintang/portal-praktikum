@@ -2,6 +2,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import * as store from "./onsiteStore.js";
 import { scheduleAttemptAutoGrade } from "./onsiteGrader.js";
 import { startInteractiveGoProgram } from "./onsiteRunner.js";
+import { verifyAttemptToken } from "./attemptTokens.js";
+import { attemptRunRate } from "./runnerLimits.js";
 import {
   attemptEndsAt,
   effectiveSubmittedAt,
@@ -12,6 +14,8 @@ import {
 } from "./onsiteLogic.js";
 
 const TERMINAL_PATH = "/api/onsite/terminal";
+// Satu pesan memuat kode (<= MAX_CODE_LENGTH karakter, hingga 4 byte tiap karakter) plus amplop JSON.
+const MAX_MESSAGE_BYTES = MAX_CODE_LENGTH * 4 + 4096;
 const activeSessions = new Map();
 
 function validationError(message) {
@@ -22,7 +26,11 @@ function validationError(message) {
 
 async function resolveRunStart(msg) {
   const attemptId = String(msg.attemptId || "").trim();
-  if (!attemptId) throw validationError("Percobaan tidak ditemukan.");
+  if (!(await verifyAttemptToken(attemptId, msg.attemptToken))) {
+    throw validationError("Sesi Percobaan tidak valid. Masuk ulang dengan Kode Asesmen, NIM, dan PIN.");
+  }
+  const wait = attemptRunRate.hit(attemptId);
+  if (wait > 0) throw validationError("Terlalu banyak permintaan jalankan kode. Tunggu sebentar.");
   const attempt = await store.getAttemptById(attemptId);
   if (!attempt) throw validationError("Percobaan tidak ditemukan.");
   const assessment = await store.getAssessmentById(attempt.assessmentId);
@@ -207,8 +215,28 @@ function handleConnection(ws) {
   });
 }
 
+/**
+ * Browser selalu mengirim Origin pada WebSocket dan skrip halaman lain tidak dapat memalsukannya.
+ * Diizinkan: origin yang sama dengan Host, atau yang terdaftar di PORTAL_ORIGIN / CORS_ORIGINS.
+ */
+export function isAllowedTerminalOrigin(req, env = process.env) {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  let host;
+  try {
+    host = new URL(origin).host;
+  } catch {
+    return false;
+  }
+  if (host === req.headers.host) return true;
+  const allowed = [env.PORTAL_ORIGIN, ...String(env.CORS_ORIGINS || "").split(",")]
+    .map((o) => String(o || "").trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  return allowed.includes(origin);
+}
+
 export function attachOnsiteTerminal(server) {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
   server.on("upgrade", (req, socket, head) => {
     let pathname = "";
     try {
@@ -218,6 +246,11 @@ export function attachOnsiteTerminal(server) {
       return;
     }
     if (pathname !== TERMINAL_PATH) {
+      socket.destroy();
+      return;
+    }
+    if (!isAllowedTerminalOrigin(req)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
       socket.destroy();
       return;
     }

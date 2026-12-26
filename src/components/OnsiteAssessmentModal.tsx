@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Modal } from "./Modal";
 import { FloppyDisk, Plus, Trash, X } from "@phosphor-icons/react";
 import {
   formatOnsiteDateTime,
@@ -11,7 +12,8 @@ import {
   type OnsiteQuestion,
 } from "../types/onsite";
 import { PRODI_CONFIGS, type ProdiType } from "../types/prodi";
-import { RichPromptEditor, sanitizeRichHtml } from "./OnsitePrompt";
+import { RichPromptEditor } from "./OnsitePrompt";
+import { sanitizeRichHtml } from "../utils/sanitizeHtml";
 
 interface OnsiteAssessmentModalProps {
   isOpen: boolean;
@@ -19,7 +21,6 @@ interface OnsiteAssessmentModalProps {
   assessment: OnsiteAssessment | null;
   currentProdi: ProdiType;
   availableClasses?: string[];
-  actor: string;
   onSaved: () => void;
 }
 
@@ -55,7 +56,6 @@ export function OnsiteAssessmentModal({
   assessment,
   currentProdi,
   availableClasses,
-  actor,
   onSaved,
 }: OnsiteAssessmentModalProps) {
   const classesList = useMemo(() => {
@@ -169,8 +169,7 @@ export function OnsiteAssessmentModal({
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            actor,
-            title: title.trim(),
+                      title: title.trim(),
             instructions,
             ...(canEditDeadline
               ? { deadlineAt: new Date(deadlineInput).toISOString() }
@@ -224,8 +223,7 @@ export function OnsiteAssessmentModal({
     setErrorMsg("");
     try {
       const payload = {
-        actor,
-        title: title.trim(),
+              title: title.trim(),
         instructions,
         prodi: currentProdi,
         targetClasses,
@@ -267,7 +265,7 @@ export function OnsiteAssessmentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs">
+    <Modal onClose={onClose} label="Asesmen onsite" className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs">
       <div className="w-full max-w-4xl max-h-[92vh] bg-white border border-slate-200 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         <div className="px-5 sm:px-7 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
           <div>
@@ -285,7 +283,7 @@ export function OnsiteAssessmentModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
             aria-label="Tutup"
           >
             <X size={20} />
@@ -632,6 +630,6 @@ export function OnsiteAssessmentModal({
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }

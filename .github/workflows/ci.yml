@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Runner CI tidak punya sandbox bwrap; kode yang dijalankan hanya kode uji repo ini.
+      ONSITE_RUNNER_MODE: local
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          # Database sekali pakai milik job ini.
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Artefak build bebas dari spesifikasi dan tiket
+        run: |
+          test -z "$(find dist -path '*scratch*' -o -name '*.md')"
+          ! grep -rqE "ready-for-agent|hardening-audit" dist

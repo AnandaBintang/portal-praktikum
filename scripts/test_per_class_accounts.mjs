@@ -2,7 +2,7 @@ import puppeteer from "puppeteer-core";
 
 async function run() {
   const browser = await puppeteer.launch({
-    executablePath: "/snap/bin/chromium",
+    executablePath: process.env.CHROME_PATH || "/snap/bin/chromium",
     args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
     defaultViewport: { width: 1280, height: 950 },
   });
@@ -39,17 +39,17 @@ async function run() {
 
   try {
     // 1. Test asprak.bd05 (Only class 05-05)
-    await loginAs("asprak.bd05", "***REMOVED***");
+    await loginAs("asprak.bd05", process.env.UI_PASSWORD);
     await page.screenshot({ path: "screenshots/rbac_asprak_bd05_isolated.png" });
     console.log("Captured rbac_asprak_bd05_isolated.png");
 
     // 2. Test dosen.bd01 (Only class 05-01)
-    await loginAs("dosen.bd01", "***REMOVED***");
+    await loginAs("dosen.bd01", process.env.UI_PASSWORD);
     await page.screenshot({ path: "screenshots/rbac_dosen_bd01_isolated.png" });
     console.log("Captured rbac_dosen_bd01_isolated.png");
 
     // 3. Test admin (Can access all classes)
-    await loginAs("admin", "***REMOVED***");
+    await loginAs("admin", process.env.UI_PASSWORD);
     await page.screenshot({ path: "screenshots/rbac_admin_all_classes.png" });
     console.log("Captured rbac_admin_all_classes.png");
   } finally {

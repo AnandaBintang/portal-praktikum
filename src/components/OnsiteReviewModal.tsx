@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Modal } from "./Modal";
 import {
   CaretDown,
   CaretRight,
@@ -42,7 +43,6 @@ interface OnsiteReviewModalProps {
   isOpen: boolean;
   onClose: () => void;
   assessmentId: string;
-  actor: string;
   attemptSummary: OnsiteAttempt | null;
   onSaved: () => void;
 }
@@ -51,7 +51,6 @@ export function OnsiteReviewModal({
   isOpen,
   onClose,
   assessmentId,
-  actor,
   attemptSummary,
   onSaved,
 }: OnsiteReviewModalProps) {
@@ -75,9 +74,7 @@ export function OnsiteReviewModal({
     setDetail(null);
     setEventsOpen(true);
     setSelectedEventIndex(null);
-    fetch(
-      `/api/onsite/${assessmentId}/attempts/${attemptId}?actor=${encodeURIComponent(actor)}`
-    )
+    fetch(`/api/onsite/${assessmentId}/attempts/${attemptId}`)
       .then(async (res) => {
         const payload = await res.json();
         if (!res.ok || !payload.success) {
@@ -112,7 +109,7 @@ export function OnsiteReviewModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, assessmentId, attemptId, actor]);
+  }, [isOpen, assessmentId, attemptId]);
 
   const finalPreview = useMemo(() => {
     if (!detail) return null;
@@ -182,7 +179,7 @@ export function OnsiteReviewModal({
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ actor, validate, answers: answersPayload }),
+          body: JSON.stringify({ validate, answers: answersPayload }),
         }
       );
       const payload = await res.json();
@@ -228,7 +225,7 @@ export function OnsiteReviewModal({
     : "Tidak tercatat";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs">
+    <Modal onClose={onClose} label="Review percobaan" className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs">
       <div className="w-full max-w-5xl max-h-[92vh] bg-white border border-slate-200 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
         <div className="px-5 sm:px-7 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -245,7 +242,7 @@ export function OnsiteReviewModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
             aria-label="Tutup"
           >
             <X size={20} />
@@ -737,6 +734,6 @@ export function OnsiteReviewModal({
           )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
