@@ -15,3 +15,4 @@ data/students.json
 data/submissions.json
 data/quiz-bonus.json
 scripts/import_students.py
+.wrangler/
