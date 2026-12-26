@@ -1,9 +1,4 @@
 /** Klien Telegram Bot API (webhook, tanpa polling). */
-import { createHash } from "node:crypto";
-
-/** Token deep link hanya disimpan sebagai hash. */
-export const hashLinkToken = (token) => createHash("sha256").update(token).digest("hex");
-
 export const telegramConfigured = () =>
   Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_BOT_USERNAME && process.env.TELEGRAM_WEBHOOK_SECRET);
 

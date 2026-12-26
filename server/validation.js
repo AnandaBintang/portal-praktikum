@@ -1,5 +1,5 @@
 /**
- * Validasi Laporan: satu-satunya jalur penilaian oleh pengelola, sehingga aturan wewenang,
+ * Validasi Laporan: satu-satunya jalur pengesahan nilai oleh pengelola, sehingga aturan wewenang,
  * kelompok, bonus quiz, dan audit sama dari kanal mana pun.
  */
 import { isClassAuthorized } from "./authLogic.js";
@@ -7,7 +7,7 @@ import { findQuizReward, withQuizBonusApplied } from "./gradingLogic.js";
 import { loadQuizBonus, loadSubmissionsWhere } from "./mysqlRead.js";
 import * as repo from "./repo.js";
 import { withSubmissionLock } from "./submissionLock.js";
-import { closeTelegramRequests, draftVersion } from "./validationRequests.js";
+import { draftVersion } from "./validationRequests.js";
 
 const rejected = (status, message) => ({ ok: false, status, message });
 
@@ -18,12 +18,7 @@ const rejected = (status, message) => ({ ok: false, status, message });
  * Draf Nilai dipakai apa adanya.
  * Mengembalikan { ok: true, submission, groupPropagated } atau { ok: false, status, message }.
  */
-export async function validateSubmission(input) {
-  const { submissionIds, ...result } = await withSubmissionLock(() => apply(input));
-  // Tidak ditunggu: tombol basi hanya kosmetik, kanal lain tetap menolak lewat pemeriksaan di atas.
-  if (result.ok) void closeTelegramRequests(submissionIds);
-  return result;
-}
+export const validateSubmission = (input) => withSubmissionLock(() => apply(input));
 
 async function apply({ submissionId, user, channel, version, score, feedback, rubricScores, isAiIndicated, aiIndicatedReason }) {
   const found = await loadSubmissionsWhere({ id: submissionId });
@@ -69,10 +64,12 @@ async function apply({ submissionId, user, channel, version, score, feedback, ru
     status: "VALIDATED",
   };
 
-  // Laporan yang sudah berbonus menampilkan nilai akhir (termasuk bonus), jadi isian pengajar adalah nilai akhir
-  // dan nilai dasarnya dihitung mundur. Laporan tanpa bonus: isian adalah nilai dasar, bonus ditambahkan di atasnya.
+  // Di web, Laporan yang sudah berbonus menampilkan nilai akhir (termasuk bonus), jadi isian pengajar adalah
+  // nilai akhir dan nilai dasarnya dihitung mundur. Selain itu isian adalah nilai dasar dan bonus ditambahkan
+  // di atasnya; kanal luar selalu nilai dasar (sisa bonus dari pengumpulan sebelumnya tidak dihitung).
   const target = submissions[index];
-  const baseScore = Number(target.quizRank) > 0 ? Math.max(0, scoreNum - Number(target.quizBonus || 0)) : scoreNum;
+  const scoreIncludesBonus = channel === "web" && Number(target.quizRank) > 0;
+  const baseScore = scoreIncludesBonus ? Math.max(0, scoreNum - Number(target.quizBonus || 0)) : scoreNum;
   const quizRecords = await loadQuizBonus({ assignmentId: target.assignmentId });
   const reward = findQuizReward(quizRecords, target.assignmentId, target.studentClass, target.studentNim);
   if (reward) {
@@ -122,5 +119,5 @@ async function apply({ submissionId, user, channel, version, score, feedback, ru
 
   const action = prior.isValidated ? "regrade" : "validate";
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: user, action, channel });
-  return { ok: true, submission: submissions[index], groupPropagated, submissionIds: submissions.map((s) => s.id) };
+  return { ok: true, submission: submissions[index], groupPropagated };
 }

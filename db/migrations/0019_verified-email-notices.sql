@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS validation_requests (
   CONSTRAINT fk_request_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Antrean lama ditujukan ke webhook yang sudah tidak ada; jangan sampai terkirim lewat Brevo.
+UPDATE notifications SET status = 'SKIPPED' WHERE status = 'PENDING';
+
 ALTER TABLE notifications CHANGE COLUMN email address VARCHAR(255) NOT NULL;
 
 ALTER TABLE notifications

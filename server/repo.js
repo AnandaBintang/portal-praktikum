@@ -6,6 +6,7 @@
  */
 import { auditSubmissions, SYSTEM } from "./gradeAudit.js";
 import { notifyGraded } from "./notifications.js";
+import { closeTelegramRequests } from "./validationRequests.js";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { getPool } from "./db.js";
@@ -33,6 +34,16 @@ async function inTransaction(work) {
   } finally {
     conn.release();
   }
+}
+
+/**
+ * Setelah perubahan tersimpan. Tombol Telegram ditutup untuk Laporan yang baru tervalidasi lewat jalur apa pun
+ * (kanal mana pun atau bonus quiz); tidak ditunggu karena kanal tetap menolak Validasi kedua.
+ */
+async function afterGradesSaved(before, after) {
+  const wasValidated = new Set(before.filter((s) => s.isValidated).map((s) => s.id));
+  void closeTelegramRequests(after.filter((s) => s.isValidated && !wasValidated.has(s.id)).map((s) => s.id));
+  await notifyGraded(before, after);
 }
 
 const isDuplicate = (err) => err?.code === "ER_DUP_ENTRY";
@@ -159,7 +170,7 @@ export async function saveSubmissionChanges(before, after, audit = SYSTEM) {
     for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
     await auditSubmissions(conn, audit, before, after);
   });
-  await notifyGraded(before, after);
+  await afterGradesSaved(before, after);
 }
 
 /** Catatan bonus dan penyesuaian submission kelasnya: semua atau tidak sama sekali. */
@@ -174,7 +185,7 @@ export async function saveQuizBonusWithSubmissions(record, before, after, audit 
     for (const id of removed) await conn.execute("DELETE FROM submissions WHERE id = ?", [id]);
     await auditSubmissions(conn, audit, before, after);
   });
-  await notifyGraded(before, after);
+  await afterGradesSaved(before, after);
 }
 
 /** Berapa submission yang masih menunjuk berkas ini (berkas kelompok dipakai bersama). */

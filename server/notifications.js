@@ -10,7 +10,15 @@ import { loadAssignments } from "./mysqlRead.js";
 import { ensureSettings, prodiForClass } from "./settings.js";
 import { telegramConfigured } from "./telegram.js";
 import { listChannelStaff } from "./userStore.js";
-import { createRequest, draftChannels, draftMessage, replyableEmail, sendTelegramDraft } from "./validationRequests.js";
+import {
+  createRequest,
+  draftChannels,
+  draftMessage,
+  emailAvailable,
+  replyableEmail,
+  sendTelegramDraft,
+  telegramAvailable,
+} from "./validationRequests.js";
 
 const MAX_ATTEMPTS = 3;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -74,7 +82,7 @@ async function safely(enabled, task) {
  * `submissions` = satu Laporan beserta anggota kelompoknya; hanya satu pesan per pengelola.
  */
 export const notifyDraft = (submissions) =>
-  safely(true, async () => {
+  safely(emailAvailable() || telegramAvailable(), async () => {
     const open = submissions.filter((s) => !s.isValidated && s.aiStatus !== "QUEUED" && s.aiStatus !== "GRADING");
     const target = open.find((s) => s.isGroupLeader) ?? open[0];
     if (!target) return;

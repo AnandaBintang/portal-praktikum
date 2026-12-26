@@ -5,8 +5,7 @@ import { getPool } from "./db.js";
 import { asyncHandler as wrap } from "./http.js";
 import { sendEmail } from "./mailer.js";
 import { parseEmail } from "./notifications.js";
-import { requireManager } from "./sessions.js";
-import { hashLinkToken } from "./telegram.js";
+import { hashToken, requireManager } from "./sessions.js";
 import { emailAvailable, telegramAvailable } from "./validationRequests.js";
 
 const CODE_MINUTES = 15;
@@ -71,7 +70,7 @@ router.post(
     await getPool().execute(
       `REPLACE INTO channel_links (user_id, kind, secret_hash, created_at, expires_at)
        VALUES (?, 'telegram', ?, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE))`,
-      [req.user.id, hashLinkToken(token), CODE_MINUTES]
+      [req.user.id, hashToken(token), CODE_MINUTES]
     );
     res.json({ success: true, data: { url: `https://t.me/${process.env.TELEGRAM_BOT_USERNAME}?start=${token}` } });
   })

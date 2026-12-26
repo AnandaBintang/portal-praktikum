@@ -4,7 +4,8 @@ import { getPool } from "./db.js";
 import { asyncHandler as wrap } from "./http.js";
 import { answerRequest, parseReply, REPLY_HELP } from "./replyCommands.js";
 import { sameSecret } from "./security.js";
-import { callTelegram, hashLinkToken, telegramConfigured } from "./telegram.js";
+import { hashToken } from "./sessions.js";
+import { callTelegram, telegramConfigured } from "./telegram.js";
 import { findTelegramRequest, loadRequest } from "./validationRequests.js";
 
 // Galat kirim balasan tidak boleh membuat Telegram mengulang update yang sudah diproses.
@@ -14,7 +15,7 @@ const say = (chatId, text, extra) => tell("sendMessage", { chat_id: chatId, text
 async function link(chatId, token) {
   const pool = getPool();
   const [[current]] = await pool.query("SELECT 1 AS linked FROM users WHERE telegram_chat_id = ?", [chatId]);
-  const hash = token ? hashLinkToken(token) : "";
+  const hash = token ? hashToken(token) : "";
   const [[pending]] = await pool.query(
     "SELECT user_id FROM channel_links WHERE kind = 'telegram' AND secret_hash = ? AND expires_at > UTC_TIMESTAMP()",
     [hash]

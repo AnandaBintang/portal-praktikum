@@ -77,10 +77,15 @@ const excerpt = (text, max) => (text.length > max ? `${text.slice(0, max)}...` :
 
 async function composeDraft({ request, submission: s }) {
   const [[assignment]] = await getPool().query("SELECT title FROM assignments WHERE id = ?", [s.assignmentId]);
+  // Pengumpulan ulang terakhir atas nilai yang sudah divalidasi; yang sesudahnya (belum dinilai) dilewati.
   const [[resubmit]] = s.isResubmission
-    ? await getPool().query("SELECT old_value FROM grade_audit_log WHERE target_id = ? AND action = 'resubmit' ORDER BY id DESC LIMIT 1", [s.id])
+    ? await getPool().query(
+        `SELECT JSON_EXTRACT(old_value, '$.finalScore') AS score FROM grade_audit_log
+         WHERE target_id = ? AND action = 'resubmit' AND JSON_UNQUOTE(JSON_EXTRACT(old_value, '$.isValidated')) = 'true'
+         ORDER BY id DESC LIMIT 1`,
+        [s.id]
+      )
     : [[]];
-  const prior = typeof resubmit?.old_value === "string" ? JSON.parse(resubmit.old_value) : resubmit?.old_value;
   const title = assignment?.title ?? s.assignmentId;
   const lines = [
     `Draf Nilai menunggu Validasi${s.isResubmission ? " (Pengumpulan ulang)" : ""}`,
@@ -90,7 +95,7 @@ async function composeDraft({ request, submission: s }) {
     s.groupMembers && `Kelompok   : ${s.groupMembers.map((m) => `${m.name} (${m.nim})`).join(", ")}`,
     s.isLate && `Terlambat  : ${s.daysLate} hari (potongan ${s.penaltyPoints} poin, sudah masuk Draf Nilai)`,
     `Draf Nilai : ${s.draftScore ?? `belum ada (${s.aiError || "gagal dinilai otomatis"})`}`,
-    prior?.isValidated && prior.finalScore !== null && `Nilai sebelumnya: ${prior.finalScore}`,
+    resubmit && `Nilai sebelumnya: ${Number(resubmit.score)}`,
     s.isAiIndicated && `Indikasi AI: ${s.aiIndicatedReason || "perlu ditinjau"}`,
     "",
     s.draftScore !== null && s.feedback && `Feedback:\n${excerpt(s.feedback, 1500)}\n`,
@@ -124,7 +129,7 @@ export function replyableEmail({ subject, text, requestId, canApprove }) {
 
 export async function sendTelegramDraft(chatId, { text, requestId, canApprove }) {
   const buttons = [
-    canApprove && { text: "Setujui Draft Nilai", callback_data: `ok:${requestId}` },
+    canApprove && { text: "Setujui Draf Nilai", callback_data: `ok:${requestId}` },
     { text: "Ubah Nilai", callback_data: `edit:${requestId}` },
   ].filter(Boolean);
   const sent = await callTelegram("sendMessage", {
@@ -149,7 +154,7 @@ export async function findTelegramRequest(chatId, messageId) {
 
 /** Hapus tombol pada semua pesan Telegram untuk Laporan yang sudah divalidasi. Galat hanya dicatat. */
 export async function closeTelegramRequests(submissionIds) {
-  if (!telegramConfigured()) return;
+  if (!submissionIds.length || !telegramConfigured()) return;
   try {
     const [rows] = await getPool().query(
       "SELECT telegram_chat_id, telegram_message_id FROM validation_requests WHERE submission_id IN (?) AND telegram_message_id IS NOT NULL",

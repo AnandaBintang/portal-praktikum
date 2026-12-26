@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import multer from "multer";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import os from "node:os";
-import { calculateLatePenalty, clearLatePenalty, findQuizReward, withQuizBonusApplied, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
+import { calculateLatePenalty, clearLatePenalty, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { warnIfPdfExtractionUnavailable } from "./server/pdfExtractor.js";
 import { generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import { enqueueGrading, startGradingWorker } from "./server/aiGrading.js";
@@ -1127,7 +1127,9 @@ app.post("/api/submissions/:id/on-time", requireManager, exclusive(async (req, r
   };
 
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action: "on_time" });
-  await notifyDraft([submissions[index]]); // potongan hilang, Draf Nilai berubah
+  // Potongan hilang, Draf Nilai berubah. Seluruh kelompok diteruskan agar tetap satu pesan per Laporan.
+  const { groupId, assignmentId } = submissions[index];
+  await notifyDraft(groupId ? await loadSubmissionsWhere({ assignmentId, groupId }) : [submissions[index]]);
   res.json({ success: true, data: presentSubmission(submissions[index]) });
 }));
 

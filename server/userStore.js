@@ -78,7 +78,6 @@ const account = (row) => ({ ...userFromRow(row), email: row.email ?? "", active:
 const CHANNEL_STAFF = "SELECT * FROM users WHERE is_active = 1 AND must_change_password = 0";
 const channelStaff = (row) => ({
   ...userFromRow(row),
-  email: row.email ?? "",
   verifiedEmail: row.verified_email,
   notifyEmail: Boolean(row.notify_email),
   telegramChatId: row.telegram_chat_id,

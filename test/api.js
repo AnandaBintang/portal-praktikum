@@ -3128,6 +3128,13 @@ test("Draf Nilai dikirim ke pengelola berwenang yang terverifikasi; tautan lapor
     assert.equal((await open(second)).status, 200);
     assert.equal((await sendReport(server, "revisi lagi")).status, 200);
     assert.equal((await open(second)).status, 404, "berkas diganti");
+    await gradedSub(["DONE"]);
+    await sql("UPDATE assignments SET deadline='2000-01-01 00:00:00' WHERE id='asg-if'");
+    mail.sent.length = 0;
+    assert.equal((await sendReport(server, "revisi terlambat")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    assert.match(mail.sent.at(-1).text, /Nilai sebelumnya\s*: 90/, "bertahan walau dikumpulkan ulang berkali-kali");
     assert.ok(!mail.sent.some((m) => m.to === "mhs@kampus.test"), "email mahasiswa mati tanpa NOTIFY_STUDENTS");
   } finally {
     await server.stop();
@@ -3161,6 +3168,12 @@ test("Draf Nilai: gagal dinilai tetap diberitahukan, kelompok satu pesan, bonus 
     assert.equal(mail.sent.length, 1, "satu pesan untuk satu kelompok");
     assert.match(mail.sent[0].text, /Draf Nilai\s*: belum ada/);
     assert.match(mail.sent[0].text, /Anggota Dua/);
+    const asprak = await loginReady(server, "asprak.if");
+    const [member] = await sql("SELECT id FROM submissions WHERE student_nim='9900000011'");
+    await sql("UPDATE submissions SET is_late=1, days_late=1, penalty_points=5 WHERE id=?", [member.id]);
+    assert.equal((await asprak.request("POST", `/api/submissions/${member.id}/on-time`, {})).status, 200);
+    await settle();
+    assert.equal(mail.sent.length, 1, "perubahan anggota tidak membuat pesan kelompok kedua");
 
     ai.mode = "ok";
     mail.status = 500;
@@ -3309,7 +3322,7 @@ test("telegram: tombol setujui lewat core yang sama; pengirim salah dan format s
     assert.match(mine.text, /Draf Nilai\s*: 88/);
     assert.equal(mine.link_preview_options.is_disabled, true);
     const buttons = mine.reply_markup.inline_keyboard.flat();
-    assert.deepEqual(buttons.map((b) => b.text), ["Setujui Draft Nilai", "Ubah Nilai"]);
+    assert.deepEqual(buttons.map((b) => b.text), ["Setujui Draf Nilai", "Ubah Nilai"]);
     const approve = buttons[0].callback_data;
 
     await user.press(333, approve, mine.sentId);
@@ -3380,6 +3393,8 @@ test("telegram: ubah nilai lewat reply pada kelompok berdraf gagal dan berbonus;
     await user.press(111, buttons[0].callback_data, message.sentId);
     const prompt = bot.messages(111).at(-1);
     assert.equal(prompt.reply_markup.force_reply, true);
+    // Sisa bonus dari pengumpulan sebelumnya tidak boleh membuat NILAI dibaca sebagai nilai akhir.
+    await sql("UPDATE submissions SET quiz_rank=1, quiz_bonus=5 WHERE student_nim='9900000001'");
     await user.say(111, "nilai: 70\nRapikan flowchart.\nLengkapi analisis.", prompt.sentId);
     assert.deepEqual(
       (await rows()).map((r) => [r.is_validated, Number(r.final_score), r.feedback]),
@@ -3482,6 +3497,35 @@ test("balasan email lewat Worker dan webhook memvalidasi sekali; pengirim atau s
     await ai.close();
     await bot.close();
     await mail.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: tombol dihapus saat Laporan divalidasi di luar jalur penilaian, mis. bonus quiz", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await clearChannels();
+  await linkTelegram("asprak.if", 111);
+  const server = await startServer({ ...ai.env, ...bot.env });
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    const [message] = bot.messages(111);
+    const admin = await loginReady(server, "admin");
+    const res = await admin.request("POST", "/api/quiz-bonus", quiz("asg-if", "IF-50-REG-04", "9900000001"));
+    assert.equal(res.status, 200, res.text);
+    await settle();
+    assert.deepEqual(
+      bot.calls.filter((c) => c.method === "editMessageReplyMarkup").map((c) => c.message_id),
+      [message.sentId]
+    );
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
     await clearChannels();
   }
 });
