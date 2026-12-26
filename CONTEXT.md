@@ -4,6 +4,10 @@ Portal praktikum untuk tugas pekanan dan asesmen onsite mahasiswa, dengan pengel
 
 ## Language
 
+**Modul**:
+Sebutan untuk satu tugas pekanan dalam rekap nilai, dinomori menurut week-nya. Satu week dengan lebih dari satu tugas menghasilkan beberapa Modul bernomor sama, masing-masing dengan nilainya sendiri.
+_Avoid_: Week sebagai judul kolom nilai, Asesmen Onsite
+
 **Asesmen Onsite**:
 Satu asesmen praktik dengan paket soal, target kelas, kode akses, dan Mode Asesmen Onsite atau Take-home. Satu asesmen tetap satu paket; kelas atau waktu berbeda memakai asesmen terpisah.
 _Avoid_: Sesi, kuis, quiz, ujian online

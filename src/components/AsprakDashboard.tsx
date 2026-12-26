@@ -273,15 +273,43 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
   const submissionRate = totalStudents > 0 ? Math.round((totalSubmitted / totalStudents) * 100) : 0;
 
   // fetch (bukan <a download>) agar sesi yang berakhir tampil sebagai layar login, bukan berkas JSON galat.
-  const downloadRekapCsv = async (report: "csv" | "onsite-csv") => {
-    const res = await fetch(`/api/rekap/${report}?prodi=${currentProdi}&class=${selectedClass}`);
-    if (!res.ok) return;
+  const saveResponse = async (res: Response) => {
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
     a.download = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] ?? "rekap-nilai.csv";
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const downloadRekapCsv = async (report: "csv" | "onsite-csv") => {
+    const res = await fetch(`/api/rekap/${report}?prodi=${currentProdi}&class=${selectedClass}`);
+    if (res.ok) await saveResponse(res);
+  };
+
+  // Nilai per Modul: peringatkan dulu bila ada laporan yang belum divalidasi.
+  const exportModul = async (format: "pdf" | "xlsx" | "csv") => {
+    const base = `/api/rekap/modul?class=${encodeURIComponent(selectedClass)}&format=`;
+    const failed = "Gagal mengekspor nilai; berkas tidak terunduh.";
+    try {
+      const check = await fetch(`${base}json`);
+      const body = await check.json();
+      if (!check.ok || !body.success) return notify(body.message || failed);
+      const unvalidated: { modul: string; count: number }[] = body.data.unvalidated;
+      if (unvalidated.length > 0) {
+        const ok = await confirmDialog({
+          title: "Ada nilai yang belum divalidasi",
+          message: `${unvalidated.map((u) => `${u.modul}: ${u.count} belum divalidasi`).join("\n")}\n\nNilai draf ikut diekspor tanpa penanda; sel kosong bila belum ada nilai.`,
+          confirmLabel: "Tetap export",
+        });
+        if (!ok) return;
+      }
+      const res = await fetch(base + format);
+      if (!res.ok) return notify(failed);
+      await saveResponse(res);
+    } catch {
+      notify(failed);
+    }
   };
 
   return (
@@ -349,6 +377,28 @@ export const AsprakDashboard: React.FC<AsprakDashboardProps> = ({
               <span>{label}</span>
             </button>
           ))}
+
+          <details className="relative">
+            <summary className="list-none px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition-all flex items-center gap-1.5 cursor-pointer">
+              <DownloadSimple size={16} weight="bold" />
+              <span>Export</span>
+            </summary>
+            <div className="absolute right-0 z-20 mt-1 w-32 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+              {(["pdf", "xlsx", "csv"] as const).map((format) => (
+                <button
+                  key={format}
+                  type="button"
+                  onClick={(e) => {
+                    e.currentTarget.closest("details")?.removeAttribute("open");
+                    void exportModul(format);
+                  }}
+                  className="block w-full rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  {format.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </details>
         </div>
       </div>
 

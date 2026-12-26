@@ -35,4 +35,6 @@ BASE_URL=http://127.0.0.1:5230 CHROME_PATH=/path/ke/chrome \
 A11Y_USER=... A11Y_PASSWORD=... node scripts/test_a11y.mjs
 ```
 
-`scripts/test_a11y.mjs` memeriksa aksesibilitas dan layout sempit halaman utama. Skrip `scripts/*.mjs` lainnya adalah tangkapan layar lama: kredensial lewat `UI_PASSWORD`, browser lewat `CHROME_PATH`, alamat tetap `127.0.0.1:5230`, dan selector-nya belum tentu cocok dengan UI sekarang.
+`scripts/test_a11y.mjs` memeriksa aksesibilitas dan layout sempit halaman utama. `scripts/test_modul_export.mjs` menguji tombol Export dan dialog peringatannya terhadap server yang berjalan: `BASE_URL=... CHROME_PATH=... UI_USER=... UI_PASSWORD=... node scripts/test_modul_export.mjs`.
+
+Skrip `scripts/*.mjs` lainnya adalah tangkapan layar lama: kredensial lewat `UI_PASSWORD`, browser lewat `CHROME_PATH`, alamat tetap `127.0.0.1:5230`, dan selector-nya belum tentu cocok dengan UI sekarang.

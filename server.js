@@ -41,6 +41,7 @@ import { lockLegacyPasswords } from "./server/userStore.js";
 import { loadAssignments, loadQuizBonus, loadStudents, loadSubmissions, loadSubmissionsWhere } from "./server/mysqlRead.js";
 import { buildStudentCheck, prodiForClass } from "./server/studentCheck.js";
 import { csvCell, plainCell } from "./server/csv.js";
+import { buildModulTable, toCsv, toXlsx, writePdf } from "./server/modulExport.js";
 import { isStudentEligible } from "./server/onsiteLogic.js";
 import { extOf, hasExpectedSignature, MIME_BY_EXT, QUESTION_EXTS, randomUploadName, storedFileName, SUBMISSION_EXTS } from "./server/uploads.js";
 import * as onsiteStore from "./server/onsiteStore.js";
@@ -1289,6 +1290,38 @@ app.get("/api/rekap/onsite-csv", requireManager, async (req, res) => {
     }
   }
   sendCsv(res, `Rekap_Onsite_Alpro1_${today()}.csv`, lines);
+});
+
+// Nilai per Modul satu kelas. format=json hanya melaporkan jumlah yang belum divalidasi (untuk peringatan UI).
+const COURSE_NAMES = { informatika: "Algoritma Pemrograman 1", "bisnis-digital": "Basis Data" };
+const EXPORT_FORMATS = new Set(["json", "csv", "xlsx", "pdf"]);
+
+app.get("/api/rekap/modul", requireManager, async (req, res) => {
+  const { class: studentClass, format } = req.query;
+  const prodi = typeof studentClass === "string" ? prodiForClass(studentClass) : null;
+  if (!prodi || !EXPORT_FORMATS.has(format)) {
+    return res.status(400).json({ success: false, message: "Pilih satu kelas dan format export (csv, xlsx, atau pdf)." });
+  }
+  if (!isClassAuthorized(req.user, studentClass)) return forbidScope(res, "mengunduh nilai kelas ini");
+
+  const table = buildModulTable({
+    studentClass,
+    prodi,
+    students: await loadStudents(),
+    assignments: await loadAssignments(),
+    submissions: await loadSubmissions(),
+  });
+  if (format === "json") return res.json({ success: true, data: { unvalidated: table.unvalidated } });
+
+  const now = new Date();
+  const filename = `Nilai_Modul_${studentClass}_${now.toLocaleDateString("sv-SE", { timeZone: "Asia/Jakarta" })}.${format}`;
+  if (format === "csv") return sendCsv(res, filename, [toCsv(table)]);
+  res.attachment(filename);
+  if (format === "xlsx") return res.send(Buffer.from(await toXlsx(table)));
+  writePdf(res, table, {
+    title: `Nilai Praktikum ${COURSE_NAMES[prodi]}`,
+    subtitle: `Kelas ${studentClass} | Tanggal cetak ${now.toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "long" })}`,
+  });
 });
 
 // Unknown /api routes harus JSON, bukan fallback index.html.
