@@ -1257,7 +1257,29 @@ test("reset PIN per mahasiswa: PIN lama tidak berlaku, hanya kelas berwenang", a
   }
 });
 
-test("lookup identitas: PIN benar mengembalikan data sendiri; salah, tak dikenal, dan belum ber-PIN tak dibedakan", async () => {
+test("mahasiswa tanpa PIN cukup NIM untuk lookup, kumpul, cek, dan join; ganti PIN dan kontak tetap ditolak", async () => {
+  await seedLiveOnsite();
+  await sql("UPDATE students SET pin_hash = NULL");
+  await sql("DELETE FROM submissions");
+  const server = await startServer(testDbEnv);
+  try {
+    const c = client(server);
+    const lookup = await c.request("POST", "/api/student/lookup", { nim: "9900000001", pin: "" });
+    assert.equal(lookup.status, 200, lookup.text);
+    assert.equal((await c.request("POST", "/api/student/lookup", { nim: "9900000099" })).status, 401, "NIM tak dikenal tetap ditolak");
+    assert.equal((await submitReport(server, { nim: "9900000001" })).status, 200);
+    assert.equal((await c.request("POST", "/api/check", { nim: "9900000001" })).status, 200);
+    assert.equal((await c.request("POST", "/api/onsite/join", { code: "AAAAAA", nim: "9900000001" })).status, 200);
+
+    assert.equal((await c.request("POST", "/api/student/change-pin", { nim: "9900000001", newPin: "654321" })).status, 401);
+    assert.equal((await c.request("POST", "/api/student/contact", { nim: "9900000001", email: "a@b.co" })).status, 401);
+    assert.equal((await sql("SELECT nim FROM students WHERE pin_hash IS NOT NULL")).length, 0);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("lookup identitas: PIN benar mengembalikan data sendiri; salah dan tak dikenal tak dibedakan", async () => {
   await seedClasses();
   await givePin("9900000001", "123456");
   await sql("UPDATE submissions SET file_name='lama.zip', submitted_at='2026-12-01 03:00:00' WHERE id='sub-if'");
@@ -1276,7 +1298,6 @@ test("lookup identitas: PIN benar mengembalikan data sendiri; salah, tak dikenal
       { nim: "9900000001", pin: "654321" }, // PIN salah
       { nim: "9900000001" }, // tanpa PIN
       { nim: "9900000099", pin: "123456" }, // NIM tak dikenal
-      { nim: "9900000002", pin: "123456" }, // NIM ada tetapi belum punya PIN
     ];
     const results = [];
     for (const body of attempts) results.push(await student(server).post("/api/student/lookup", body));
@@ -1297,6 +1318,7 @@ test("submit laporan: tanpa PIN atau PIN salah ditolak tanpa berkas dan tanpa da
   await seedClasses();
   await sql("DELETE FROM submissions");
   await givePin("9900000001", "123456");
+  await givePin("9900000002", "222222");
   const server = await startServer(testDbEnv);
   try {
     const before = countSubmissionFiles();
@@ -1330,7 +1352,7 @@ test("cek nilai: POST dengan NIM dan PIN benar saja; GET lama dan PIN salah tida
     assert.ok(!legacy.text.includes("RAHASIA-CATATAN") && !legacy.text.includes("95"), "GET lama tidak boleh menampilkan nilai");
     assert.notEqual(legacy.status, 200);
 
-    for (const body of [{ nim: "9900000001" }, { nim: "9900000001", pin: "000000" }, { nim: "9900000002", pin: "123456" }]) {
+    for (const body of [{ nim: "9900000001" }, { nim: "9900000001", pin: "000000" }, { nim: "9900000099", pin: "123456" }]) {
       const res = await c.request("POST", "/api/check", body);
       assert.equal(res.status, 401, JSON.stringify(body));
       assert.ok(!res.text.includes("RAHASIA-CATATAN"));

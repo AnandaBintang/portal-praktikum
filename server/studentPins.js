@@ -75,12 +75,13 @@ export async function findStudent(nim) {
 }
 
 /**
- * Membuktikan identitas dengan NIM + PIN. Mengembalikan { nim, name, class } bila benar;
- * bila tidak, langsung menjawab 401/429 dan mengembalikan null. Pesan sama untuk NIM tak
- * dikenal, belum ber-PIN, dan PIN salah. Percobaan dicatat sebelum verifikasi (tebakan paralel
- * tidak lolos) dan dihapus bila berhasil.
+ * Membuktikan identitas. Mahasiswa ber-PIN wajib NIM + PIN; yang belum punya PIN cukup NIM,
+ * kecuali `requirePin` (mengubah data akun, agar orang lain tidak bisa mengambil alih).
+ * Mengembalikan { nim, name, class } bila lolos; bila tidak, langsung menjawab 401/429 dan
+ * mengembalikan null. Percobaan dicatat sebelum verifikasi (tebakan paralel tidak lolos) dan
+ * dihapus bila berhasil.
  */
-export async function authenticateStudent(req, res, nim, pin) {
+export async function authenticateStudent(req, res, nim, pin, { requirePin = false } = {}) {
   const cleanNim = String(nim ?? "").trim();
   if (!NIM_FORMAT.test(cleanNim)) {
     res.status(401).json({ success: false, message: WRONG });
@@ -99,8 +100,9 @@ export async function authenticateStudent(req, res, nim, pin) {
 
   const [rows] = await getPool().query("SELECT nim, name, class, pin_hash FROM students WHERE nim = ?", [cleanNim]);
   const row = rows[0];
-  const valid = await verifyPassword(typeof pin === "string" ? pin : "", row?.pin_hash || (await dummyHash));
-  if (!row?.pin_hash || !valid) {
+  const matches = await verifyPassword(typeof pin === "string" ? pin : "", row?.pin_hash || (await dummyHash));
+  const valid = row?.pin_hash ? matches : Boolean(row) && !requirePin;
+  if (!valid) {
     res.status(401).json({ success: false, message: WRONG });
     return null;
   }

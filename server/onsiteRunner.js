@@ -124,12 +124,12 @@ export async function runnerSelfCheck() {
 
 /** Bungkus perintah agar batas proses, CPU, dan ukuran berkas ditegakkan shell sebelum program berjalan. */
 export function limitedCommand(command, args, { procs = 0, cpuSeconds, fileBytes }) {
-  // ulimit -f memakai blok 512 byte (dash) atau 1024 byte (bash); dibulatkan ke 1024 sehingga batas
-  // efektif paling longgar sama dengan yang diminta. Gagal memasang batas = gagal tertutup (exit 125).
+  // Wajib bash: dash (/bin/sh di Ubuntu) menolak `ulimit -u`. Blok `ulimit -f` bash = 1024 byte.
+  // Gagal memasang batas = gagal tertutup (exit 125).
   const script =
     '[ "$1" = 0 ] || ulimit -u "$1" || exit 125; ulimit -t "$2" && ulimit -f "$3" && ulimit -c 0 || exit 125; shift 3; exec "$@"';
   return {
-    command: "/bin/sh",
+    command: "/bin/bash",
     args: [
       "-c",
       script,

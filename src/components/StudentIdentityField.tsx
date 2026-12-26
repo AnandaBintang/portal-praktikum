@@ -21,7 +21,7 @@ interface StudentIdentityFieldProps {
   disabled?: boolean;
 }
 
-/** NIM + PIN, diverifikasi server. Setelah terverifikasi: nama dan kelas tampil, dan PIN dapat diganti. */
+/** NIM + PIN (kosong bila belum punya), diverifikasi server. Setelah terverifikasi: nama dan kelas tampil, dan PIN dapat diganti. */
 export const StudentIdentityField: React.FC<StudentIdentityFieldProps> = ({
   nim,
   pin,
@@ -49,7 +49,7 @@ export const StudentIdentityField: React.FC<StudentIdentityFieldProps> = ({
     setChangeMsg(null);
   }, [verified]);
 
-  const canVerify = !disabled && !isVerifying && nim.trim() !== "" && pin !== "";
+  const canVerify = !disabled && !isVerifying && nim.trim() !== "";
 
   const inputClass =
     "w-full bg-white border border-slate-300 rounded-xl py-3 pl-9 pr-3 text-sm outline-none focus:border-[#8a0b26] focus:ring-2 focus:ring-[#8a0b26]/20 disabled:bg-slate-100 disabled:opacity-60";
@@ -144,16 +144,18 @@ export const StudentIdentityField: React.FC<StudentIdentityFieldProps> = ({
             <p className="font-mono text-emerald-800">
               {verified.nim} ({verified.class})
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setChanging(!changing);
-                setChangeMsg(null);
-              }}
-              className="mt-1.5 text-[11px] font-semibold text-emerald-800 underline cursor-pointer"
-            >
-              {changing ? "Batal ganti PIN" : "Ganti PIN saya"}
-            </button>
+            {pin !== "" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChanging(!changing);
+                  setChangeMsg(null);
+                }}
+                className="mt-1.5 text-[11px] font-semibold text-emerald-800 underline cursor-pointer"
+              >
+                {changing ? "Batal ganti PIN" : "Ganti PIN saya"}
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -289,8 +289,8 @@ export function StudentCheckPage() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const value = nim.trim();
-    if (!value || !pin) {
-      setError("Isi NIM dan PIN terlebih dahulu.");
+    if (!value) {
+      setError("Isi NIM terlebih dahulu.");
       setResult(null);
       return;
     }
@@ -400,7 +400,7 @@ export function StudentCheckPage() {
       <main className="mx-auto max-w-5xl px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Cek Laporan &amp; Nilai Asesmen</h1>
         <p className="mt-2 text-sm text-slate-600">
-          Masukkan NIM dan PIN untuk melihat laporan praktikum, nilai asesmen onsite, dan catatan yang sudah divalidasi pengelola. PIN dibagikan oleh asisten praktikum.
+          Masukkan NIM dan PIN untuk melihat laporan praktikum, nilai asesmen onsite, dan catatan yang sudah divalidasi pengelola. Belum punya PIN? Kosongkan kolom PIN.
         </p>
 
         <form onSubmit={submit} className="mt-6 flex flex-col gap-3 sm:flex-row">
