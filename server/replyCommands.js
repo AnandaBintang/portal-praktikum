@@ -1,7 +1,7 @@
 /** Perintah balasan yang sama untuk email dan Telegram. */
 import { validateSubmission } from "./validation.js";
 
-export const REPLY_HELP = "Balas dengan salah satu:\nSETUJU\nNILAI: 85\nBaris berikutnya (opsional) menjadi catatan untuk mahasiswa.";
+export const REPLY_HELP = "Balas dengan salah satu:\nSETUJU / ACC (pilih satu)\nNILAI: 85\nBaris berikutnya (opsional) menjadi catatan untuk mahasiswa.";
 
 /**
  * Baris pertama SETUJU/ACC atau NILAI: <0-100>; baris berikutnya catatan. null bila tidak dikenali.

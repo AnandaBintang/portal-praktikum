@@ -110,21 +110,36 @@ async function composeDraft({ request, submission: s }) {
   };
 }
 
+const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
 /**
  * Email yang bisa dibalas: alamat balasan memuat token permintaan, petunjuk di atas, lalu garis batas
- * agar kutipan mudah dibuang. Tanpa jalur masuk yang terkonfigurasi, pesan dikirim apa adanya.
+ * agar kutipan mudah dibuang. Versi HTML menambah tombol yang membuka draf balasan berisi perintahnya.
+ * Tanpa jalur masuk yang terkonfigurasi, pesan dikirim apa adanya.
  */
 export function replyableEmail({ subject, text, requestId, canApprove }) {
   const [local, domain] = String(process.env.MAIL_REPLY_TO || "").split("@");
   if (!domain || !process.env.EMAIL_WEBHOOK_SECRET) return { subject, text };
+  const marker = "=== Balas di atas garis ini ===";
   const help = [
-    "=== Balas di atas garis ini ===",
+    marker,
     "Validasi dengan membalas email ini, baris pertama salah satu dari:",
-    canApprove && "SETUJU      (memakai Draf Nilai)",
-    "NILAI: 85   (baris berikutnya menjadi catatan untuk mahasiswa)",
+    canApprove && "SETUJU / ACC   (salah satu, memakai Draf Nilai)",
+    "NILAI: 85      (ubah nilai; baris berikutnya menjadi catatan untuk mahasiswa)",
     "",
   ].filter((line) => typeof line === "string");
-  return { subject, replyTo: `${local}+${requestToken(requestId)}@${domain}`, text: [...help, text].join("\n") };
+  const replyTo = `${local}+${requestToken(requestId)}@${domain}`;
+  const button = (label, body) =>
+    `<a href="mailto:${replyTo}?subject=${encodeURIComponent(`Re: ${subject}`)}&amp;body=${encodeURIComponent(body)}" style="display:inline-block;margin:0 8px 8px 0;padding:10px 18px;border-radius:8px;background:#8b0f2e;color:#fff;text-decoration:none;font-weight:bold">${label}</a>`;
+  const block = (lines) =>
+    `<div style="white-space:pre-wrap">${escapeHtml(lines).replace(/https?:\/\/\S+/g, '<a href="$&">$&</a>')}</div>`;
+  const html = [
+    block(help.join("\n")),
+    canApprove && button("SETUJU / ACC", "SETUJU"),
+    button("UBAH NILAI", "NILAI: "),
+    block(`\n${text}`),
+  ];
+  return { subject, replyTo, text: [...help, text].join("\n"), html: html.filter(Boolean).join("") };
 }
 
 export async function sendTelegramDraft(chatId, { text, requestId, canApprove }) {
