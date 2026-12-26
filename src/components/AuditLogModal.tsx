@@ -17,6 +17,7 @@ interface Entry {
   at: string;
   actor: string;
   action: string;
+  channel: string | null;
   targetId: string;
   studentNim: string;
   before: GradeSnapshot | null;
@@ -103,7 +104,10 @@ export const AuditLogModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                 <tr key={e.id}>
                   <td className="px-3 py-2 whitespace-nowrap">{new Date(e.at).toLocaleString("id-ID")}</td>
                   <td className="px-3 py-2">{e.actor}</td>
-                  <td className="px-3 py-2">{ACTIONS[e.action] ?? e.action}</td>
+                  <td className="px-3 py-2">
+                    {ACTIONS[e.action] ?? e.action}
+                    {e.channel && e.channel !== "web" ? ` via ${e.channel}` : ""}
+                  </td>
                   <td className="px-3 py-2 font-mono">{e.studentNim}</td>
                   <td className="px-3 py-2">
                     <button type="button" onClick={() => { setSubmissionId(e.targetId); setPage(1); }} className="font-mono underline cursor-pointer">

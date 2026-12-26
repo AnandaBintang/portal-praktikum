@@ -2873,6 +2873,25 @@ test("log audit nilai: tiap aksi satu entri per submission dengan pelaku dari se
   }
 });
 
+test("validasi web tercatat di log audit dengan kanal web; aksi lain tanpa kanal; validasi bersamaan tidak saling menunggu selamanya", async () => {
+  await seedClasses();
+  await sql("DELETE FROM grade_audit_log");
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const grade = (finalScore) => admin.request("PUT", "/api/submissions/sub-if/grade", { finalScore, channel: "telegram", submissionId: "sub-bd" });
+    const [first, second] = await Promise.all([grade(80), grade(85)]);
+    assert.deepEqual([first.status, second.status], [200, 200]);
+    assert.equal((await admin.request("POST", "/api/submissions/sub-if/unlock-resubmit")).status, 200);
+    const entries = (await admin.request("GET", "/api/audit?submissionId=sub-if")).body.data.entries.reverse();
+    assert.deepEqual(entries.map((e) => [e.action, e.channel]), [["validate", "web"], ["regrade", "web"], ["unlock_resubmit", null]], "kanal ditentukan server, bukan body");
+    const [bd] = await sql("SELECT is_validated FROM submissions WHERE id='sub-bd'");
+    assert.equal(bd.is_validated, 0, "body tidak bisa mengalihkan sasaran");
+  } finally {
+    await server.stop();
+  }
+});
+
 test("log audit nilai onsite mencatat penilai serta skor lama dan baru", async () => {
   await seedOnsite();
   await sql("DELETE FROM grade_audit_log");

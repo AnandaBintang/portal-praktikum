@@ -237,6 +237,7 @@ CREATE TABLE IF NOT EXISTS grade_audit_log (
   actor VARCHAR(64) NOT NULL,
   actor_name VARCHAR(255) NOT NULL DEFAULT '',
   action VARCHAR(32) NOT NULL,
+  channel VARCHAR(16) NULL,
   target_type VARCHAR(16) NOT NULL,
   target_id VARCHAR(64) NOT NULL,
   student_nim VARCHAR(32) NOT NULL,

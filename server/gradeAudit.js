@@ -4,11 +4,11 @@ import { getPool } from "./db.js";
 
 export const SYSTEM = { actor: { username: "sistem", name: "Sistem" }, action: "system" };
 
-export async function writeAudit(conn, { actor, action }, { targetType, targetId, nim, before, after }) {
+export async function writeAudit(conn, { actor, action, channel = null }, { targetType, targetId, nim, before, after }) {
   await conn.execute(
-    `INSERT INTO grade_audit_log (created_at, actor, actor_name, action, target_type, target_id, student_nim, old_value, new_value)
-     VALUES (UTC_TIMESTAMP(3), ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [actor.username, actor.name || "", action, targetType, targetId, nim, before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null]
+    `INSERT INTO grade_audit_log (created_at, actor, actor_name, action, channel, target_type, target_id, student_nim, old_value, new_value)
+     VALUES (UTC_TIMESTAMP(3), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [actor.username, actor.name || "", action, channel, targetType, targetId, nim, before ? JSON.stringify(before) : null, after ? JSON.stringify(after) : null]
   );
 }
 
@@ -63,6 +63,7 @@ export async function listAudit({ submissionId, targetId = submissionId, nim, pa
       actor: r.actor,
       actorName: r.actor_name,
       action: r.action,
+      channel: r.channel,
       targetType: r.target_type,
       targetId: r.target_id,
       studentNim: r.student_nim,
