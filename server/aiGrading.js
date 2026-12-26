@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { gradeReport } from "./aiService.js";
 import { getPool } from "./db.js";
 import { SYSTEM } from "./gradeAudit.js";
+import { notifyDraft } from "./notifications.js";
 import { backfillFingerprints, refreshSimilarity, saveFingerprint } from "./similarity.js";
 import { withSubmissionLock } from "./submissionLock.js";
 import { clampGrade, findQuizReward, withQuizBonusApplied } from "./gradingLogic.js";
@@ -86,20 +87,19 @@ async function gradeSubmission(submissionId) {
   if (outcome.text) await saveFingerprint(first.filePath, first.assignmentId, outcome.text);
   if (outcome.status === "FAILED" && (await scheduleRetry(first.filePath, outcome.error))) return;
 
-  await withSubmissionLock(() => storeOutcome(submissionId, first, outcome));
+  await notifyDraft(await withSubmissionLock(() => storeOutcome(submissionId, first, outcome)));
 }
 
 /** Tulis hasil ke baris yang masih memakai berkas yang dinilai, dibaca ulang di dalam kunci. */
 async function storeOutcome(submissionId, first, outcome) {
   const current = (await loadSharingFile(submissionId)).filter((s) => s.filePath === first.filePath);
   const quizRecords = await loadQuizBonus({ assignmentId: first.assignmentId });
-  await repo.saveSubmissionChanges(
-    current,
-    current.map((s) =>
-      s.isValidated ? { ...s, aiStatus: outcome.status, aiError: outcome.error || null } : applyOutcome(s, outcome, quizRecords)
-    ),
-    { ...SYSTEM, action: "quiz_bonus" } // penilaian otomatis hanya mengubah nilai resmi lewat bonus quiz
+  const saved = current.map((s) =>
+    s.isValidated ? { ...s, aiStatus: outcome.status, aiError: outcome.error || null } : applyOutcome(s, outcome, quizRecords)
   );
+  // penilaian otomatis hanya mengubah nilai resmi lewat bonus quiz
+  await repo.saveSubmissionChanges(current, saved, { ...SYSTEM, action: "quiz_bonus" });
+  return saved;
 }
 
 /** Ambil satu pekerjaan jatuh tempo (seluruh baris yang berbagi berkas) dan tandai sedang dinilai. */
@@ -132,6 +132,7 @@ function wake() {
         const reason = "Penilaian otomatis gagal diproses.";
         if (!(await scheduleRetry(job.file_path, reason))) {
           await getPool().query("UPDATE submissions SET ai_status = 'FAILED', ai_error = ? WHERE file_path = ? AND ai_status = 'GRADING'", [reason, job.file_path]);
+          await notifyDraft((await loadSharingFile(job.id)).filter((s) => s.filePath === job.file_path));
         }
       }
     }

@@ -148,6 +148,12 @@ importers:
         specifier: ^6.0.7
         version: 6.4.6(@types/node@22.20.8)(jiti@1.21.7)(tsx@4.23.16)
 
+  workers/email-inbound:
+    dependencies:
+      postal-mime:
+        specifier: ^4.3.0
+        version: 4.3.0
+
 packages:
 
   '@alloc/quick-lru@5.3.0':
@@ -1951,6 +1957,10 @@ packages:
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
     engines: {node: '>= 0.4'}
+
+  postal-mime@4.3.0:
+    resolution: {integrity: sha512-RWFFAuKoC0VT8o13xIEwZSUO96xF3/H0Ig1rZ9hJX/RVU4BTWihTYrSR7zGbZHzIfEJPutFb6ideC7n+w3oA+A==}
+    engines: {node: '>=20'}
 
   postcss-import@15.1.0:
     resolution: {integrity: sha512-hpr+J05B2FVYUAXHeK1YyI267J/dDDhMU6B6civm8hSY1jYJnBXxzKDKDswzJmtLHryrjhnDjqqp/49t8FALew==}
@@ -4415,6 +4425,8 @@ snapshots:
       fflate: 0.8.4
 
   possible-typed-array-names@1.1.0: {}
+
+  postal-mime@4.3.0: {}
 
   postcss-import@15.1.0(postcss@8.5.35):
     dependencies:

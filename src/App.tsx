@@ -33,6 +33,7 @@ import { OnsiteDashboard } from "./components/OnsiteDashboard";
 import { useLocation, useSearch } from "wouter";
 import { confirmDialog, notify } from "./components/dialogs";
 import { StaffAccountsModal } from "./components/StaffAccountsModal";
+import { NotificationSettingsModal } from "./components/NotificationSettingsModal";
 import { AuditLogModal } from "./components/AuditLogModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
@@ -125,6 +126,7 @@ export default function App() {
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
   const [isAuditOpen, setIsAuditOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [manageStudentsInitialClass, setManageStudentsInitialClass] = useState("");
 
   // Fetch Core Data
@@ -1316,6 +1318,14 @@ export default function App() {
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={() => setIsNotificationsOpen(true)}
+              className="mr-2 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+            >
+              Notifikasi
+            </button>
+            {isNotificationsOpen && <NotificationSettingsModal onClose={() => setIsNotificationsOpen(false)} />}
             {asprakUser.role === "admin" && (
               <button
                 type="button"

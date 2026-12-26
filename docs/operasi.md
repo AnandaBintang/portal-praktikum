@@ -51,6 +51,39 @@ Salin folder `backups/` ke penyimpanan lain (mesin berbeda) secara berkala; back
 
 Admin mengunduhnya lewat **Pengaturan → Unduh Arsip Semester**: satu `.tar` berisi dump database dan folder unggahan. Server memakai `DB_*` dan perlu `mysqldump` serta `tar` di PATH. Arsip memuat hash password dan data mahasiswa: simpan terbatas. Pulihkan ke instalasi kosong dengan `pnpm restore arsip-….tar`.
 
+## Validasi lewat email dan Telegram
+
+Draf Nilai dikirim ke pengelola yang sudah memverifikasi kanalnya di dashboard (tombol **Notifikasi**). Variabel `.env` ada di `.env.example`; jangan menaruh komentar di belakang nilai. Setelah deploy kode: `pnpm install && pnpm migrate && pnpm build`, lalu restart server.
+
+### Email keluar (Brevo)
+
+1. Autentikasi domain, tambahkan sender `MAIL_FROM`, dan buat API key dengan izin *Transactional email*.
+2. Isi `BREVO_API_KEY`, `MAIL_FROM`, `VALIDATION_TOKEN_SECRET`, dan `PORTAL_ORIGIN`.
+3. API key Brevo kedaluwarsa setelah 90 hari tidak dipakai (mis. libur semester). Gejalanya `Brevo menjawab 401` di log; buat key baru.
+
+Paket gratis 300 email per hari. Satu Laporan mengirim satu email per pengelola yang mencentang kanal email.
+
+### Telegram
+
+1. Isi `TELEGRAM_BOT_USERNAME`, `TELEGRAM_BOT_TOKEN`, dan `TELEGRAM_WEBHOOK_SECRET`, lalu restart.
+2. `pnpm telegram:webhook` (sekali, dan setiap kali alamat portal atau secret berubah). Satu bot hanya punya satu webhook: jangan jalankan dari mesin pengembangan memakai token produksi.
+3. Bila Cloudflare **Bot Fight Mode** aktif, webhook bisa terblokir; kecualikan `/api/webhooks/`.
+
+### Email masuk (Cloudflare)
+
+1. Aktifkan Email Routing pada domain dan **Subaddressing** di Settings-nya.
+2. Sesuaikan `addresses` dan `PORTAL_WEBHOOK_URL` di `workers/email-inbound/wrangler.jsonc`.
+3. Pasang Worker dari mesin yang sudah `pnpm install`:
+
+```bash
+pnpm --filter praktikum-email-inbound run deploy
+cd workers/email-inbound && pnpm dlx wrangler secret put EMAIL_WEBHOOK_SECRET
+```
+
+4. Isi `MAIL_REPLY_TO` dan `EMAIL_WEBHOOK_SECRET` (nilai yang sama) di `.env` portal, lalu restart.
+
+Balasan yang tidak lolos DMARC, bertoken salah, atau bukan dari email terverifikasi ditolak (bounce). Log Worker ada di dashboard Cloudflare.
+
 ## Restore
 
 ```bash

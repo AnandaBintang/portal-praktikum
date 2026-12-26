@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import multer from "multer";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import os from "node:os";
-import { calculateLatePenalty, clearLatePenalty, findQuizReward, withQuizBonusApplied, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
+import { calculateLatePenalty, clearLatePenalty, reconcileQuizBonusSubmissions, validateQuizBonusInput, validateGroupMembers, isAllowedSubmissionFile } from "./server/gradingLogic.js";
 import { warnIfPdfExtractionUnavailable } from "./server/pdfExtractor.js";
 import { generateAssignmentDetailsFromFile } from "./server/aiService.js";
 import { enqueueGrading, startGradingWorker } from "./server/aiGrading.js";
@@ -16,13 +16,18 @@ import { countStudentsByClass, countSubmissions, loadMonitoringPage } from "./se
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
+import channelRouter from "./server/channelRoutes.js";
+import telegramRouter from "./server/telegramRoutes.js";
+import emailRouter from "./server/emailRoutes.js";
+import { openReportLink } from "./server/validationRequests.js";
 import { ensureSettings, getSettings, parseSettings, prodiClasses, saveSettings } from "./server/settings.js";
 import { listAudit } from "./server/gradeAudit.js";
 import { createArchive } from "./server/backup.js";
 import { adminDbConfig } from "./server/migrate.js";
 import { listSimilarity } from "./server/similarity.js";
 import { exclusive } from "./server/submissionLock.js";
-import { getContact, loadContacts, notifyResubmitted, parseEmail, setContact, startNotifier } from "./server/notifications.js";
+import { validateSubmission } from "./server/validation.js";
+import { getContact, loadContacts, notifyDraft, parseEmail, setContact, startNotifier } from "./server/notifications.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import {
@@ -206,6 +211,9 @@ app.put("/api/settings", requireManager, async (req, res) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/users", userRouter);
+app.use("/api/me/channels", channelRouter);
+app.use("/api/webhooks/telegram", telegramRouter);
+app.use("/api/webhooks/email", emailRouter);
 // Arsip semester: seluruh tabel dan berkas unggahan dalam satu unduhan.
 app.post("/api/archive", requireManager, async (req, res, next) => {
   if (req.user.role !== "admin") return res.status(403).json({ success: false, message: "Hanya Admin yang dapat membuat arsip." });
@@ -801,6 +809,13 @@ app.get("/api/submissions/:id/file", requireManager, async (req, res) => {
   sendStoredFile(res, SUBMISSIONS_DIR, sub.filePath, sub.fileName);
 });
 
+// Laporan dari tautan pesan validasi: tanpa login, hanya selagi belum divalidasi dan berkasnya belum diganti.
+app.get("/api/validation/:token/file", async (req, res) => {
+  const found = await openReportLink(req.params.token);
+  if (!found) return res.status(404).json({ success: false, message: "Tautan sudah tidak berlaku." });
+  sendStoredFile(res, SUBMISSIONS_DIR, found.submission.filePath, found.submission.fileName);
+});
+
 app.post("/api/submissions/:id/file", async (req, res) => {
   const student = await authenticateStudent(req, res, req.body?.nim, req.body?.pin);
   if (!student) return;
@@ -988,8 +1003,6 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
       actor: { username: `mahasiswa:${student.nim}`, name: student.name },
       action: "resubmit",
     });
-    const graded = submissionsBefore.filter((s) => s.isValidated);
-    if (graded.length) await notifyResubmitted(graded, asg.title, submittedAt);
     // Draf (dan bonus quiz yang menunggu draf) diisi di latar belakang; baris sudah berstatus QUEUED.
     await enqueueGrading(touchedIds).catch((err) => console.error(`[${req.id}] Antrean penilaian:`, err.message));
 
@@ -1047,95 +1060,21 @@ app.post("/api/submissions/:id/ai-retry", requireManager, async (req, res) => {
 });
 
 // Asprak Override / Regrade & Validation Endpoint
-app.put("/api/submissions/:id/grade", requireManager, exclusive(async (req, res) => {
+app.put("/api/submissions/:id/grade", requireManager, async (req, res) => {
   const { finalScore, feedback, isAiIndicated, aiIndicatedReason, rubricScores } = req.body;
-  const found = await loadSubmissionsWhere({ id: req.params.id });
-  if (found.length === 0) {
-    return res.status(404).json({ success: false, message: "Pengumpulan tugas tidak ditemukan!" });
-  }
-  // Hanya submission ini dan anggota kelompoknya yang dimuat; waktu simpan tak bergantung pada total submission.
-  const submissions = found[0].groupId
-    ? await loadSubmissionsWhere({ assignmentId: found[0].assignmentId, groupId: found[0].groupId })
-    : found;
-  const submissionsBefore = [...submissions];
-  const index = submissions.findIndex((s) => s.id === req.params.id);
-  if (!isClassAuthorized(req.user, submissions[index].studentClass)) return forbidScope(res, "menilai pengumpulan ini");
-
-  const scoreNum = parseFloat(finalScore);
-  if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > 100) {
-    return res.status(400).json({ success: false, message: "Nilai harus berada di rentang 0-100!" });
-  }
-
-  const grader = req.user.name || "Pengajar";
-
-  submissions[index] = {
-    ...submissions[index],
-    finalScore: scoreNum,
-    isValidated: true,
-    rubricScores: rubricScores !== undefined ? rubricScores : submissions[index].rubricScores,
-    feedback: feedback !== undefined ? feedback.trim() : submissions[index].feedback,
-    isAiIndicated: typeof isAiIndicated === "boolean" ? isAiIndicated : submissions[index].isAiIndicated,
-    aiIndicatedReason: aiIndicatedReason !== undefined ? aiIndicatedReason : submissions[index].aiIndicatedReason,
-    gradedBy: `${grader} (Tervalidasi)`,
-    gradedAt: new Date().toISOString(),
-    status: "VALIDATED",
-  };
-
-  // Laporan yang sudah berbonus menampilkan nilai akhir (termasuk bonus), jadi isian pengajar adalah nilai akhir
-  // dan nilai dasarnya dihitung mundur. Laporan tanpa bonus: isian adalah nilai dasar, bonus ditambahkan di atasnya.
-  const target = submissions[index];
-  const baseScore = Number(target.quizRank) > 0 ? Math.max(0, scoreNum - Number(target.quizBonus || 0)) : scoreNum;
-  const quizRecords = await loadQuizBonus({ assignmentId: target.assignmentId });
-  const reward = findQuizReward(quizRecords, target.assignmentId, target.studentClass, target.studentNim);
-  if (reward) {
-    submissions[index] = withQuizBonusApplied(
-      { ...target, finalScore: baseScore, quizBaseScore: baseScore },
-      reward,
-      target.quizBonusBy || grader
-    );
-    submissions[index].feedback = target.feedback; // catatan pengajar tidak ditimpa teks bonus
-  }
-
-  // Propagasi nilai grup: semua anggota dengan groupId sama dapat nilai identik,
-  // lalu bonus quiz diterapkan ulang per anggota (rank tiap NIM bisa beda).
-  let groupPropagated = 0;
-  if (target.groupId) {
-    const base = submissions[index];
-    for (let i = 0; i < submissions.length; i++) {
-      const s = submissions[i];
-      if (s.id === base.id) continue;
-      if (s.assignmentId !== base.assignmentId || s.groupId !== base.groupId) continue;
-      submissions[i] = {
-        ...s,
-        finalScore: baseScore,
-        quizBaseScore: undefined,
-        isValidated: true,
-        rubricScores: base.rubricScores,
-        feedback: base.feedback,
-        isAiIndicated: base.isAiIndicated,
-        aiIndicatedReason: base.aiIndicatedReason,
-        gradedBy: base.gradedBy,
-        gradedAt: base.gradedAt,
-        status: "VALIDATED",
-        groupMembers: base.groupMembers,
-      };
-      const reward2 = findQuizReward(quizRecords, s.assignmentId, s.studentClass, s.studentNim);
-      if (reward2) {
-        submissions[i] = withQuizBonusApplied(
-          { ...submissions[i], finalScore: baseScore, quizBaseScore: baseScore },
-          reward2,
-          submissions[i].quizBonusBy || grader
-        );
-        submissions[i].feedback = base.feedback;
-      }
-      groupPropagated++;
-    }
-  }
-
-  const action = submissionsBefore.find((s) => s.id === req.params.id).isValidated ? "regrade" : "validate";
-  await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action });
-  res.json({ success: true, data: presentSubmission(submissions[index]), groupPropagated });
-}));
+  const result = await validateSubmission({
+    submissionId: req.params.id,
+    user: req.user,
+    channel: "web",
+    score: finalScore,
+    feedback,
+    rubricScores,
+    isAiIndicated,
+    aiIndicatedReason,
+  });
+  if (!result.ok) return res.status(result.status).json({ success: false, message: result.message });
+  res.json({ success: true, data: presentSubmission(result.submission), groupPropagated: result.groupPropagated });
+});
 
 /** Pengumpulan VALIDATED yang belum dibuka kuncinya oleh pengelola. */
 const isResubmitLocked = (sub) => Boolean(sub?.isValidated && !sub.resubmitUnlockedAt);
@@ -1188,6 +1127,9 @@ app.post("/api/submissions/:id/on-time", requireManager, exclusive(async (req, r
   };
 
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action: "on_time" });
+  // Potongan hilang, Draf Nilai berubah. Seluruh kelompok diteruskan agar tetap satu pesan per Laporan.
+  const { groupId, assignmentId } = submissions[index];
+  await notifyDraft(groupId ? await loadSubmissionsWhere({ assignmentId, groupId }) : [submissions[index]]);
   res.json({ success: true, data: presentSubmission(submissions[index]) });
 }));
 

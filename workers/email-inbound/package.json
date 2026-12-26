@@ -1,0 +1,11 @@
+{
+  "name": "praktikum-email-inbound",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "pnpm dlx wrangler@^4.177.0 deploy"
+  },
+  "dependencies": {
+    "postal-mime": "^4.3.0"
+  }
+}

@@ -18,6 +18,7 @@ import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { hashPassword } from "../server/passwords.js";
 import { createBackup, restoreBackup } from "../server/backup.js";
 import { connect, listMigrations, migrate, migrationStatus, splitStatements } from "../server/migrate.js";
+import emailWorker from "../workers/email-inbound/src/index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -77,7 +78,8 @@ async function startServer(env = {}) {
   const port = await freePort();
   const child = spawn(process.execPath, ["server.js"], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port), ...env },
+    // Kunci layanan luar dikosongkan agar .env lokal tidak pernah mengirim email atau pesan sungguhan dari test.
+    env: { ...process.env, PORT: String(port), BREVO_API_KEY: "", TELEGRAM_BOT_TOKEN: "", NOTIFY_STUDENTS: "", ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -2873,6 +2875,25 @@ test("log audit nilai: tiap aksi satu entri per submission dengan pelaku dari se
   }
 });
 
+test("validasi web tercatat di log audit dengan kanal web; aksi lain tanpa kanal; validasi bersamaan tidak saling menunggu selamanya", async () => {
+  await seedClasses();
+  await sql("DELETE FROM grade_audit_log");
+  const server = await startServer(testDbEnv);
+  try {
+    const admin = await loginReady(server, "admin");
+    const grade = (finalScore) => admin.request("PUT", "/api/submissions/sub-if/grade", { finalScore, channel: "telegram", submissionId: "sub-bd" });
+    const [first, second] = await Promise.all([grade(80), grade(85)]);
+    assert.deepEqual([first.status, second.status], [200, 200]);
+    assert.equal((await admin.request("POST", "/api/submissions/sub-if/unlock-resubmit")).status, 200);
+    const entries = (await admin.request("GET", "/api/audit?submissionId=sub-if")).body.data.entries.reverse();
+    assert.deepEqual(entries.map((e) => [e.action, e.channel]), [["validate", "web"], ["regrade", "web"], ["unlock_resubmit", null]], "kanal ditentukan server, bukan body");
+    const [bd] = await sql("SELECT is_validated FROM submissions WHERE id='sub-bd'");
+    assert.equal(bd.is_validated, 0, "body tidak bisa mengalihkan sasaran");
+  } finally {
+    await server.stop();
+  }
+});
+
 test("log audit nilai onsite mencatat penilai serta skor lama dan baru", async () => {
   await seedOnsite();
   await sql("DELETE FROM grade_audit_log");
@@ -2950,30 +2971,596 @@ test("pengaturan: kelas dan nama prodi baru langsung dipakai; kelas berpenghuni 
   }
 });
 
-test("notifikasi: nilai, pengumpulan ulang, dan deadline ke penerima benar; sekali saja; bisa ditolak; kanal gagal tidak menggagalkan aksi", async () => {
+/** Brevo palsu: menampung email terkirim; `status` non-2xx mensimulasikan gangguan. */
+async function startFakeBrevo() {
+  const mail = { sent: [], status: 201 };
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      if (req.headers["api-key"] !== "kunci-uji") return res.writeHead(401).end();
+      if (mail.status < 300) {
+        const body = JSON.parse(raw);
+        mail.sent.push({ to: body.to[0].email, from: body.sender.email, replyTo: body.replyTo?.email, subject: body.subject, text: body.textContent });
+      }
+      res.writeHead(mail.status).end("{}");
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  mail.env = {
+    BREVO_API_URL: `http://127.0.0.1:${server.address().port}`,
+    BREVO_API_KEY: "kunci-uji",
+    MAIL_FROM: "notifikasi@portal.test",
+    VALIDATION_TOKEN_SECRET: "rahasia-token-uji",
+    PORTAL_ORIGIN: "http://portal.test",
+    NOTIFY_POLL_MS: "100",
+    NOTIFY_RETRY_MS: "50",
+  };
+  mail.close = () => new Promise((r) => (server.closeAllConnections(), server.close(r)));
+  return mail;
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 700));
+const verifyEmail = (username, email, notify = 1) =>
+  sql("UPDATE users SET email=?, verified_email=?, notify_email=? WHERE username=?", [email, email, notify, username]);
+
+test("kanal email: staf memasang dan memverifikasi emailnya sendiri; kode dibatasi; perubahan oleh admin menggugurkan verifikasi", async () => {
+  await seedClasses();
+  const mail = await startFakeBrevo();
+  const server = await startServer({ ...testDbEnv, ...mail.env });
+  try {
+    assert.equal((await client(server).request("GET", "/api/me/channels")).status, 401);
+    const asprak = await loginReady(server, "asprak.if");
+    const state = async (who = asprak) => {
+      const { email, emailVerified, notifyEmail, emailAvailable } = (await who.request("GET", "/api/me/channels")).body.data;
+      return { email, emailVerified, notifyEmail, emailAvailable };
+    };
+    assert.deepEqual(await state(), { email: "", emailVerified: false, notifyEmail: false, emailAvailable: true });
+
+    const form = await fetch(`${server.url}/api/me/channels/email`, { method: "POST", headers: { Cookie: asprak.cookie }, body: new URLSearchParams({ email: "a@kampus.test" }) });
+    assert.equal(form.status, 415, "formulir lintas-situs ditolak");
+    const ask = (email, who = asprak) => who.request("POST", "/api/me/channels/email", { email });
+    const verify = (code, who = asprak) => who.request("POST", "/api/me/channels/email/verify", { code });
+    const lastCode = () => mail.sent.at(-1).text.match(/\b\d{6}\b/)[0];
+    const cooled = () => sql("UPDATE channel_links SET created_at = DATE_SUB(created_at, INTERVAL 2 MINUTE)");
+
+    assert.equal((await ask("bukan-email")).status, 400);
+    assert.equal((await ask("asprak@kampus.test")).status, 200);
+    assert.equal(mail.sent.at(-1).to, "asprak@kampus.test");
+    assert.equal((await ask("asprak@kampus.test")).status, 429, "jeda antar permintaan kode");
+    assert.equal((await state()).emailVerified, false);
+
+    const code = lastCode();
+    const wrong = code === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 5; i++) assert.equal((await verify(wrong)).status, 400);
+    assert.equal((await verify(code)).status, 400, "kode hangus setelah lima tebakan");
+
+    await cooled();
+    await ask("asprak@kampus.test");
+    await sql("UPDATE channel_links SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 SECOND)");
+    assert.equal((await verify(lastCode())).status, 400, "kode kedaluwarsa");
+
+    await cooled();
+    await ask("asprak@kampus.test");
+    assert.equal((await verify(lastCode())).status, 200);
+    assert.deepEqual(await state(), { email: "asprak@kampus.test", emailVerified: true, notifyEmail: true, emailAvailable: true });
+
+    assert.equal((await asprak.request("PUT", "/api/me/channels", { notifyEmail: false })).status, 200);
+    assert.equal((await state()).notifyEmail, false);
+
+    const admin = await loginReady(server, "admin");
+    assert.equal((await ask("ASPRAK@kampus.test", admin)).status, 409, "satu alamat satu akun");
+    assert.equal((await admin.request("PUT", "/api/me/channels", { notifyEmail: true })).status, 200);
+    assert.equal((await state(admin)).notifyEmail, false, "belum terverifikasi tidak bisa dicentang");
+
+    const account = { name: "Asprak IF Uji", role: "asprak", prodi: ["informatika"], assignedClasses: ["IF-50-REG-04"], active: true };
+    assert.equal((await admin.request("PUT", "/api/users/usr-asprak-if", { ...account, email: "asprak@kampus.test" })).status, 200);
+    assert.equal((await state()).emailVerified, true, "alamat sama tetap terverifikasi");
+    assert.equal((await admin.request("PUT", "/api/users/usr-asprak-if", { ...account, email: "lain@kampus.test" })).status, 200);
+    assert.deepEqual(await state(), { email: "lain@kampus.test", emailVerified: false, notifyEmail: false, emailAvailable: true });
+  } finally {
+    await server.stop();
+    await mail.close();
+  }
+});
+
+test("Draf Nilai dikirim ke pengelola berwenang yang terverifikasi; tautan laporan mati setelah divalidasi, dikumpulkan ulang, atau wewenang dicabut", async () => {
+  const ai = await startFakeAi();
+  const mail = await startFakeBrevo();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await sql("UPDATE students SET email='mhs@kampus.test' WHERE nim='9900000001'");
+  await verifyEmail("asprak.if", "asprak@kampus.test");
+  await verifyEmail("dosen.koordinator", "koor@kampus.test");
+  await verifyEmail("asprak.bd", "bd@kampus.test");
+  await verifyEmail("admin", "admin@kampus.test", 0);
+  await sql("UPDATE users SET must_change_password=0 WHERE username IN ('asprak.if','dosen.koordinator','asprak.bd','admin')");
+  const server = await startServer({ ...ai.env, ...mail.env });
+  const open = (url) => fetch(url.replace("http://portal.test", server.url));
+  const linkIn = (message) => message.text.match(/http:\/\/portal\.test\/api\/validation\/\S+\/file/)[0];
+  try {
+    assert.equal((await sendReport(server, "isi laporan rahasia")).status, 200);
+    const { id } = await gradedSub(["DONE"]);
+    await settle();
+    assert.deepEqual(mail.sent.map((m) => m.to).sort(), ["asprak@kampus.test", "koor@kampus.test"]);
+    const first = mail.sent.find((m) => m.to === "asprak@kampus.test");
+    assert.match(first.subject, /Mhs Informatika/);
+    assert.match(first.text, /Draf Nilai\s*: 88/);
+    assert.match(first.text, /Catatan dari AI\./);
+    assert.ok(!/Pengumpulan ulang/.test(first.text));
+
+    const link = linkIn(first);
+    const file = await open(link);
+    assert.equal(file.status, 200);
+    assert.match(await file.text(), /isi laporan rahasia/);
+    const forged = link.replace(/\.([0-9a-f])/, (_, c) => `.${c === "0" ? "1" : "0"}`);
+    assert.equal((await open(forged)).status, 404, "token dipalsukan");
+
+    await sql("UPDATE users SET assigned_classes='[\"05-01\"]' WHERE username='asprak.if'");
+    assert.equal((await open(link)).status, 404, "wewenang dicabut");
+    await sql("UPDATE users SET assigned_classes='[\"IF-50-REG-04\"]' WHERE username='asprak.if'");
+    await sql("UPDATE users SET is_active=0 WHERE username='asprak.if'");
+    assert.equal((await open(link)).status, 404, "akun nonaktif");
+    await sql("UPDATE users SET is_active=1 WHERE username='asprak.if'");
+
+    const admin = await loginReady(server, "dosen.if");
+    mail.sent.length = 0;
+    await sql("UPDATE submissions SET is_late=1, days_late=2, penalty_points=10, raw_score=99, draft_score=89 WHERE id=?", [id]);
+    assert.equal((await admin.request("POST", `/api/submissions/${id}/on-time`, {})).status, 200);
+    await settle();
+    assert.equal(mail.sent.length, 2, "Draf Nilai berubah, pesan baru");
+    assert.match(mail.sent[0].text, /Draf Nilai\s*: 99/);
+
+    assert.equal((await admin.request("PUT", `/api/submissions/${id}/grade`, { finalScore: 90, feedback: "ok" })).status, 200);
+    assert.equal((await open(link)).status, 404, "sudah divalidasi");
+
+    mail.sent.length = 0;
+    assert.equal((await admin.request("POST", `/api/submissions/${id}/unlock-resubmit`)).status, 200);
+    ai.score = 70;
+    assert.equal((await sendReport(server, "laporan revisi")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    assert.deepEqual(mail.sent.map((m) => m.to).sort(), ["asprak@kampus.test", "koor@kampus.test"], "satu pesan per orang, tanpa pemberitahuan ganda");
+    assert.match(mail.sent[0].text, /Pengumpulan ulang/);
+    assert.match(mail.sent[0].text, /Nilai sebelumnya\s*: 90/);
+    assert.equal((await open(link)).status, 404, "tautan berkas lama");
+    const second = linkIn(mail.sent.find((m) => m.to === "asprak@kampus.test"));
+    assert.equal((await open(second)).status, 200);
+    assert.equal((await sendReport(server, "revisi lagi")).status, 200);
+    assert.equal((await open(second)).status, 404, "berkas diganti");
+    await gradedSub(["DONE"]);
+    await sql("UPDATE assignments SET deadline='2000-01-01 00:00:00' WHERE id='asg-if'");
+    mail.sent.length = 0;
+    assert.equal((await sendReport(server, "revisi terlambat")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    assert.match(mail.sent.at(-1).text, /Nilai sebelumnya\s*: 90/, "bertahan walau dikumpulkan ulang berkali-kali");
+    assert.ok(!mail.sent.some((m) => m.to === "mhs@kampus.test"), "email mahasiswa mati tanpa NOTIFY_STUDENTS");
+  } finally {
+    await server.stop();
+    await ai.close();
+    await mail.close();
+    await sql("UPDATE users SET email=NULL, verified_email=NULL, notify_email=0");
+  }
+});
+
+test("Draf Nilai: gagal dinilai tetap diberitahukan, kelompok satu pesan, bonus quiz dilewati, gangguan Brevo tidak menggagalkan", async () => {
+  const ai = await startFakeAi();
+  const mail = await startFakeBrevo();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await verifyEmail("asprak.if", "asprak@kampus.test");
+  await sql("UPDATE users SET must_change_password=0 WHERE username='asprak.if'");
+  await sql("UPDATE assignments SET is_group_task=1 WHERE id='asg-if'");
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000011', 'Anggota Dua', 'IF-50-REG-04')");
+  const server = await startServer({ ...ai.env, ...mail.env, AI_RETRY_DELAYS_MS: "" });
+  const group = async (body) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries({ assignmentId: "asg-if", studentNim: "9900000001", studentPin: "123456", groupMemberNims: '["9900000011"]' })) form.append(k, v);
+    form.append("pdfFile", new Blob([`%PDF-1.4\n${body}`]), "laporan.pdf");
+    assert.equal((await fetch(`${server.url}/api/submissions`, { method: "POST", body: form })).status, 200);
+    await gradedSub(["DONE", "FAILED"]);
+    await settle();
+  };
+  try {
+    ai.mode = "error";
+    await group("satu");
+    assert.equal(mail.sent.length, 1, "satu pesan untuk satu kelompok");
+    assert.match(mail.sent[0].text, /Draf Nilai\s*: belum ada/);
+    assert.match(mail.sent[0].text, /Anggota Dua/);
+    const asprak = await loginReady(server, "asprak.if");
+    const [member] = await sql("SELECT id FROM submissions WHERE student_nim='9900000011'");
+    await sql("UPDATE submissions SET is_late=1, days_late=1, penalty_points=5 WHERE id=?", [member.id]);
+    assert.equal((await asprak.request("POST", `/api/submissions/${member.id}/on-time`, {})).status, 200);
+    await settle();
+    assert.equal(mail.sent.length, 1, "perubahan anggota tidak membuat pesan kelompok kedua");
+
+    ai.mode = "ok";
+    mail.status = 500;
+    mail.sent.length = 0;
+    await group("dua");
+    const [failed] = await sql("SELECT status, attempts, error FROM notifications ORDER BY id DESC LIMIT 1");
+    assert.deepEqual([failed.status, failed.attempts], ["FAILED", 3]);
+    assert.match(failed.error, /500/);
+
+    mail.status = 201;
+    await sql("INSERT INTO quiz_bonus (id, assignment_id, week, student_class, prodi) VALUES ('qb-d', 'asg-if', 1, 'IF-50-REG-04', 'informatika')");
+    await sql("INSERT INTO quiz_bonus_entries (id, quiz_bonus_id, rank_no, student_nim, behavior, points) VALUES ('qb-d-r1', 'qb-d', 1, '9900000001', 'points', 5), ('qb-d-r2', 'qb-d', 2, '9900000011', 'points', 5)");
+    await group("tiga");
+    assert.equal(mail.sent.length, 0, "laporan yang langsung tervalidasi oleh bonus tidak diminta validasi");
+  } finally {
+    await server.stop();
+    await ai.close();
+    await mail.close();
+    await sql("UPDATE users SET email=NULL, verified_email=NULL, notify_email=0");
+  }
+});
+
+/** Telegram Bot API palsu: merekam panggilan; sendMessage mendapat message_id berurutan. */
+async function startFakeTelegram() {
+  const bot = { calls: [], nextId: 1000 };
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const match = /^\/bottoken-uji\/(\w+)$/.exec(req.url);
+      if (!match) return res.writeHead(401).end("{}");
+      const call = { method: match[1], ...JSON.parse(raw || "{}") };
+      if (call.method === "sendMessage") call.sentId = ++bot.nextId;
+      bot.calls.push(call);
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, result: call.sentId ? { message_id: call.sentId } : true }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  bot.env = {
+    TELEGRAM_API_URL: `http://127.0.0.1:${server.address().port}`,
+    TELEGRAM_BOT_TOKEN: "token-uji",
+    TELEGRAM_BOT_USERNAME: "uji_bot",
+    TELEGRAM_WEBHOOK_SECRET: "rahasia-webhook",
+    VALIDATION_TOKEN_SECRET: "rahasia-token-uji",
+    PORTAL_ORIGIN: "https://portal.test",
+    NOTIFY_POLL_MS: "100",
+    NOTIFY_RETRY_MS: "50",
+  };
+  bot.messages = (chat) => bot.calls.filter((c) => c.method === "sendMessage" && String(c.chat_id) === String(chat));
+  bot.lastText = (chat) => bot.messages(chat).at(-1)?.text ?? "";
+  bot.close = () => new Promise((r) => (server.closeAllConnections(), server.close(r)));
+  return bot;
+}
+
+/** Pengirim update seperti Telegram: pesan teks dan penekanan tombol di chat pribadi. */
+function telegramUser(server, secret = "rahasia-webhook") {
+  let messageId = 5000;
+  const update = (body, headerSecret = secret) =>
+    fetch(`${server.url}/api/webhooks/telegram`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": headerSecret },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+  return {
+    update,
+    say: (chat, text, replyTo, type = "private") =>
+      update({ message: { message_id: ++messageId, chat: { id: chat, type }, from: { id: chat }, text, ...(replyTo && { reply_to_message: { message_id: replyTo } }) } }),
+    press: (chat, data, onMessage) =>
+      update({ callback_query: { id: "cb", from: { id: chat }, data, message: { message_id: onMessage, chat: { id: chat, type: "private" } } } }),
+  };
+}
+
+const linkTelegram = (username, chat) =>
+  sql("UPDATE users SET telegram_chat_id=?, notify_telegram=1, must_change_password=0 WHERE username=?", [String(chat), username]);
+const clearChannels = () => sql("UPDATE users SET email=NULL, verified_email=NULL, notify_email=0, telegram_chat_id=NULL, notify_telegram=0");
+
+test("telegram: hubungkan lewat deep link sekali pakai, putuskan, dan webhook hanya menerima secret yang benar", async () => {
+  await seedClasses();
+  const bot = await startFakeTelegram();
+  const server = await startServer({ ...testDbEnv, ...bot.env });
+  try {
+    const user = telegramUser(server);
+    for (const secret of ["", "salah"]) {
+      assert.equal((await user.update({ message: { chat: { id: 1, type: "private" }, text: "/start x" } }, secret)).status, 401, `secret "${secret}"`);
+    }
+    const asprak = await loginReady(server, "asprak.if");
+    const state = async (who = asprak) => (await who.request("GET", "/api/me/channels")).body.data;
+    const startToken = async (who = asprak) => {
+      const res = await who.request("POST", "/api/me/channels/telegram", {});
+      assert.equal(res.status, 200, res.text);
+      return res.body.data.url.match(/^https:\/\/t\.me\/uji_bot\?start=([\w-]{20,64})$/)[1];
+    };
+    assert.deepEqual([(await state()).telegramAvailable, (await state()).telegramLinked], [true, false]);
+
+    const token = await startToken();
+    await user.say(-100, `/start ${token}`, undefined, "group");
+    assert.equal((await state()).telegramLinked, false, "grup diabaikan");
+    await user.say(111, `/start ${token}`);
+    assert.deepEqual([(await state()).telegramLinked, (await state()).notifyTelegram], [true, true]);
+    assert.match(bot.lastText(111), /terhubung/i);
+    await user.say(111, `/start ${token}`);
+    assert.match(bot.lastText(111), /sudah terhubung/i, "pengiriman ulang update tidak membingungkan");
+    await user.say(999, `/start ${token}`);
+    assert.match(bot.lastText(999), /tidak berlaku/i, "token sekali pakai");
+
+    const bd = await loginReady(server, "asprak.bd");
+    await user.say(111, `/start ${await startToken(bd)}`);
+    assert.equal((await state(bd)).telegramLinked, false, "satu Telegram satu akun");
+
+    const expired = await startToken(bd);
+    await sql("UPDATE channel_links SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 SECOND)");
+    await user.say(222, `/start ${expired}`);
+    assert.equal((await state(bd)).telegramLinked, false, "token kedaluwarsa");
+
+    assert.equal((await asprak.request("DELETE", "/api/me/channels/telegram", {})).status, 200);
+    assert.deepEqual([(await state()).telegramLinked, (await state()).notifyTelegram], [false, false]);
+  } finally {
+    await server.stop();
+    await bot.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: tombol setujui lewat core yang sama; pengirim salah dan format salah ditolak; sekali saja di semua kanal", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  const mail = await startFakeBrevo();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await sql("DELETE FROM grade_audit_log");
+  await clearChannels();
+  await verifyEmail("asprak.if", "asprak@kampus.test");
+  await linkTelegram("asprak.if", 111);
+  await linkTelegram("dosen.koordinator", 222);
+  const server = await startServer({ ...ai.env, ...mail.env, ...bot.env });
+  const user = telegramUser(server);
+  const state = async () => (await mySub());
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    assert.equal(mail.sent.length, 1, "kanal email ikut dicentang");
+    const [mine] = bot.messages(111);
+    const [theirs] = bot.messages(222);
+    assert.match(mine.text, /Draf Nilai\s*: 88/);
+    assert.equal(mine.link_preview_options.is_disabled, true);
+    const buttons = mine.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(buttons.map((b) => b.text), ["Setujui Draf Nilai", "Ubah Nilai"]);
+    const approve = buttons[0].callback_data;
+
+    await user.press(333, approve, mine.sentId);
+    await user.press(222, approve, theirs.sentId);
+    assert.equal((await state()).is_validated, 0, "tombol milik pengelola lain atau chat tak dikenal");
+    await user.say(111, "oke deh", mine.sentId);
+    assert.match(bot.lastText(111), /NILAI: 85/);
+    await user.say(111, "NILAI: 101", mine.sentId);
+    assert.equal((await state()).is_validated, 0, "format atau rentang salah");
+
+    bot.calls.length = 0;
+    assert.equal((await user.press(111, approve, mine.sentId)).status, 200);
+    let row = await state();
+    assert.deepEqual([row.is_validated, Number(row.final_score), row.feedback, row.graded_by], [1, 88, "Catatan dari AI.", "Asprak IF Uji (Tervalidasi)"]);
+    await settle();
+    const closed = bot.calls.filter((c) => c.method === "editMessageReplyMarkup").map((c) => String(c.chat_id));
+    assert.deepEqual([...new Set(closed)].sort(), ["111", "222"], "tombol di semua pesan dihapus");
+
+    await user.press(111, approve, mine.sentId);
+    assert.match(bot.lastText(111), /sudah divalidasi/i, "pengiriman ulang webhook");
+    await user.say(222, "NILAI: 40", theirs.sentId);
+    assert.match(bot.lastText(222), /sudah divalidasi oleh Asprak IF Uji/i);
+    row = await state();
+    assert.equal(Number(row.final_score), 88);
+    const audit = await sql("SELECT actor, action, channel FROM grade_audit_log");
+    assert.deepEqual(audit.map((a) => [a.actor, a.action, a.channel]), [["asprak.if", "validate", "telegram"]]);
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
+    await mail.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: ubah nilai lewat reply pada kelompok berdraf gagal dan berbonus; pesan basi dan wewenang dicabut ditolak", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await clearChannels();
+  await linkTelegram("asprak.if", 111);
+  await sql("UPDATE assignments SET is_group_task=1 WHERE id='asg-if'");
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000011', 'Anggota Dua', 'IF-50-REG-04')");
+  await sql("INSERT INTO quiz_bonus (id, assignment_id, week, student_class, prodi) VALUES ('qb-t', 'asg-if', 1, 'IF-50-REG-04', 'informatika')");
+  await sql("INSERT INTO quiz_bonus_entries (id, quiz_bonus_id, rank_no, student_nim, behavior, points) VALUES ('qb-t-r1', 'qb-t', 1, '9900000001', 'points', 5)");
+  ai.mode = "error";
+  const server = await startServer({ ...ai.env, ...bot.env, AI_RETRY_DELAYS_MS: "" });
+  const user = telegramUser(server);
+  const group = async (body) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries({ assignmentId: "asg-if", studentNim: "9900000001", studentPin: "123456", groupMemberNims: '["9900000011"]' })) form.append(k, v);
+    form.append("pdfFile", new Blob([`%PDF-1.4\n${body}`]), "laporan.pdf");
+    assert.equal((await fetch(`${server.url}/api/submissions`, { method: "POST", body: form })).status, 200);
+    await gradedSub(["DONE", "FAILED"]);
+    await settle();
+  };
+  const rows = () => sql("SELECT student_nim, is_validated, final_score, feedback FROM submissions ORDER BY student_nim");
+  try {
+    await group("satu");
+    assert.equal(bot.messages(111).length, 1);
+    const [message] = bot.messages(111);
+    const buttons = message.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(buttons.map((b) => b.text), ["Ubah Nilai"], "tanpa Draf Nilai tidak ada tombol setujui");
+    await user.say(111, "SETUJU", message.sentId);
+    assert.match(bot.lastText(111), /Belum ada Draf Nilai/);
+
+    await user.press(111, buttons[0].callback_data, message.sentId);
+    const prompt = bot.messages(111).at(-1);
+    assert.equal(prompt.reply_markup.force_reply, true);
+    // Sisa bonus dari pengumpulan sebelumnya tidak boleh membuat NILAI dibaca sebagai nilai akhir.
+    await sql("UPDATE submissions SET quiz_rank=1, quiz_bonus=5 WHERE student_nim='9900000001'");
+    await user.say(111, "nilai: 70\nRapikan flowchart.\nLengkapi analisis.", prompt.sentId);
+    assert.deepEqual(
+      (await rows()).map((r) => [r.is_validated, Number(r.final_score), r.feedback]),
+      [[1, 75, "Rapikan flowchart.\nLengkapi analisis."], [1, 70, "Rapikan flowchart.\nLengkapi analisis."]],
+      "berlaku untuk kelompok; bonus quiz diterapkan per anggota"
+    );
+
+    await sql("DELETE FROM quiz_bonus_entries");
+    await sql("UPDATE submissions SET resubmit_unlocked_at=UTC_TIMESTAMP(), quiz_rank=NULL, quiz_bonus=NULL, quiz_base_score=NULL");
+    await group("dua");
+    const stale = bot.messages(111).findLast((m) => m.reply_markup?.inline_keyboard);
+    ai.mode = "ok";
+    await group("tiga");
+    await user.say(111, "NILAI: 60", stale.sentId);
+    assert.match(bot.lastText(111), /sudah berubah/i);
+    assert.equal((await rows())[0].is_validated, 0, "pesan basi ditolak");
+
+    const fresh = bot.messages(111).findLast((m) => m.reply_markup?.inline_keyboard);
+    await sql("UPDATE users SET assigned_classes='[\"05-01\"]' WHERE username='asprak.if'");
+    await user.say(111, "SETUJU", fresh.sentId);
+    await user.press(111, fresh.reply_markup.inline_keyboard[0][0].callback_data, fresh.sentId);
+    assert.equal((await rows())[0].is_validated, 0, "kehilangan wewenang kelas");
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
+    await clearChannels();
+  }
+});
+
+test("balasan email lewat Worker dan webhook memvalidasi sekali; pengirim atau secret salah ditolak; lintas kanal ditolak", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  const mail = await startFakeBrevo();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await sql("DELETE FROM grade_audit_log");
+  await clearChannels();
+  await verifyEmail("asprak.if", "asprak@kampus.test");
+  await linkTelegram("dosen.koordinator", 222);
+  await sql("UPDATE users SET must_change_password=0 WHERE username='asprak.if'");
+  const server = await startServer({ ...ai.env, ...mail.env, ...bot.env, MAIL_REPLY_TO: "validasi@portal.test", EMAIL_WEBHOOK_SECRET: "rahasia-email" });
+  const hook = (body, secret = "rahasia-email") =>
+    fetch(`${server.url}/api/webhooks/email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Webhook-Secret": secret },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    const [sent] = mail.sent;
+    assert.match(sent.replyTo, /^validasi\+\d+\.[0-9a-f]{32}@portal\.test$/);
+    assert.ok(sent.replyTo.split("@")[0].length <= 64, "batas bagian lokal alamat email");
+    assert.match(sent.text, /^=== Balas di atas garis ini ===\n/);
+    assert.match(sent.text, /NILAI: 85/);
+    assert.ok(!/Balas di atas/.test(bot.messages(222)[0].text), "petunjuk email tidak muncul di Telegram");
+
+    const reply = { from: "asprak@kampus.test", to: sent.replyTo, text: "SETUJU" };
+    for (const secret of ["", "salah"]) assert.equal((await hook(reply, secret)).status, 401, `secret "${secret}"`);
+    const forged = reply.to.replace(/\.[0-9a-f]{32}@/, `.${"0".repeat(32)}@`);
+    for (const bad of [{ to: forged }, { to: "validasi@portal.test" }, { from: "dosen@kampus.test" }, { from: undefined }]) {
+      assert.equal((await hook({ ...reply, ...bad })).status, 403, JSON.stringify(bad));
+    }
+    const help = await (await hook({ ...reply, text: "baik pak" })).json();
+    assert.match(help.data.message, /NILAI: 85/);
+    assert.equal((await mySub()).is_validated, 0);
+
+    // Jalur utuh: email mentah -> Worker -> webhook portal.
+    const outcome = { replies: [], rejected: null };
+    const raw = [
+      "Authentication-Results: mx.cloudflare.net; dmarc=pass",
+      "From: Asprak <ASPRAK@kampus.test>",
+      "Subject: Re: Validasi",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "nilai: 80\r\nRapikan flowchart.\r\n\r\nPada Sab, 26 Des 2026 pukul 21.00 Portal <n@portal.test> menulis:\r\n> === Balas di atas garis ini ===",
+    ].join("\r\n");
+    await emailWorker.email(
+      { to: reply.to, raw: new TextEncoder().encode(raw), setReject: (r) => (outcome.rejected = r), reply: async (m) => outcome.replies.push(m) },
+      { PORTAL_WEBHOOK_URL: `${server.url}/api/webhooks/email`, EMAIL_WEBHOOK_SECRET: "rahasia-email" }
+    );
+    assert.equal(outcome.rejected, null);
+    assert.match(outcome.replies[0].text, /Nilai Mhs Informatika: 80/);
+    const row = await mySub();
+    assert.deepEqual([row.is_validated, Number(row.final_score), row.feedback], [1, 80, "Rapikan flowchart."]);
+
+    const again = await (await hook({ ...reply, text: "NILAI: 10" })).json();
+    assert.match(again.data.message, /sudah divalidasi oleh Asprak IF Uji/);
+    const user = telegramUser(server);
+    await user.say(222, "SETUJU", bot.messages(222)[0].sentId);
+    assert.match(bot.lastText(222), /sudah divalidasi/);
+    assert.equal(Number((await mySub()).final_score), 80);
+    const audit = await sql("SELECT actor, action, channel FROM grade_audit_log");
+    assert.deepEqual(audit.map((a) => [a.actor, a.action, a.channel]), [["asprak.if", "validate", "email"]]);
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
+    await mail.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: tombol dihapus saat Laporan divalidasi di luar jalur penilaian, mis. bonus quiz", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await clearChannels();
+  await linkTelegram("asprak.if", 111);
+  const server = await startServer({ ...ai.env, ...bot.env });
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    const [message] = bot.messages(111);
+    const admin = await loginReady(server, "admin");
+    const res = await admin.request("POST", "/api/quiz-bonus", quiz("asg-if", "IF-50-REG-04", "9900000001"));
+    assert.equal(res.status, 200, res.text);
+    await settle();
+    assert.deepEqual(
+      bot.calls.filter((c) => c.method === "editMessageReplyMarkup").map((c) => c.message_id),
+      [message.sentId]
+    );
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: skrip pendaftaran webhook mengirim alamat portal dan secret", async () => {
+  const bot = await startFakeTelegram();
+  const run = (env) =>
+    new Promise((resolve) =>
+      execFile(process.execPath, ["scripts/set_telegram_webhook.js"], { cwd: ROOT, env: { ...process.env, ...bot.env, ...env } }, (err) => resolve(err?.code ?? 0))
+    );
+  try {
+    assert.equal(await run({ PORTAL_ORIGIN: "http://portal.test" }), 1, "Telegram hanya menerima HTTPS");
+    assert.equal(bot.calls.length, 0);
+    assert.equal(await run({}), 0);
+    const [set] = bot.calls;
+    assert.deepEqual(
+      [set.method, set.url, set.secret_token, set.allowed_updates],
+      ["setWebhook", "https://portal.test/api/webhooks/telegram", "rahasia-webhook", ["message", "callback_query"]]
+    );
+  } finally {
+    await bot.close();
+  }
+});
+
+test("notifikasi mahasiswa (bila diaktifkan): nilai dan deadline ke penerima benar; sekali saja; bisa ditolak; kanal gagal tidak menggagalkan aksi", async () => {
   await seedUpload();
   await sql("DELETE FROM notifications");
   await sql("INSERT INTO students (nim, name, class, email) VALUES ('9900000012', 'Belum Kumpul', 'IF-50-REG-04', 'belum@kampus.test'), ('9900000013', 'Menolak', 'IF-50-REG-04', 'tolak@kampus.test')");
   await sql("UPDATE students SET notify_enabled=0 WHERE nim='9900000013'");
-  const inbox = [];
-  const hook = { status: 200 };
-  const webhook = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (c) => (raw += c));
-    req.on("end", () => {
-      if (hook.status === 200) inbox.push(JSON.parse(raw));
-      res.writeHead(hook.status).end();
-    });
-  });
-  await new Promise((r) => webhook.listen(0, "127.0.0.1", r));
+  const mail = await startFakeBrevo();
   const ai = await startFakeAi();
-  const server = await startServer({ ...ai.env, NOTIFY_WEBHOOK_URL: `http://127.0.0.1:${webhook.address().port}`, NOTIFY_POLL_MS: "100", NOTIFY_RETRY_MS: "50" });
-  const settle = () => new Promise((r) => setTimeout(r, 700));
-  const sent = (event) => inbox.filter((n) => n.event === event).map((n) => n.to).sort();
+  const server = await startServer({ ...ai.env, ...mail.env, NOTIFY_STUDENTS: "1" });
+  const sent = (pattern) => mail.sent.filter((m) => pattern.test(m.subject)).map((m) => m.to).sort();
   try {
     const asprak = await loginReady(server, "asprak.if");
-    await sql("UPDATE users SET email='asprak@kampus.test' WHERE username='asprak.if'");
-    await sql("UPDATE users SET email='bd@kampus.test' WHERE username='asprak.bd'");
     const anon = client(server);
     assert.equal((await anon.request("POST", "/api/student/contact", { nim: "9900000001", pin: "000000", email: "x@y.test" })).status, 401);
     assert.equal((await anon.request("POST", "/api/student/contact", { nim: "9900000001", pin: "123456", email: "bukan-email" })).status, 400);
@@ -2981,20 +3568,15 @@ test("notifikasi: nilai, pengumpulan ulang, dan deadline ke penerima benar; seka
 
     await sql("UPDATE assignments SET deadline=DATE_ADD(UTC_TIMESTAMP(), INTERVAL 2 HOUR) WHERE id='asg-if'");
     await settle();
-    assert.deepEqual(sent("deadline"), ["belum@kampus.test", "mhs@kampus.test"], "penolak tidak dikirimi; tiap orang sekali");
+    assert.deepEqual(sent(/Deadline/), ["belum@kampus.test", "mhs@kampus.test"], "penolak tidak dikirimi; tiap orang sekali");
 
     assert.equal((await sendReport(server, "laporan")).status, 200);
     const { id } = await gradedSub(["DONE"]);
     for (let i = 0; i < 2; i++) assert.equal((await asprak.request("PUT", `/api/submissions/${id}/grade`, { finalScore: 80, feedback: "a" })).status, 200);
     await settle();
-    assert.deepEqual(sent("graded"), ["mhs@kampus.test"]);
+    assert.deepEqual(sent(/divalidasi/), ["mhs@kampus.test"]);
 
-    assert.equal((await asprak.request("POST", `/api/submissions/${id}/unlock-resubmit`)).status, 200);
-    assert.equal((await sendReport(server, "laporan revisi")).status, 200);
-    await settle();
-    assert.deepEqual(sent("resubmitted"), ["asprak@kampus.test"]);
-
-    hook.status = 500;
+    mail.status = 500;
     assert.equal((await asprak.request("PUT", `/api/submissions/${id}/grade`, { finalScore: 90, feedback: "b" })).status, 200, "kanal gagal tidak menggagalkan penilaian");
     await settle();
     const [failed] = await sql("SELECT status, attempts, error FROM notifications ORDER BY id DESC LIMIT 1");
@@ -3003,9 +3585,7 @@ test("notifikasi: nilai, pengumpulan ulang, dan deadline ke penerima benar; seka
   } finally {
     await server.stop();
     await ai.close();
-    webhook.closeAllConnections();
-    webhook.close();
-    await sql("UPDATE users SET email=NULL");
+    await mail.close();
   }
 });
 

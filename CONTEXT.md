@@ -8,6 +8,18 @@ Portal praktikum untuk tugas pekanan dan asesmen onsite mahasiswa, dengan pengel
 Sebutan untuk satu tugas pekanan dalam rekap nilai, dinomori menurut week-nya. Satu week dengan lebih dari satu tugas menghasilkan beberapa Modul bernomor sama, masing-masing dengan nilainya sendiri.
 _Avoid_: Week sebagai judul kolom nilai, Asesmen Onsite
 
+**Laporan**:
+Berkas yang dikumpulkan mahasiswa atau kelompok untuk satu tugas pekanan. Pengumpulan ulang menggantikan Laporan sebelumnya.
+_Avoid_: Percobaan, jawaban
+
+**Draf Nilai**:
+Usulan nilai dan feedback dari sistem untuk satu Laporan, sudah termasuk potongan keterlambatan. Bukan nilai resmi dan tidak terlihat oleh mahasiswa.
+_Avoid_: Auto-grade, nilai AI, nilai sementara
+
+**Validasi**:
+Pengesahan nilai akhir dan catatan satu Laporan oleh pengelola yang berwenang atas kelasnya, dengan menyetujui Draf Nilai atau memberi nilai lain. Untuk Laporan kelompok berlaku bagi seluruh anggota.
+_Avoid_: Approval, revisi, Penilaian
+
 **Asesmen Onsite**:
 Satu asesmen praktik dengan paket soal, target kelas, kode akses, dan Mode Asesmen Onsite atau Take-home. Satu asesmen tetap satu paket; kelas atau waktu berbeda memakai asesmen terpisah.
 _Avoid_: Sesi, kuis, quiz, ujian online

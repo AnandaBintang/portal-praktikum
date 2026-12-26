@@ -11,7 +11,8 @@ const IDLE_MINUTES = Number(process.env.SESSION_IDLE_MINUTES) || 480;
 const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const MANAGER_ROLES = new Set(["admin", "dosen", "asprak"]);
 
-const hashToken = (token) => createHash("sha256").update(token).digest("hex");
+/** Token acak disimpan sebagai hash saja. */
+export const hashToken = (token) => createHash("sha256").update(token).digest("hex");
 
 export async function createSession(userId) {
   const token = randomBytes(32).toString("base64url");

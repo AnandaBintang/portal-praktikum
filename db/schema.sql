@@ -106,7 +106,14 @@ CREATE TABLE IF NOT EXISTS users (
   assigned_classes JSON NULL,
   must_change_password TINYINT(1) NOT NULL DEFAULT 0,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
-  email VARCHAR(255) NULL
+  email VARCHAR(255) NULL,
+  -- Email yang dibuktikan pemiliknya lewat kode; hanya ke sini pesan validasi dikirim.
+  verified_email VARCHAR(255) NULL,
+  notify_email TINYINT(1) NOT NULL DEFAULT 0,
+  telegram_chat_id VARCHAR(32) NULL,
+  notify_telegram TINYINT(1) NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_users_telegram (telegram_chat_id),
+  UNIQUE KEY uq_users_verified_email (verified_email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Sesi pengelola. id = SHA-256 (hex) dari token cookie; token asli tidak disimpan.
@@ -237,6 +244,7 @@ CREATE TABLE IF NOT EXISTS grade_audit_log (
   actor VARCHAR(64) NOT NULL,
   actor_name VARCHAR(255) NOT NULL DEFAULT '',
   action VARCHAR(32) NOT NULL,
+  channel VARCHAR(16) NULL,
   target_type VARCHAR(16) NOT NULL,
   target_id VARCHAR(64) NOT NULL,
   student_nim VARCHAR(32) NOT NULL,
@@ -260,7 +268,8 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at DATETIME(3) NOT NULL,
   event VARCHAR(32) NOT NULL,
   recipient VARCHAR(64) NOT NULL,
-  email VARCHAR(255) NOT NULL,
+  channel VARCHAR(16) NOT NULL DEFAULT 'email',
+  address VARCHAR(255) NOT NULL,
   subject VARCHAR(255) NOT NULL,
   body TEXT NOT NULL,
   status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
@@ -268,7 +277,38 @@ CREATE TABLE IF NOT EXISTS notifications (
   next_at DATETIME(3) NULL,
   sent_at DATETIME(3) NULL,
   error VARCHAR(500) NULL,
+  validation_request_id BIGINT UNSIGNED NULL,
   INDEX idx_notif_queue (status, next_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Kode verifikasi atau token penautan yang sedang berjalan; satu per akun per kanal.
+CREATE TABLE IF NOT EXISTS channel_links (
+  user_id VARCHAR(64) NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  secret_hash CHAR(64) NOT NULL,
+  address VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL,
+  expires_at DATETIME NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, kind),
+  CONSTRAINT fk_links_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Satu permintaan Validasi per Laporan, pengelola, dan versi Draf Nilai.
+CREATE TABLE IF NOT EXISTS validation_requests (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  submission_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  version CHAR(64) NOT NULL,
+  file_path VARCHAR(500) NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  telegram_chat_id VARCHAR(32) NULL,
+  telegram_message_id BIGINT NULL,
+  telegram_prompt_id BIGINT NULL,
+  INDEX idx_request_telegram (telegram_chat_id),
+  UNIQUE KEY uq_validation_request (submission_id, user_id, version),
+  CONSTRAINT fk_request_submission FOREIGN KEY (submission_id) REFERENCES submissions (id) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT fk_request_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Indikasi kemiripan antar laporan (hardening-audit#24). Sinyal pasif; tidak menyentuh nilai.

@@ -1,6 +1,7 @@
 /** Akses tabel users untuk autentikasi pengelola. */
 import { randomBytes } from "node:crypto";
 import { getPool } from "./db.js";
+import { MANAGER_ROLES } from "./sessions.js";
 import { userFromRow } from "./mysqlRead.js";
 import { hashPassword, isHashed } from "./passwords.js";
 
@@ -73,6 +74,27 @@ export async function lockLegacyPasswords() {
 
 const account = (row) => ({ ...userFromRow(row), email: row.email ?? "", active: Boolean(row.is_active) });
 
+// Akun yang boleh bertindak lewat kanal luar (email, Telegram): aktif dan sudah mengganti password awal.
+const CHANNEL_STAFF = "SELECT * FROM users WHERE is_active = 1 AND must_change_password = 0";
+const channelStaff = (row) => ({
+  ...userFromRow(row),
+  verifiedEmail: row.verified_email,
+  notifyEmail: Boolean(row.notify_email),
+  telegramChatId: row.telegram_chat_id,
+  notifyTelegram: Boolean(row.notify_telegram),
+});
+
+export async function listChannelStaff() {
+  const [rows] = await getPool().query(CHANNEL_STAFF);
+  return rows.filter((r) => MANAGER_ROLES.has(r.role)).map(channelStaff);
+}
+
+/** null bila akun tidak ada atau tidak boleh memakai kanal luar. */
+export async function findChannelStaff(id) {
+  const [[row]] = await getPool().query(`${CHANNEL_STAFF} AND id = ?`, [id]);
+  return row && MANAGER_ROLES.has(row.role) ? channelStaff(row) : null;
+}
+
 export async function listUsers() {
   const [rows] = await getPool().query("SELECT * FROM users ORDER BY username");
   return rows.map(account);
@@ -96,15 +118,14 @@ export async function createUser({ username, password, name, role, prodi, assign
 /** null bila akun tidak ada. Menonaktifkan sekaligus mengakhiri sesinya. */
 export async function updateUser(id, { name, role, prodi, assignedClasses, active, email }) {
   const pool = getPool();
-  const [result] = await pool.execute("UPDATE users SET name=?, role=?, prodi=?, assigned_classes=?, is_active=?, email=? WHERE id=?", [
-    name,
-    role,
-    JSON.stringify(prodi),
-    JSON.stringify(assignedClasses),
-    active ? 1 : 0,
-    email,
-    id,
-  ]);
+  // Email yang diganti admin belum dibuktikan pemiliknya. Urutan SET penting: notify_email membaca verified_email baru.
+  const [result] = await pool.execute(
+    `UPDATE users SET name=?, role=?, prodi=?, assigned_classes=?, is_active=?, email=?,
+       verified_email = IF(verified_email = ?, verified_email, NULL),
+       notify_email = IF(verified_email IS NULL, 0, notify_email)
+     WHERE id=?`,
+    [name, role, JSON.stringify(prodi), JSON.stringify(assignedClasses), active ? 1 : 0, email, email, id]
+  );
   if (result.affectedRows === 0) return null;
   if (!active) await pool.execute("DELETE FROM sessions WHERE user_id = ?", [id]);
   return (await listUsers()).find((u) => u.id === id);
