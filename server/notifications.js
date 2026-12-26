@@ -1,16 +1,20 @@
 /**
  * Notifikasi: peristiwa dimasukkan ke antrean (kunci unik mencegah ganda), dikirim di latar belakang
- * lewat kanal webhook (NOTIFY_WEBHOOK_URL). Tanpa kanal, fitur ini tidak mencatat apa pun.
+ * lewat email (Brevo). Tanpa kanal, tidak ada yang dicatat.
  * Kegagalan di sini tidak pernah menggagalkan aksi utama.
  */
-import { filterAssignmentsForStudent } from "./authLogic.js";
+import { filterAssignmentsForStudent, isClassAuthorized } from "./authLogic.js";
 import { getPool } from "./db.js";
+import { mailConfigured, sendEmail } from "./mailer.js";
 import { loadAssignments } from "./mysqlRead.js";
 import { ensureSettings, prodiForClass } from "./settings.js";
+import { listChannelStaff } from "./userStore.js";
+import { createRequest, draftChannels, draftMessage } from "./validationRequests.js";
 
 const MAX_ATTEMPTS = 3;
-const channel = () => process.env.NOTIFY_WEBHOOK_URL || "";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Email mahasiswa mati kecuali diminta, agar kuota pengirim dipakai untuk pengelola.
+const studentNotices = () => mailConfigured() && process.env.NOTIFY_STUDENTS === "1";
 
 /** null = dikosongkan; undefined = tidak valid. */
 export function parseEmail(value) {
@@ -39,23 +43,23 @@ export async function setContact(nim, { email, notifyEnabled }) {
 }
 
 /** Penerima tanpa alamat tidak dimasukkan. */
-async function enqueue({ key, event, recipient, email, subject, body }) {
-  if (!email) return;
+async function enqueue({ key, event, recipient, channel = "email", address, subject = "", body = "", requestId = null }) {
+  if (!address) return;
   await getPool().execute(
-    `INSERT IGNORE INTO notifications (dedupe_key, created_at, event, recipient, email, subject, body)
-     VALUES (?, UTC_TIMESTAMP(3), ?, ?, ?, ?, ?)`,
-    [key, event, recipient, email, subject.slice(0, 255), body]
+    `INSERT IGNORE INTO notifications (dedupe_key, created_at, event, recipient, channel, address, subject, body, validation_request_id)
+     VALUES (?, UTC_TIMESTAMP(3), ?, ?, ?, ?, ?, ?, ?)`,
+    [key, event, recipient, channel, address, subject.slice(0, 255), body, requestId]
   );
 }
 
 async function studentRecipient(nim) {
   const contact = await getContact(nim);
-  return contact.notifyEnabled ? { recipient: nim, email: contact.email } : { recipient: nim, email: "" };
+  return { recipient: nim, address: contact.notifyEnabled ? contact.email : "" };
 }
 
 /** Jalankan penyusunan notifikasi; galat hanya dicatat. */
-async function safely(task) {
-  if (!channel()) return;
+async function safely(enabled, task) {
+  if (!enabled) return;
   try {
     await task();
     wake();
@@ -64,9 +68,28 @@ async function safely(task) {
   }
 }
 
+/**
+ * Draf Nilai siap (atau gagal final): minta Validasi ke pengelola kelasnya.
+ * `submissions` = satu Laporan beserta anggota kelompoknya; hanya satu pesan per pengelola.
+ */
+export const notifyDraft = (submissions) =>
+  safely(true, async () => {
+    const open = submissions.filter((s) => !s.isValidated && s.aiStatus !== "QUEUED" && s.aiStatus !== "GRADING");
+    const target = open.find((s) => s.isGroupLeader) ?? open[0];
+    if (!target) return;
+    for (const staff of await listChannelStaff()) {
+      const channels = draftChannels(staff);
+      if (!channels.length || !isClassAuthorized(staff, target.studentClass)) continue;
+      const requestId = await createRequest(target, staff.id);
+      for (const { channel, address } of channels) {
+        await enqueue({ key: `draft:${requestId}:${channel}`, event: "draft", recipient: staff.username, channel, address, requestId });
+      }
+    }
+  });
+
 /** Nilai yang baru divalidasi atau berubah setelah divalidasi. */
 export const notifyGraded = (before, after) =>
-  safely(async () => {
+  safely(studentNotices(), async () => {
     const prior = new Map(before.map((s) => [s.id, s]));
     for (const s of after) {
       const old = prior.get(s.id);
@@ -82,7 +105,7 @@ export const notifyGraded = (before, after) =>
   });
 
 export const notifyOnsiteGraded = (assessment, previous, attempt) =>
-  safely(async () => {
+  safely(studentNotices(), async () => {
     if (previous.status === "VALIDATED" && previous.finalScore === attempt.finalScore) return;
     await enqueue({
       key: `onsite:${attempt.id}:${Date.parse(attempt.validatedAt) || 0}:${attempt.finalScore}`,
@@ -91,29 +114,6 @@ export const notifyOnsiteGraded = (assessment, previous, attempt) =>
       subject: `Nilai ${assessment.title} sudah divalidasi`,
       body: `Halo ${attempt.studentName}, nilai asesmen "${assessment.title}" sudah divalidasi. Lihat di halaman Cek Tugas.`,
     });
-  });
-
-/** Laporan yang sudah dinilai dikumpulkan ulang: beri tahu asprak/dosen kelas itu. */
-export const notifyResubmitted = (graded, assignmentTitle, submittedAt) =>
-  safely(async () => {
-    const [users] = await getPool().query(
-      "SELECT username, email, prodi, assigned_classes FROM users WHERE role IN ('asprak','dosen') AND is_active = 1 AND email IS NOT NULL"
-    );
-    const list = (v) => (typeof v === "string" ? JSON.parse(v) : v) ?? [];
-    for (const s of graded) {
-      for (const user of users) {
-        const classes = list(user.assigned_classes);
-        if (!list(user.prodi).includes(prodiForClass(s.studentClass)) || !(classes.includes("*") || classes.includes(s.studentClass))) continue;
-        await enqueue({
-          key: `resubmit:${s.id}:${Date.parse(submittedAt)}:${user.username}`,
-          event: "resubmitted",
-          recipient: user.username,
-          email: user.email,
-          subject: `Pengumpulan ulang: ${s.studentName} (${s.studentClass})`,
-          body: `${s.studentName} (${s.studentNim}) mengumpulkan ulang "${assignmentTitle}" yang sudah dinilai. Perlu ditinjau lagi.`,
-        });
-      }
-    }
   });
 
 /** Pengingat untuk yang belum mengumpulkan menjelang deadline; sekali per mahasiswa per tugas. */
@@ -132,7 +132,7 @@ async function enqueueDeadlineReminders() {
         key: `deadline:${asg.id}:${s.nim}`,
         event: "deadline",
         recipient: s.nim,
-        email: s.email,
+        address: s.email,
         subject: `Deadline mendekat: ${asg.title}`,
         body: `Halo ${s.name}, "${asg.title}" belum Anda kumpulkan. Deadline ${new Date(asg.deadline).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB.`,
       });
@@ -148,16 +148,13 @@ async function deliverPending() {
   );
   for (const n of rows) {
     try {
-      const res = await fetch(channel(), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(process.env.NOTIFY_WEBHOOK_TOKEN && { Authorization: `Bearer ${process.env.NOTIFY_WEBHOOK_TOKEN}` }),
-        },
-        body: JSON.stringify({ event: n.event, recipient: n.recipient, to: n.email, subject: n.subject, body: n.body }),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) throw new Error(`Kanal menjawab ${res.status}`);
+      // Pesan Draf Nilai disusun saat dikirim; yang sudah basi (mis. sudah divalidasi) tidak jadi dikirim.
+      const message = n.validation_request_id ? await draftMessage(n) : { subject: n.subject, text: n.body };
+      if (!message) {
+        await pool.execute("UPDATE notifications SET status = 'SKIPPED' WHERE id = ?", [n.id]);
+        continue;
+      }
+      await sendEmail({ to: n.address, ...message });
       await pool.execute("UPDATE notifications SET status = 'SENT', sent_at = UTC_TIMESTAMP(3), attempts = attempts + 1, error = NULL WHERE id = ?", [n.id]);
     } catch (err) {
       const attempts = n.attempts + 1;
@@ -186,10 +183,10 @@ function wake() {
 }
 
 export function startNotifier() {
-  if (!channel()) return console.log("Notifikasi nonaktif (NOTIFY_WEBHOOK_URL kosong).");
+  if (!mailConfigured()) return console.log("Notifikasi nonaktif (BREVO_API_KEY/MAIL_FROM kosong).");
   const tick = () =>
     ensureSettings()
-      .then(enqueueDeadlineReminders)
+      .then(() => (studentNotices() ? enqueueDeadlineReminders() : null))
       .catch((err) => console.error("Pengingat deadline:", err.message))
       .finally(wake);
   setInterval(tick, Number(process.env.NOTIFY_POLL_MS) || 60_000).unref();

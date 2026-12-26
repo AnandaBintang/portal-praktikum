@@ -16,6 +16,8 @@ import { countStudentsByClass, countSubmissions, loadMonitoringPage } from "./se
 import { canManageAssignment, filterAssignmentsForStudent, filterByAuthorizedClass, filterAssignmentsForUser, isClassAuthorized, isProdiAuthorized } from "./server/authLogic.js";
 import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
+import channelRouter from "./server/channelRoutes.js";
+import { openReportLink } from "./server/validationRequests.js";
 import { ensureSettings, getSettings, parseSettings, prodiClasses, saveSettings } from "./server/settings.js";
 import { listAudit } from "./server/gradeAudit.js";
 import { createArchive } from "./server/backup.js";
@@ -23,7 +25,7 @@ import { adminDbConfig } from "./server/migrate.js";
 import { listSimilarity } from "./server/similarity.js";
 import { exclusive } from "./server/submissionLock.js";
 import { validateSubmission } from "./server/validation.js";
-import { getContact, loadContacts, notifyResubmitted, parseEmail, setContact, startNotifier } from "./server/notifications.js";
+import { getContact, loadContacts, notifyDraft, parseEmail, setContact, startNotifier } from "./server/notifications.js";
 import { corsMiddleware, securityHeaders } from "./server/security.js";
 import { loadOptionalManager, requireManager } from "./server/sessions.js";
 import {
@@ -207,6 +209,7 @@ app.put("/api/settings", requireManager, async (req, res) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/users", userRouter);
+app.use("/api/me/channels", channelRouter);
 // Arsip semester: seluruh tabel dan berkas unggahan dalam satu unduhan.
 app.post("/api/archive", requireManager, async (req, res, next) => {
   if (req.user.role !== "admin") return res.status(403).json({ success: false, message: "Hanya Admin yang dapat membuat arsip." });
@@ -802,6 +805,13 @@ app.get("/api/submissions/:id/file", requireManager, async (req, res) => {
   sendStoredFile(res, SUBMISSIONS_DIR, sub.filePath, sub.fileName);
 });
 
+// Laporan dari tautan pesan validasi: tanpa login, hanya selagi belum divalidasi dan berkasnya belum diganti.
+app.get("/api/validation/:token/file", async (req, res) => {
+  const found = await openReportLink(req.params.token);
+  if (!found) return res.status(404).json({ success: false, message: "Tautan sudah tidak berlaku." });
+  sendStoredFile(res, SUBMISSIONS_DIR, found.submission.filePath, found.submission.fileName);
+});
+
 app.post("/api/submissions/:id/file", async (req, res) => {
   const student = await authenticateStudent(req, res, req.body?.nim, req.body?.pin);
   if (!student) return;
@@ -989,8 +999,6 @@ app.post("/api/submissions", uploadSubmission.single("pdfFile"), verifySubmissio
       actor: { username: `mahasiswa:${student.nim}`, name: student.name },
       action: "resubmit",
     });
-    const graded = submissionsBefore.filter((s) => s.isValidated);
-    if (graded.length) await notifyResubmitted(graded, asg.title, submittedAt);
     // Draf (dan bonus quiz yang menunggu draf) diisi di latar belakang; baris sudah berstatus QUEUED.
     await enqueueGrading(touchedIds).catch((err) => console.error(`[${req.id}] Antrean penilaian:`, err.message));
 
@@ -1115,6 +1123,7 @@ app.post("/api/submissions/:id/on-time", requireManager, exclusive(async (req, r
   };
 
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: req.user, action: "on_time" });
+  await notifyDraft([submissions[index]]); // potongan hilang, Draf Nilai berubah
   res.json({ success: true, data: presentSubmission(submissions[index]) });
 }));
 
