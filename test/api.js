@@ -18,6 +18,7 @@ import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { hashPassword } from "../server/passwords.js";
 import { createBackup, restoreBackup } from "../server/backup.js";
 import { connect, listMigrations, migrate, migrationStatus, splitStatements } from "../server/migrate.js";
+import emailWorker from "../workers/email-inbound/src/index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -3405,6 +3406,82 @@ test("telegram: ubah nilai lewat reply pada kelompok berdraf gagal dan berbonus;
     await server.stop();
     await ai.close();
     await bot.close();
+    await clearChannels();
+  }
+});
+
+test("balasan email lewat Worker dan webhook memvalidasi sekali; pengirim atau secret salah ditolak; lintas kanal ditolak", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  const mail = await startFakeBrevo();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await sql("DELETE FROM grade_audit_log");
+  await clearChannels();
+  await verifyEmail("asprak.if", "asprak@kampus.test");
+  await linkTelegram("dosen.koordinator", 222);
+  await sql("UPDATE users SET must_change_password=0 WHERE username='asprak.if'");
+  const server = await startServer({ ...ai.env, ...mail.env, ...bot.env, MAIL_REPLY_TO: "validasi@portal.test", EMAIL_WEBHOOK_SECRET: "rahasia-email" });
+  const hook = (body, secret = "rahasia-email") =>
+    fetch(`${server.url}/api/webhooks/email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Webhook-Secret": secret },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    const [sent] = mail.sent;
+    assert.match(sent.replyTo, /^validasi\+\d+\.[0-9a-f]{32}@portal\.test$/);
+    assert.ok(sent.replyTo.split("@")[0].length <= 64, "batas bagian lokal alamat email");
+    assert.match(sent.text, /^=== Balas di atas garis ini ===\n/);
+    assert.match(sent.text, /NILAI: 85/);
+    assert.ok(!/Balas di atas/.test(bot.messages(222)[0].text), "petunjuk email tidak muncul di Telegram");
+
+    const reply = { from: "asprak@kampus.test", to: sent.replyTo, text: "SETUJU" };
+    for (const secret of ["", "salah"]) assert.equal((await hook(reply, secret)).status, 401, `secret "${secret}"`);
+    const forged = reply.to.replace(/\.[0-9a-f]{32}@/, `.${"0".repeat(32)}@`);
+    for (const bad of [{ to: forged }, { to: "validasi@portal.test" }, { from: "dosen@kampus.test" }, { from: undefined }]) {
+      assert.equal((await hook({ ...reply, ...bad })).status, 403, JSON.stringify(bad));
+    }
+    const help = await (await hook({ ...reply, text: "baik pak" })).json();
+    assert.match(help.data.message, /NILAI: 85/);
+    assert.equal((await mySub()).is_validated, 0);
+
+    // Jalur utuh: email mentah -> Worker -> webhook portal.
+    const outcome = { replies: [], rejected: null };
+    const raw = [
+      "Authentication-Results: mx.cloudflare.net; dmarc=pass",
+      "From: Asprak <ASPRAK@kampus.test>",
+      "Subject: Re: Validasi",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "nilai: 80\r\nRapikan flowchart.\r\n\r\nPada Sab, 26 Des 2026 pukul 21.00 Portal <n@portal.test> menulis:\r\n> === Balas di atas garis ini ===",
+    ].join("\r\n");
+    await emailWorker.email(
+      { to: reply.to, raw: new TextEncoder().encode(raw), setReject: (r) => (outcome.rejected = r), reply: async (m) => outcome.replies.push(m) },
+      { PORTAL_WEBHOOK_URL: `${server.url}/api/webhooks/email`, EMAIL_WEBHOOK_SECRET: "rahasia-email" }
+    );
+    assert.equal(outcome.rejected, null);
+    assert.match(outcome.replies[0].text, /Nilai Mhs Informatika: 80/);
+    const row = await mySub();
+    assert.deepEqual([row.is_validated, Number(row.final_score), row.feedback], [1, 80, "Rapikan flowchart."]);
+
+    const again = await (await hook({ ...reply, text: "NILAI: 10" })).json();
+    assert.match(again.data.message, /sudah divalidasi oleh Asprak IF Uji/);
+    const user = telegramUser(server);
+    await user.say(222, "SETUJU", bot.messages(222)[0].sentId);
+    assert.match(bot.lastText(222), /sudah divalidasi/);
+    assert.equal(Number((await mySub()).final_score), 80);
+    const audit = await sql("SELECT actor, action, channel FROM grade_audit_log");
+    assert.deepEqual(audit.map((a) => [a.actor, a.action, a.channel]), [["asprak.if", "validate", "email"]]);
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
+    await mail.close();
     await clearChannels();
   }
 });

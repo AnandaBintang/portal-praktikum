@@ -105,6 +105,23 @@ async function composeDraft({ request, submission: s }) {
   };
 }
 
+/**
+ * Email yang bisa dibalas: alamat balasan memuat token permintaan, petunjuk di atas, lalu garis batas
+ * agar kutipan mudah dibuang. Tanpa jalur masuk yang terkonfigurasi, pesan dikirim apa adanya.
+ */
+export function replyableEmail({ subject, text, requestId, canApprove }) {
+  const [local, domain] = String(process.env.MAIL_REPLY_TO || "").split("@");
+  if (!domain || !process.env.EMAIL_WEBHOOK_SECRET) return { subject, text };
+  const help = [
+    "=== Balas di atas garis ini ===",
+    "Validasi dengan membalas email ini, baris pertama salah satu dari:",
+    canApprove && "SETUJU      (memakai Draf Nilai)",
+    "NILAI: 85   (baris berikutnya menjadi catatan untuk mahasiswa)",
+    "",
+  ].filter((line) => typeof line === "string");
+  return { subject, replyTo: `${local}+${requestToken(requestId)}@${domain}`, text: [...help, text].join("\n") };
+}
+
 export async function sendTelegramDraft(chatId, { text, requestId, canApprove }) {
   const buttons = [
     canApprove && { text: "Setujui Draft Nilai", callback_data: `ok:${requestId}` },

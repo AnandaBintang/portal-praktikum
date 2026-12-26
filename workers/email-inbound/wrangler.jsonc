@@ -1,0 +1,12 @@
+// Deploy: pnpm --filter praktikum-email-inbound run deploy
+// Rahasia (sama dengan EMAIL_WEBHOOK_SECRET di .env portal):
+//   pnpm dlx wrangler secret put EMAIL_WEBHOOK_SECRET
+{
+  "name": "praktikum-email-inbound",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-26",
+  "observability": { "enabled": true },
+  // Aturan Email Routing dibuat Wrangler; subaddressing membuat validasi+<token>@ ikut cocok.
+  "addresses": ["validasi@star-project.web.id"],
+  "vars": { "PORTAL_WEBHOOK_URL": "https://lab.star-project.web.id/api/webhooks/email" }
+}

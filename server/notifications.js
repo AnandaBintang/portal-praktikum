@@ -10,7 +10,7 @@ import { loadAssignments } from "./mysqlRead.js";
 import { ensureSettings, prodiForClass } from "./settings.js";
 import { telegramConfigured } from "./telegram.js";
 import { listChannelStaff } from "./userStore.js";
-import { createRequest, draftChannels, draftMessage, sendTelegramDraft } from "./validationRequests.js";
+import { createRequest, draftChannels, draftMessage, replyableEmail, sendTelegramDraft } from "./validationRequests.js";
 
 const MAX_ATTEMPTS = 3;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -156,7 +156,7 @@ async function deliverPending() {
         continue;
       }
       if (n.channel === "telegram") await sendTelegramDraft(n.address, message);
-      else await sendEmail({ to: n.address, subject: message.subject, text: message.text });
+      else await sendEmail({ to: n.address, ...(n.validation_request_id ? replyableEmail(message) : message) });
       await pool.execute("UPDATE notifications SET status = 'SENT', sent_at = UTC_TIMESTAMP(3), attempts = attempts + 1, error = NULL WHERE id = ?", [n.id]);
     } catch (err) {
       const attempts = n.attempts + 1;

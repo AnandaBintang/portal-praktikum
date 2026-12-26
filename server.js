@@ -18,6 +18,7 @@ import authRouter from "./server/authRoutes.js";
 import userRouter from "./server/userRoutes.js";
 import channelRouter from "./server/channelRoutes.js";
 import telegramRouter from "./server/telegramRoutes.js";
+import emailRouter from "./server/emailRoutes.js";
 import { openReportLink } from "./server/validationRequests.js";
 import { ensureSettings, getSettings, parseSettings, prodiClasses, saveSettings } from "./server/settings.js";
 import { listAudit } from "./server/gradeAudit.js";
@@ -212,6 +213,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/users", userRouter);
 app.use("/api/me/channels", channelRouter);
 app.use("/api/webhooks/telegram", telegramRouter);
+app.use("/api/webhooks/email", emailRouter);
 // Arsip semester: seluruh tabel dan berkas unggahan dalam satu unduhan.
 app.post("/api/archive", requireManager, async (req, res, next) => {
   if (req.user.role !== "admin") return res.status(403).json({ success: false, message: "Hanya Admin yang dapat membuat arsip." });
