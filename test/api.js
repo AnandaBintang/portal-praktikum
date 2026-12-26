@@ -13,6 +13,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
 import { WebSocket } from "ws";
+import ExcelJS from "exceljs";
+import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { hashPassword } from "../server/passwords.js";
 import { createBackup, restoreBackup } from "../server/backup.js";
 import { connect, listMigrations, migrate, migrationStatus, splitStatements } from "../server/migrate.js";
@@ -465,6 +467,7 @@ const MANAGER_ROUTES = [
   ["POST", "/api/submissions/sub-1/on-time"],
   ["GET", "/api/rekap/csv"],
   ["GET", "/api/rekap/onsite-csv"],
+  ["GET", "/api/rekap/modul?class=IF-50-REG-04&format=csv"],
 ];
 
 test("route pengelola tugas pekanan menolak request tanpa sesi dengan 401", async () => {
@@ -3069,6 +3072,129 @@ test("arsip semester: admin mengunduh satu berkas dengan user DB hak minimum; re
     await sql("DROP USER IF EXISTS 'portal_dml_test'@'%'");
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(marker, { force: true });
+  }
+});
+
+/** Kelas IF dengan setiap kondisi isi sel: validasi, draf, tanpa nilai, belum kumpul (deadline lewat, belum, tanpa). */
+async function seedModulExport() {
+  await seedClasses();
+  for (const table of ["quiz_bonus", "submissions", "students", "assignments"]) await sql(`DELETE FROM ${table}`);
+  await sql(`INSERT INTO assignments (id, week, title, prodi, target_classes, deadline) VALUES
+    ('m-3', 3, 'Tanpa deadline', 'informatika', '["IF-50-REG-04"]', NULL),
+    ('m-2b', 2, 'Masih berjalan', 'informatika', '["*"]', '2099-01-01 00:00:00'),
+    ('m-2a', 2, 'Sudah lewat', 'informatika', '["IF-50-REG-04"]', '2021-01-01 00:00:00'),
+    ('m-1', 1, 'Pertama', 'informatika', '["IF-50-REG-04"]', '2020-01-01 00:00:00'),
+    ('m-lain', 4, 'Kelas lain', 'bisnis-digital', '["05-01"]', '2020-01-01 00:00:00')`);
+  await sql(`INSERT INTO students (nim, name, class) VALUES
+    ('9900000003', 'Dedi', 'IF-50-REG-04'), ('9900000002', '=Cici', 'IF-50-REG-04'),
+    ('9900000001', 'Budi', 'IF-50-REG-04'), ('9900000009', 'Kelas Lain', '05-01')`);
+  const sub = (id, asg, nim, validated, finalScore, draftScore) =>
+    sql(
+      "INSERT INTO submissions (id, assignment_id, student_nim, student_class, prodi, is_validated, final_score, draft_score) VALUES (?, ?, ?, 'IF-50-REG-04', 'informatika', ?, ?, ?)",
+      [id, asg, nim, validated, finalScore, draftScore]
+    );
+  await sub("s1", "m-1", "9900000001", 1, 90, 50);
+  await sub("s2", "m-2a", "9900000001", 0, null, 85.5);
+  await sub("s3", "m-2b", "9900000001", 1, 70, null);
+  await sub("s4", "m-1", "9900000002", 0, null, null);
+  await sub("s5", "m-3", "9900000002", 0, 100, 60);
+}
+
+const MODUL_HEADERS = ["No", "NIM", "Nama", "Modul 1", "Modul 2 (1)", "Modul 2 (2)", "Modul 3"];
+
+/** Unduhan biner; client() hanya mengembalikan teks. */
+async function download(server, c, format, studentClass = "IF-50-REG-04") {
+  const res = await fetch(`${server.url}/api/rekap/modul?class=${studentClass}&format=${format}`, {
+    headers: { Cookie: c.cookie },
+    signal: AbortSignal.timeout(10000),
+  });
+  assert.equal(res.status, 200);
+  return { headers: res.headers, data: Buffer.from(await res.arrayBuffer()) };
+}
+
+test("export Modul: CSV, XLSX, dan PDF memuat tabel kelas sesuai aturan isi sel", async () => {
+  await seedModulExport();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "asprak.if");
+
+    const csv = await download(server, c, "csv");
+    assert.match(csv.headers.get("content-disposition"), /filename="Nilai_Modul_IF-50-REG-04_\d{4}-\d{2}-\d{2}\.csv"/);
+    assert.equal(
+      csv.data.toString(),
+      [
+        MODUL_HEADERS.join(","),
+        '1,9900000001,"Budi",90,85.5,70,',
+        `2,9900000002,"'=Cici",,0,,100`,
+        '3,9900000003,"Dedi",0,0,,',
+      ].join("\n")
+    );
+
+    const xlsx = await download(server, c, "xlsx");
+    assert.match(xlsx.headers.get("content-disposition"), /\.xlsx"/);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(xlsx.data);
+    const rows = [];
+    book.worksheets[0].eachRow((row) => rows.push(MODUL_HEADERS.map((_, i) => row.getCell(i + 1).value)));
+    assert.deepEqual(rows, [
+      MODUL_HEADERS,
+      [1, "9900000001", "Budi", 90, 85.5, 70, null],
+      [2, "9900000002", "=Cici", null, 0, null, 100],
+      [3, "9900000003", "Dedi", 0, 0, null, null],
+    ]);
+
+    const pdf = await download(server, c, "pdf");
+    assert.equal(pdf.headers.get("content-type"), "application/pdf");
+    const { text } = await pdfParse(new Uint8Array(pdf.data)); // pdf.js lama gagal membaca Buffer
+    for (const expected of ["Algoritma Pemrograman 1", "IF-50-REG-04", "Tanggal cetak", "9900000001", "=Cici", "85.5"]) {
+      assert.ok(text.includes(expected), `PDF memuat ${expected}`);
+    }
+    assert.ok(!text.includes("Kelas Lain"));
+
+    const check = await c.request("GET", "/api/rekap/modul?class=IF-50-REG-04&format=json");
+    assert.deepEqual(check.body.data.unvalidated, [
+      { modul: "Modul 1", count: 1 },
+      { modul: "Modul 2 (1)", count: 1 },
+      { modul: "Modul 3", count: 1 },
+    ]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test("export Modul: PDF kelas besar mengulang header di tiap halaman; kelas tanpa tugas atau mahasiswa tetap terunduh", async () => {
+  await seedModulExport();
+  for (let i = 10; i < 90; i += 1) await sql("INSERT INTO students (nim, name, class) VALUES (?, 'Mahasiswa', 'IF-50-REG-04')", [`99000001${i}`]);
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "admin");
+    const { text, numpages } = await pdfParse(new Uint8Array((await download(server, c, "pdf")).data));
+    assert.ok(numpages > 1);
+    assert.equal(text.match(/NIM/g).length, numpages);
+
+    // 05-02 tanpa tugas maupun mahasiswa: hanya header.
+    assert.equal((await download(server, c, "csv", "05-02")).data.toString(), "No,NIM,Nama");
+    // Ada tugas tanpa mahasiswa, lalu ada mahasiswa tanpa tugas.
+    await sql("UPDATE assignments SET target_classes = '[\"05-02\"]' WHERE id = 'm-lain'");
+    assert.equal((await download(server, c, "csv", "05-02")).data.toString(), "No,NIM,Nama,Modul 4");
+    assert.equal((await download(server, c, "csv", "05-01")).data.toString(), 'No,NIM,Nama\n1,9900000009,"Kelas Lain"');
+  } finally {
+    await server.stop();
+  }
+});
+
+test("export Modul: kelas atau format tidak valid ditolak 400, kelas di luar wewenang 403", async () => {
+  await seedModulExport();
+  const server = await startServer(testDbEnv);
+  try {
+    const c = await loginReady(server, "asprak.if");
+    const status = async (query) => (await c.request("GET", `/api/rekap/modul?${query}`)).status;
+    for (const query of ["format=csv", "class=ALL&format=csv", "class=tidak-ada&format=csv", "class=IF-50-REG-04", "class=IF-50-REG-04&format=doc"]) {
+      assert.equal(await status(query), 400, query);
+    }
+    assert.equal(await status("class=05-01&format=csv"), 403);
+  } finally {
+    await server.stop();
   }
 });
 
