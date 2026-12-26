@@ -7,7 +7,15 @@
  * ponytail: CSP statis tanpa nonce; 'unsafe-inline' hanya untuk style (CodeMirror dan
  * atribut style React). Ketatkan dengan nonce bila CodeMirror tak lagi menyuntik style.
  */
+import { timingSafeEqual } from "node:crypto";
 import cors from "cors";
+
+/** Bandingkan rahasia webhook tanpa membocorkan lewat waktu; rahasia kosong tidak pernah cocok. */
+export function sameSecret(given, expected) {
+  const a = Buffer.from(String(given ?? ""));
+  const b = Buffer.from(String(expected ?? ""));
+  return b.length > 0 && a.length === b.length && timingSafeEqual(a, b);
+}
 
 export function corsMiddleware() {
   const allowed = String(process.env.CORS_ORIGINS || "")

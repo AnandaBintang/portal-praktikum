@@ -78,7 +78,7 @@ async function startServer(env = {}) {
   const child = spawn(process.execPath, ["server.js"], {
     cwd: ROOT,
     // Kunci layanan luar dikosongkan agar .env lokal tidak pernah mengirim email atau pesan sungguhan dari test.
-    env: { ...process.env, PORT: String(port), BREVO_API_KEY: "", NOTIFY_STUDENTS: "", ...env },
+    env: { ...process.env, PORT: String(port), BREVO_API_KEY: "", TELEGRAM_BOT_TOKEN: "", NOTIFY_STUDENTS: "", ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -3010,7 +3010,10 @@ test("kanal email: staf memasang dan memverifikasi emailnya sendiri; kode dibata
   try {
     assert.equal((await client(server).request("GET", "/api/me/channels")).status, 401);
     const asprak = await loginReady(server, "asprak.if");
-    const state = async (who = asprak) => (await who.request("GET", "/api/me/channels")).body.data;
+    const state = async (who = asprak) => {
+      const { email, emailVerified, notifyEmail, emailAvailable } = (await who.request("GET", "/api/me/channels")).body.data;
+      return { email, emailVerified, notifyEmail, emailAvailable };
+    };
     assert.deepEqual(await state(), { email: "", emailVerified: false, notifyEmail: false, emailAvailable: true });
 
     const form = await fetch(`${server.url}/api/me/channels/email`, { method: "POST", headers: { Cookie: asprak.cookie }, body: new URLSearchParams({ email: "a@kampus.test" }) });
@@ -3176,6 +3179,253 @@ test("Draf Nilai: gagal dinilai tetap diberitahukan, kelompok satu pesan, bonus 
     await ai.close();
     await mail.close();
     await sql("UPDATE users SET email=NULL, verified_email=NULL, notify_email=0");
+  }
+});
+
+/** Telegram Bot API palsu: merekam panggilan; sendMessage mendapat message_id berurutan. */
+async function startFakeTelegram() {
+  const bot = { calls: [], nextId: 1000 };
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const match = /^\/bottoken-uji\/(\w+)$/.exec(req.url);
+      if (!match) return res.writeHead(401).end("{}");
+      const call = { method: match[1], ...JSON.parse(raw || "{}") };
+      if (call.method === "sendMessage") call.sentId = ++bot.nextId;
+      bot.calls.push(call);
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, result: call.sentId ? { message_id: call.sentId } : true }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  bot.env = {
+    TELEGRAM_API_URL: `http://127.0.0.1:${server.address().port}`,
+    TELEGRAM_BOT_TOKEN: "token-uji",
+    TELEGRAM_BOT_USERNAME: "uji_bot",
+    TELEGRAM_WEBHOOK_SECRET: "rahasia-webhook",
+    VALIDATION_TOKEN_SECRET: "rahasia-token-uji",
+    PORTAL_ORIGIN: "https://portal.test",
+    NOTIFY_POLL_MS: "100",
+    NOTIFY_RETRY_MS: "50",
+  };
+  bot.messages = (chat) => bot.calls.filter((c) => c.method === "sendMessage" && String(c.chat_id) === String(chat));
+  bot.lastText = (chat) => bot.messages(chat).at(-1)?.text ?? "";
+  bot.close = () => new Promise((r) => (server.closeAllConnections(), server.close(r)));
+  return bot;
+}
+
+/** Pengirim update seperti Telegram: pesan teks dan penekanan tombol di chat pribadi. */
+function telegramUser(server, secret = "rahasia-webhook") {
+  let messageId = 5000;
+  const update = (body, headerSecret = secret) =>
+    fetch(`${server.url}/api/webhooks/telegram`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": headerSecret },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    });
+  return {
+    update,
+    say: (chat, text, replyTo, type = "private") =>
+      update({ message: { message_id: ++messageId, chat: { id: chat, type }, from: { id: chat }, text, ...(replyTo && { reply_to_message: { message_id: replyTo } }) } }),
+    press: (chat, data, onMessage) =>
+      update({ callback_query: { id: "cb", from: { id: chat }, data, message: { message_id: onMessage, chat: { id: chat, type: "private" } } } }),
+  };
+}
+
+const linkTelegram = (username, chat) =>
+  sql("UPDATE users SET telegram_chat_id=?, notify_telegram=1, must_change_password=0 WHERE username=?", [String(chat), username]);
+const clearChannels = () => sql("UPDATE users SET email=NULL, verified_email=NULL, notify_email=0, telegram_chat_id=NULL, notify_telegram=0");
+
+test("telegram: hubungkan lewat deep link sekali pakai, putuskan, dan webhook hanya menerima secret yang benar", async () => {
+  await seedClasses();
+  const bot = await startFakeTelegram();
+  const server = await startServer({ ...testDbEnv, ...bot.env });
+  try {
+    const user = telegramUser(server);
+    for (const secret of ["", "salah"]) {
+      assert.equal((await user.update({ message: { chat: { id: 1, type: "private" }, text: "/start x" } }, secret)).status, 401, `secret "${secret}"`);
+    }
+    const asprak = await loginReady(server, "asprak.if");
+    const state = async (who = asprak) => (await who.request("GET", "/api/me/channels")).body.data;
+    const startToken = async (who = asprak) => {
+      const res = await who.request("POST", "/api/me/channels/telegram", {});
+      assert.equal(res.status, 200, res.text);
+      return res.body.data.url.match(/^https:\/\/t\.me\/uji_bot\?start=([\w-]{20,64})$/)[1];
+    };
+    assert.deepEqual([(await state()).telegramAvailable, (await state()).telegramLinked], [true, false]);
+
+    const token = await startToken();
+    await user.say(-100, `/start ${token}`, undefined, "group");
+    assert.equal((await state()).telegramLinked, false, "grup diabaikan");
+    await user.say(111, `/start ${token}`);
+    assert.deepEqual([(await state()).telegramLinked, (await state()).notifyTelegram], [true, true]);
+    assert.match(bot.lastText(111), /terhubung/i);
+    await user.say(111, `/start ${token}`);
+    assert.match(bot.lastText(111), /sudah terhubung/i, "pengiriman ulang update tidak membingungkan");
+    await user.say(999, `/start ${token}`);
+    assert.match(bot.lastText(999), /tidak berlaku/i, "token sekali pakai");
+
+    const bd = await loginReady(server, "asprak.bd");
+    await user.say(111, `/start ${await startToken(bd)}`);
+    assert.equal((await state(bd)).telegramLinked, false, "satu Telegram satu akun");
+
+    const expired = await startToken(bd);
+    await sql("UPDATE channel_links SET expires_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 SECOND)");
+    await user.say(222, `/start ${expired}`);
+    assert.equal((await state(bd)).telegramLinked, false, "token kedaluwarsa");
+
+    assert.equal((await asprak.request("DELETE", "/api/me/channels/telegram", {})).status, 200);
+    assert.deepEqual([(await state()).telegramLinked, (await state()).notifyTelegram], [false, false]);
+  } finally {
+    await server.stop();
+    await bot.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: tombol setujui lewat core yang sama; pengirim salah dan format salah ditolak; sekali saja di semua kanal", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  const mail = await startFakeBrevo();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await sql("DELETE FROM grade_audit_log");
+  await clearChannels();
+  await verifyEmail("asprak.if", "asprak@kampus.test");
+  await linkTelegram("asprak.if", 111);
+  await linkTelegram("dosen.koordinator", 222);
+  const server = await startServer({ ...ai.env, ...mail.env, ...bot.env });
+  const user = telegramUser(server);
+  const state = async () => (await mySub());
+  try {
+    assert.equal((await sendReport(server, "laporan")).status, 200);
+    await gradedSub(["DONE"]);
+    await settle();
+    assert.equal(mail.sent.length, 1, "kanal email ikut dicentang");
+    const [mine] = bot.messages(111);
+    const [theirs] = bot.messages(222);
+    assert.match(mine.text, /Draf Nilai\s*: 88/);
+    assert.equal(mine.link_preview_options.is_disabled, true);
+    const buttons = mine.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(buttons.map((b) => b.text), ["Setujui Draft Nilai", "Ubah Nilai"]);
+    const approve = buttons[0].callback_data;
+
+    await user.press(333, approve, mine.sentId);
+    await user.press(222, approve, theirs.sentId);
+    assert.equal((await state()).is_validated, 0, "tombol milik pengelola lain atau chat tak dikenal");
+    await user.say(111, "oke deh", mine.sentId);
+    assert.match(bot.lastText(111), /NILAI: 85/);
+    await user.say(111, "NILAI: 101", mine.sentId);
+    assert.equal((await state()).is_validated, 0, "format atau rentang salah");
+
+    bot.calls.length = 0;
+    assert.equal((await user.press(111, approve, mine.sentId)).status, 200);
+    let row = await state();
+    assert.deepEqual([row.is_validated, Number(row.final_score), row.feedback, row.graded_by], [1, 88, "Catatan dari AI.", "Asprak IF Uji (Tervalidasi)"]);
+    await settle();
+    const closed = bot.calls.filter((c) => c.method === "editMessageReplyMarkup").map((c) => String(c.chat_id));
+    assert.deepEqual([...new Set(closed)].sort(), ["111", "222"], "tombol di semua pesan dihapus");
+
+    await user.press(111, approve, mine.sentId);
+    assert.match(bot.lastText(111), /sudah divalidasi/i, "pengiriman ulang webhook");
+    await user.say(222, "NILAI: 40", theirs.sentId);
+    assert.match(bot.lastText(222), /sudah divalidasi oleh Asprak IF Uji/i);
+    row = await state();
+    assert.equal(Number(row.final_score), 88);
+    const audit = await sql("SELECT actor, action, channel FROM grade_audit_log");
+    assert.deepEqual(audit.map((a) => [a.actor, a.action, a.channel]), [["asprak.if", "validate", "telegram"]]);
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
+    await mail.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: ubah nilai lewat reply pada kelompok berdraf gagal dan berbonus; pesan basi dan wewenang dicabut ditolak", async () => {
+  const ai = await startFakeAi();
+  const bot = await startFakeTelegram();
+  await seedUpload();
+  await sql("DELETE FROM notifications");
+  await clearChannels();
+  await linkTelegram("asprak.if", 111);
+  await sql("UPDATE assignments SET is_group_task=1 WHERE id='asg-if'");
+  await sql("INSERT INTO students (nim, name, class) VALUES ('9900000011', 'Anggota Dua', 'IF-50-REG-04')");
+  await sql("INSERT INTO quiz_bonus (id, assignment_id, week, student_class, prodi) VALUES ('qb-t', 'asg-if', 1, 'IF-50-REG-04', 'informatika')");
+  await sql("INSERT INTO quiz_bonus_entries (id, quiz_bonus_id, rank_no, student_nim, behavior, points) VALUES ('qb-t-r1', 'qb-t', 1, '9900000001', 'points', 5)");
+  ai.mode = "error";
+  const server = await startServer({ ...ai.env, ...bot.env, AI_RETRY_DELAYS_MS: "" });
+  const user = telegramUser(server);
+  const group = async (body) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries({ assignmentId: "asg-if", studentNim: "9900000001", studentPin: "123456", groupMemberNims: '["9900000011"]' })) form.append(k, v);
+    form.append("pdfFile", new Blob([`%PDF-1.4\n${body}`]), "laporan.pdf");
+    assert.equal((await fetch(`${server.url}/api/submissions`, { method: "POST", body: form })).status, 200);
+    await gradedSub(["DONE", "FAILED"]);
+    await settle();
+  };
+  const rows = () => sql("SELECT student_nim, is_validated, final_score, feedback FROM submissions ORDER BY student_nim");
+  try {
+    await group("satu");
+    assert.equal(bot.messages(111).length, 1);
+    const [message] = bot.messages(111);
+    const buttons = message.reply_markup.inline_keyboard.flat();
+    assert.deepEqual(buttons.map((b) => b.text), ["Ubah Nilai"], "tanpa Draf Nilai tidak ada tombol setujui");
+    await user.say(111, "SETUJU", message.sentId);
+    assert.match(bot.lastText(111), /Belum ada Draf Nilai/);
+
+    await user.press(111, buttons[0].callback_data, message.sentId);
+    const prompt = bot.messages(111).at(-1);
+    assert.equal(prompt.reply_markup.force_reply, true);
+    await user.say(111, "nilai: 70\nRapikan flowchart.\nLengkapi analisis.", prompt.sentId);
+    assert.deepEqual(
+      (await rows()).map((r) => [r.is_validated, Number(r.final_score), r.feedback]),
+      [[1, 75, "Rapikan flowchart.\nLengkapi analisis."], [1, 70, "Rapikan flowchart.\nLengkapi analisis."]],
+      "berlaku untuk kelompok; bonus quiz diterapkan per anggota"
+    );
+
+    await sql("DELETE FROM quiz_bonus_entries");
+    await sql("UPDATE submissions SET resubmit_unlocked_at=UTC_TIMESTAMP(), quiz_rank=NULL, quiz_bonus=NULL, quiz_base_score=NULL");
+    await group("dua");
+    const stale = bot.messages(111).findLast((m) => m.reply_markup?.inline_keyboard);
+    ai.mode = "ok";
+    await group("tiga");
+    await user.say(111, "NILAI: 60", stale.sentId);
+    assert.match(bot.lastText(111), /sudah berubah/i);
+    assert.equal((await rows())[0].is_validated, 0, "pesan basi ditolak");
+
+    const fresh = bot.messages(111).findLast((m) => m.reply_markup?.inline_keyboard);
+    await sql("UPDATE users SET assigned_classes='[\"05-01\"]' WHERE username='asprak.if'");
+    await user.say(111, "SETUJU", fresh.sentId);
+    await user.press(111, fresh.reply_markup.inline_keyboard[0][0].callback_data, fresh.sentId);
+    assert.equal((await rows())[0].is_validated, 0, "kehilangan wewenang kelas");
+  } finally {
+    await server.stop();
+    await ai.close();
+    await bot.close();
+    await clearChannels();
+  }
+});
+
+test("telegram: skrip pendaftaran webhook mengirim alamat portal dan secret", async () => {
+  const bot = await startFakeTelegram();
+  const run = (env) =>
+    new Promise((resolve) =>
+      execFile(process.execPath, ["scripts/set_telegram_webhook.js"], { cwd: ROOT, env: { ...process.env, ...bot.env, ...env } }, (err) => resolve(err?.code ?? 0))
+    );
+  try {
+    assert.equal(await run({ PORTAL_ORIGIN: "http://portal.test" }), 1, "Telegram hanya menerima HTTPS");
+    assert.equal(bot.calls.length, 0);
+    assert.equal(await run({}), 0);
+    const [set] = bot.calls;
+    assert.deepEqual(
+      [set.method, set.url, set.secret_token, set.allowed_updates],
+      ["setWebhook", "https://portal.test/api/webhooks/telegram", "rahasia-webhook", ["message", "callback_query"]]
+    );
+  } finally {
+    await bot.close();
   }
 });
 

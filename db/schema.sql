@@ -110,6 +110,9 @@ CREATE TABLE IF NOT EXISTS users (
   -- Email yang dibuktikan pemiliknya lewat kode; hanya ke sini pesan validasi dikirim.
   verified_email VARCHAR(255) NULL,
   notify_email TINYINT(1) NOT NULL DEFAULT 0,
+  telegram_chat_id VARCHAR(32) NULL,
+  notify_telegram TINYINT(1) NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_users_telegram (telegram_chat_id),
   UNIQUE KEY uq_users_verified_email (verified_email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -299,6 +302,10 @@ CREATE TABLE IF NOT EXISTS validation_requests (
   version CHAR(64) NOT NULL,
   file_path VARCHAR(500) NOT NULL,
   created_at DATETIME(3) NOT NULL,
+  telegram_chat_id VARCHAR(32) NULL,
+  telegram_message_id BIGINT NULL,
+  telegram_prompt_id BIGINT NULL,
+  INDEX idx_request_telegram (telegram_chat_id),
   UNIQUE KEY uq_validation_request (submission_id, user_id, version),
   CONSTRAINT fk_request_submission FOREIGN KEY (submission_id) REFERENCES submissions (id) ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT fk_request_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE ON UPDATE CASCADE

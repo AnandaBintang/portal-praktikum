@@ -7,6 +7,7 @@ import { isClassAuthorized } from "./authLogic.js";
 import { getPool } from "./db.js";
 import { mailConfigured } from "./mailer.js";
 import { loadSubmissionsWhere } from "./mysqlRead.js";
+import { callTelegram, telegramConfigured } from "./telegram.js";
 import { findChannelStaff } from "./userStore.js";
 
 const secret = () => process.env.VALIDATION_TOKEN_SECRET || "";
@@ -15,10 +16,14 @@ const portalOrigin = () => String(process.env.PORTAL_ORIGIN || "").replace(/\/+$
 const linksConfigured = () => Boolean(secret() && portalOrigin());
 
 export const emailAvailable = () => mailConfigured() && linksConfigured();
+export const telegramAvailable = () => telegramConfigured() && linksConfigured();
 
 /** Kanal yang dipilih pengelola dan siap dipakai: [{ channel, address }]. */
 export function draftChannels(staff) {
-  return emailAvailable() && staff.notifyEmail && staff.verifiedEmail ? [{ channel: "email", address: staff.verifiedEmail }] : [];
+  return [
+    emailAvailable() && staff.notifyEmail && staff.verifiedEmail && { channel: "email", address: staff.verifiedEmail },
+    telegramAvailable() && staff.notifyTelegram && staff.telegramChatId && { channel: "telegram", address: staff.telegramChatId },
+  ].filter(Boolean);
 }
 
 /** Berubah bila berkas atau Draf Nilai berubah, sehingga pesan lama tidak lagi berlaku. */
@@ -95,7 +100,52 @@ async function composeDraft({ request, submission: s }) {
   return {
     subject: `[Validasi${s.isResubmission ? " ulang" : ""}] ${s.studentName} (${s.studentClass}): ${title}`,
     text: lines.filter((line) => typeof line === "string").join("\n"),
+    requestId: request.id,
+    canApprove: s.draftScore !== null,
   };
+}
+
+export async function sendTelegramDraft(chatId, { text, requestId, canApprove }) {
+  const buttons = [
+    canApprove && { text: "Setujui Draft Nilai", callback_data: `ok:${requestId}` },
+    { text: "Ubah Nilai", callback_data: `edit:${requestId}` },
+  ].filter(Boolean);
+  const sent = await callTelegram("sendMessage", {
+    chat_id: chatId,
+    text: excerpt(text, 4000),
+    // Pratinjau tautan akan mengambil berkas laporan lewat server Telegram.
+    link_preview_options: { is_disabled: true },
+    reply_markup: { inline_keyboard: [buttons] },
+  });
+  await getPool().execute("UPDATE validation_requests SET telegram_chat_id = ?, telegram_message_id = ? WHERE id = ?", [chatId, sent.message_id, requestId]);
+}
+
+/** Permintaan yang diwakili pesan bot (pesan draf atau permintaan nilai) di chat ini, bila masih milik chat itu. */
+export async function findTelegramRequest(chatId, messageId) {
+  const [[row]] = await getPool().query(
+    "SELECT id FROM validation_requests WHERE telegram_chat_id = ? AND (telegram_message_id = ? OR telegram_prompt_id = ?)",
+    [chatId, messageId, messageId]
+  );
+  const found = row && (await loadRequest(row.id));
+  return found?.staff.telegramChatId === chatId ? found : null;
+}
+
+/** Hapus tombol pada semua pesan Telegram untuk Laporan yang sudah divalidasi. Galat hanya dicatat. */
+export async function closeTelegramRequests(submissionIds) {
+  if (!telegramConfigured()) return;
+  try {
+    const [rows] = await getPool().query(
+      "SELECT telegram_chat_id, telegram_message_id FROM validation_requests WHERE submission_id IN (?) AND telegram_message_id IS NOT NULL",
+      [submissionIds]
+    );
+    for (const row of rows) {
+      await callTelegram("editMessageReplyMarkup", { chat_id: row.telegram_chat_id, message_id: row.telegram_message_id }).catch((err) =>
+        console.warn(err.message)
+      );
+    }
+  } catch (err) {
+    console.warn("Tombol Telegram tidak dibersihkan:", err.message);
+  }
 }
 
 /** Isi pesan untuk satu baris antrean, atau null bila permintaannya sudah basi. */

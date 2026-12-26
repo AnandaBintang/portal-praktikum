@@ -7,17 +7,25 @@ import { findQuizReward, withQuizBonusApplied } from "./gradingLogic.js";
 import { loadQuizBonus, loadSubmissionsWhere } from "./mysqlRead.js";
 import * as repo from "./repo.js";
 import { withSubmissionLock } from "./submissionLock.js";
+import { closeTelegramRequests, draftVersion } from "./validationRequests.js";
 
 const rejected = (status, message) => ({ ok: false, status, message });
 
 /**
  * Sahkan nilai satu Laporan (dan kelompoknya). Berjalan di dalam kunci submission: pemanggil
  * tidak boleh sedang memegang kunci itu.
+ * Kanal selain web hanya boleh Validasi pertama atas versi yang dikirim (`version`); tanpa `score`
+ * Draf Nilai dipakai apa adanya.
  * Mengembalikan { ok: true, submission, groupPropagated } atau { ok: false, status, message }.
  */
-export const validateSubmission = (input) => withSubmissionLock(() => apply(input));
+export async function validateSubmission(input) {
+  const { submissionIds, ...result } = await withSubmissionLock(() => apply(input));
+  // Tidak ditunggu: tombol basi hanya kosmetik, kanal lain tetap menolak lewat pemeriksaan di atas.
+  if (result.ok) void closeTelegramRequests(submissionIds);
+  return result;
+}
 
-async function apply({ submissionId, user, channel, score, feedback, rubricScores, isAiIndicated, aiIndicatedReason }) {
+async function apply({ submissionId, user, channel, version, score, feedback, rubricScores, isAiIndicated, aiIndicatedReason }) {
   const found = await loadSubmissionsWhere({ id: submissionId });
   if (found.length === 0) return rejected(404, "Pengumpulan tugas tidak ditemukan!");
   // Hanya submission ini dan anggota kelompoknya yang dimuat; waktu simpan tak bergantung pada total submission.
@@ -28,6 +36,20 @@ async function apply({ submissionId, user, channel, score, feedback, rubricScore
   const index = submissions.findIndex((s) => s.id === submissionId);
   const prior = submissions[index];
   if (!isClassAuthorized(user, prior.studentClass)) return rejected(403, "Anda tidak berwenang menilai pengumpulan ini.");
+
+  if (channel !== "web") {
+    if (prior.isValidated) {
+      const by = prior.gradedBy.replace(/ \(Tervalidasi\)$/, "");
+      return rejected(409, `Laporan ini sudah divalidasi oleh ${by}. Perubahan hanya lewat dashboard.`);
+    }
+    if (version !== draftVersion(prior)) {
+      return rejected(409, "Laporan atau Draf Nilai sudah berubah sejak pesan ini dikirim. Pakai pesan terbaru atau dashboard.");
+    }
+    if (score === undefined && prior.draftScore === null) return rejected(422, "Belum ada Draf Nilai. Balas dengan: NILAI: <0-100>");
+    score ??= prior.draftScore;
+    // Tanpa catatan, feedback draf dipakai; draf gagal hanya berisi pesan galat yang tidak boleh sampai ke mahasiswa.
+    if (prior.draftScore === null) feedback ??= "";
+  }
 
   const scoreNum = parseFloat(score);
   if (isNaN(scoreNum) || scoreNum < 0 || scoreNum > 100) return rejected(400, "Nilai harus berada di rentang 0-100!");
@@ -100,5 +122,5 @@ async function apply({ submissionId, user, channel, score, feedback, rubricScore
 
   const action = prior.isValidated ? "regrade" : "validate";
   await repo.saveSubmissionChanges(submissionsBefore, submissions, { actor: user, action, channel });
-  return { ok: true, submission: submissions[index], groupPropagated };
+  return { ok: true, submission: submissions[index], groupPropagated, submissionIds: submissions.map((s) => s.id) };
 }

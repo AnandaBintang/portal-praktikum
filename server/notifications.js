@@ -1,6 +1,6 @@
 /**
  * Notifikasi: peristiwa dimasukkan ke antrean (kunci unik mencegah ganda), dikirim di latar belakang
- * lewat email (Brevo). Tanpa kanal, tidak ada yang dicatat.
+ * lewat email (Brevo) atau Telegram. Tanpa kanal, tidak ada yang dicatat.
  * Kegagalan di sini tidak pernah menggagalkan aksi utama.
  */
 import { filterAssignmentsForStudent, isClassAuthorized } from "./authLogic.js";
@@ -8,8 +8,9 @@ import { getPool } from "./db.js";
 import { mailConfigured, sendEmail } from "./mailer.js";
 import { loadAssignments } from "./mysqlRead.js";
 import { ensureSettings, prodiForClass } from "./settings.js";
+import { telegramConfigured } from "./telegram.js";
 import { listChannelStaff } from "./userStore.js";
-import { createRequest, draftChannels, draftMessage } from "./validationRequests.js";
+import { createRequest, draftChannels, draftMessage, sendTelegramDraft } from "./validationRequests.js";
 
 const MAX_ATTEMPTS = 3;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -154,7 +155,8 @@ async function deliverPending() {
         await pool.execute("UPDATE notifications SET status = 'SKIPPED' WHERE id = ?", [n.id]);
         continue;
       }
-      await sendEmail({ to: n.address, ...message });
+      if (n.channel === "telegram") await sendTelegramDraft(n.address, message);
+      else await sendEmail({ to: n.address, subject: message.subject, text: message.text });
       await pool.execute("UPDATE notifications SET status = 'SENT', sent_at = UTC_TIMESTAMP(3), attempts = attempts + 1, error = NULL WHERE id = ?", [n.id]);
     } catch (err) {
       const attempts = n.attempts + 1;
@@ -183,7 +185,7 @@ function wake() {
 }
 
 export function startNotifier() {
-  if (!mailConfigured()) return console.log("Notifikasi nonaktif (BREVO_API_KEY/MAIL_FROM kosong).");
+  if (!mailConfigured() && !telegramConfigured()) return console.log("Notifikasi nonaktif (Brevo dan Telegram belum dikonfigurasi).");
   const tick = () =>
     ensureSettings()
       .then(() => (studentNotices() ? enqueueDeadlineReminders() : null))

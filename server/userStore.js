@@ -81,6 +81,8 @@ const channelStaff = (row) => ({
   email: row.email ?? "",
   verifiedEmail: row.verified_email,
   notifyEmail: Boolean(row.notify_email),
+  telegramChatId: row.telegram_chat_id,
+  notifyTelegram: Boolean(row.notify_telegram),
 });
 
 export async function listChannelStaff() {

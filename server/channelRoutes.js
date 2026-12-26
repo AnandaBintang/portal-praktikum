@@ -1,12 +1,13 @@
 /** Kanal notifikasi milik pengelola sendiri: alamat diverifikasi sebelum bisa dipakai memvalidasi. */
-import { createHash, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import express from "express";
 import { getPool } from "./db.js";
 import { asyncHandler as wrap } from "./http.js";
 import { sendEmail } from "./mailer.js";
 import { parseEmail } from "./notifications.js";
 import { requireManager } from "./sessions.js";
-import { emailAvailable } from "./validationRequests.js";
+import { hashLinkToken } from "./telegram.js";
+import { emailAvailable, telegramAvailable } from "./validationRequests.js";
 
 const CODE_MINUTES = 15;
 const MAX_ATTEMPTS = 5;
@@ -22,12 +23,18 @@ router.use(wrap(requireManager), (req, res, next) =>
 );
 
 async function channelState(userId) {
-  const [[row]] = await getPool().query("SELECT email, verified_email, notify_email FROM users WHERE id = ?", [userId]);
+  const [[row]] = await getPool().query(
+    "SELECT email, verified_email, notify_email, telegram_chat_id, notify_telegram FROM users WHERE id = ?",
+    [userId]
+  );
   return {
     email: row.email ?? "",
     emailVerified: Boolean(row.verified_email),
     notifyEmail: Boolean(row.notify_email),
     emailAvailable: emailAvailable(),
+    telegramLinked: Boolean(row.telegram_chat_id),
+    notifyTelegram: Boolean(row.notify_telegram),
+    telegramAvailable: telegramAvailable(),
   };
 }
 
@@ -44,11 +51,37 @@ router.get("/", wrap(ok));
 router.put(
   "/",
   wrap(async (req, res) => {
-    const { notifyEmail } = req.body || {};
+    const { notifyEmail, notifyTelegram } = req.body || {};
+    // Hanya kanal terverifikasi yang bisa dicentang.
     if (typeof notifyEmail === "boolean") {
-      // Hanya kanal terverifikasi yang bisa dicentang.
       await getPool().execute("UPDATE users SET notify_email = (verified_email IS NOT NULL AND ?) WHERE id = ?", [notifyEmail ? 1 : 0, req.user.id]);
     }
+    if (typeof notifyTelegram === "boolean") {
+      await getPool().execute("UPDATE users SET notify_telegram = (telegram_chat_id IS NOT NULL AND ?) WHERE id = ?", [notifyTelegram ? 1 : 0, req.user.id]);
+    }
+    await ok(req, res);
+  })
+);
+
+router.post(
+  "/telegram",
+  wrap(async (req, res) => {
+    if (!telegramAvailable()) return fail(res, 503, "Telegram belum dikonfigurasi di server.");
+    const token = randomBytes(24).toString("base64url");
+    await getPool().execute(
+      `REPLACE INTO channel_links (user_id, kind, secret_hash, created_at, expires_at)
+       VALUES (?, 'telegram', ?, UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? MINUTE))`,
+      [req.user.id, hashLinkToken(token), CODE_MINUTES]
+    );
+    res.json({ success: true, data: { url: `https://t.me/${process.env.TELEGRAM_BOT_USERNAME}?start=${token}` } });
+  })
+);
+
+router.delete(
+  "/telegram",
+  wrap(async (req, res) => {
+    await getPool().execute("UPDATE users SET telegram_chat_id = NULL, notify_telegram = 0 WHERE id = ?", [req.user.id]);
+    await getPool().execute("DELETE FROM channel_links WHERE user_id = ? AND kind = 'telegram'", [req.user.id]);
     await ok(req, res);
   })
 );
