@@ -2981,7 +2981,7 @@ async function startFakeBrevo() {
       if (req.headers["api-key"] !== "kunci-uji") return res.writeHead(401).end();
       if (mail.status < 300) {
         const body = JSON.parse(raw);
-        mail.sent.push({ to: body.to[0].email, from: body.sender.email, replyTo: body.replyTo?.email, subject: body.subject, text: body.textContent });
+        mail.sent.push({ to: body.to[0].email, from: body.sender.email, replyTo: body.replyTo?.email, subject: body.subject, text: body.textContent, html: body.htmlContent });
       }
       res.writeHead(mail.status).end("{}");
     });
@@ -3453,6 +3453,17 @@ test("balasan email lewat Worker dan webhook memvalidasi sekali; pengirim atau s
     assert.ok(sent.replyTo.split("@")[0].length <= 64, "batas bagian lokal alamat email");
     assert.match(sent.text, /^=== Balas di atas garis ini ===\n/);
     assert.match(sent.text, /NILAI: 85/);
+    assert.match(sent.text, /^SETUJU \/ ACC/m);
+    // Tombol membuka draf balasan ke alamat bertoken, sudah terisi perintahnya.
+    const templates = [...sent.html.matchAll(/href="(mailto:[^"]+)"[^>]*>([^<]+)</g)].map(([, href, label]) => {
+      const url = new URL(href.replaceAll("&amp;", "&"));
+      return [label, url.pathname, url.searchParams.get("body")];
+    });
+    assert.deepEqual(templates, [
+      ["SETUJU / ACC", sent.replyTo, "SETUJU"],
+      ["UBAH NILAI", sent.replyTo, "NILAI: "],
+    ]);
+    assert.match(sent.html, /Balas di atas garis ini[\s\S]*<a href="https:\/\/portal\.test\/api\/validation\//);
     assert.ok(!/Balas di atas/.test(bot.messages(222)[0].text), "petunjuk email tidak muncul di Telegram");
 
     const reply = { from: "asprak@kampus.test", to: sent.replyTo, text: "SETUJU" };

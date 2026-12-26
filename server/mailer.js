@@ -1,7 +1,7 @@
 /** Email keluar lewat API transaksional Brevo (VPS hanya melayani HTTP/HTTPS). */
 export const mailConfigured = () => Boolean(process.env.BREVO_API_KEY && process.env.MAIL_FROM);
 
-export async function sendEmail({ to, subject, text, replyTo }) {
+export async function sendEmail({ to, subject, text, html, replyTo }) {
   const res = await fetch(process.env.BREVO_API_URL || "https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "api-key": process.env.BREVO_API_KEY, "Content-Type": "application/json" },
@@ -11,6 +11,7 @@ export async function sendEmail({ to, subject, text, replyTo }) {
       ...(replyTo && { replyTo: { email: replyTo } }),
       subject,
       textContent: text,
+      ...(html && { htmlContent: html }),
     }),
     signal: AbortSignal.timeout(10000),
   });
