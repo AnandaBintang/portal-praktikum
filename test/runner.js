@@ -1378,7 +1378,8 @@ func main() {
   assert.ok(fs.statSync(tmpFile).size <= 1 << 20, "ukuran berkas tak melewati batas");
   fs.rmSync(path.dirname(tmpFile), { recursive: true, force: true });
 
-  const echo = limitedCommand("/bin/sh", ["-c", "echo ok"], { procs: 0, cpuSeconds: 5, fileBytes: 1 << 20 });
+  // procs > 0 seperti di production: shell pembungkus harus mendukung `ulimit -u` (dash tidak).
+  const echo = limitedCommand("/bin/sh", ["-c", "echo ok"], { procs: 256, cpuSeconds: 5, fileBytes: 1 << 20 });
   const echoed = spawnSync(echo.command, echo.args, { encoding: "utf8" });
   assert.deepStrictEqual([echoed.status, echoed.stdout], [0, "ok\n"], "perintah normal berjalan utuh");
 }

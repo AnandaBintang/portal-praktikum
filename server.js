@@ -760,7 +760,7 @@ app.post("/api/student/lookup", async (req, res) => {
 // Mahasiswa mengatur sendiri alamat dan pilihan notifikasinya.
 app.post("/api/student/contact", async (req, res) => {
   const { nim, pin, email, notifyEnabled } = req.body || {};
-  const student = await authenticateStudent(req, res, nim, pin);
+  const student = await authenticateStudent(req, res, nim, pin, { requirePin: true });
   if (!student) return;
   const parsed = parseEmail(email);
   if (parsed === undefined) return res.status(400).json({ success: false, message: "Alamat email tidak valid." });
@@ -770,7 +770,7 @@ app.post("/api/student/contact", async (req, res) => {
 
 app.post("/api/student/change-pin", async (req, res) => {
   const { nim, pin, newPin } = req.body || {};
-  const student = await authenticateStudent(req, res, nim, pin);
+  const student = await authenticateStudent(req, res, nim, pin, { requirePin: true });
   if (!student) return;
   const problem = validateNewPin(newPin, pin);
   if (problem) return res.status(400).json({ success: false, message: problem });

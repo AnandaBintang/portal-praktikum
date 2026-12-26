@@ -456,7 +456,7 @@ export default function App() {
       return;
     }
     if (!verifiedStudent) {
-      setSubmitError("Verifikasi identitas Anda dengan NIM dan PIN terlebih dahulu.");
+      setSubmitError("Verifikasi identitas Anda terlebih dahulu.");
       return;
     }
     if (!selectedAssignmentId || !pdfFile) {
@@ -994,7 +994,7 @@ export default function App() {
                     NIM & PIN Mahasiswa ({prodiConfig.shortName}) <span className="text-[#8a0b26]">*</span>
                   </label>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Masukkan NIM dan PIN dari asisten praktikum, lalu tekan Verifikasi. Belum punya PIN? Hubungi asisten.
+                    Masukkan NIM dan PIN dari asisten praktikum, lalu tekan Verifikasi. Belum punya PIN? Kosongkan kolom PIN.
                   </p>
                 </div>
 

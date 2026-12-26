@@ -474,7 +474,7 @@ export const ManageStudentsModal: React.FC<ManageStudentsModalProps> = ({
                 <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
                   <span className="text-amber-900">
                     {activeClassStudents.filter((s) => !s.hasPin).length} mahasiswa kelas {currentClass} belum punya PIN
-                    (tanpa PIN mereka tidak bisa mengumpulkan laporan).
+                    (tanpa PIN, siapa pun yang tahu NIM-nya bisa bertindak atas nama mereka).
                   </span>
                   <button
                     type="button"

@@ -675,8 +675,8 @@ export default function OnsiteStudentPage() {
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
     if (!lookup) return;
-    if (!nimInput.trim() || !pinInput) {
-      setError("Isi NIM dan PIN Anda terlebih dahulu.");
+    if (!nimInput.trim()) {
+      setError("Isi NIM Anda terlebih dahulu.");
       return;
     }
     await joinWithPin(codeInput.trim(), nimInput.trim(), pinInput);
@@ -839,12 +839,12 @@ export default function OnsiteStudentPage() {
                   />
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  PIN dibagikan oleh asisten praktikum. Satu NIM hanya punya satu percobaan.
+                  Belum punya PIN? Kosongkan kolom PIN. Satu NIM hanya punya satu percobaan.
                 </p>
 
                 <button
                   type="submit"
-                  disabled={isJoining || !nimInput.trim() || !pinInput}
+                  disabled={isJoining || !nimInput.trim()}
                   className="w-full py-3 rounded-xl bg-[#8a0b26] hover:bg-[#70091f] text-white text-sm font-bold disabled:opacity-40 cursor-pointer flex items-center justify-center gap-2"
                 >
                   <LockKey size={17} weight="bold" />
